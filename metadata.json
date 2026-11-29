@@ -1,0 +1,6 @@
+{
+  "name": "TK Studio",
+  "description": "Mobile development studio with live coding, APK inspection & signing, toolchain diagnostics, GitHub CI/CD, and multi-theme glassmorphic-neumorphic UI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

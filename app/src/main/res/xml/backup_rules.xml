@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="tkstudio/vault" />
+    <exclude domain="file" path="tkstudio/keys" />
+    <exclude domain="file" path="tkstudio/key_exports" />
+    <exclude domain="file" path="datastore" />
+    <exclude domain="sharedpref" path="." />
+</full-backup-content>
