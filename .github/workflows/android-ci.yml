@@ -35,9 +35,10 @@ jobs:
           printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n' > "$SDK_DIR/licenses/android-sdk-license"
           printf '\n84831b9409646a918e30573bab4c9c91346d8abd\n504667f4c0de7af1a06de9f4b1727b84351f2910\n' > "$SDK_DIR/licenses/android-sdk-preview-license"
           printf '\n33b6a2b64607f11b759f320ef9dff4ae5c47d97a\n' > "$SDK_DIR/licenses/google-gdk-license"
-          (yes 2>/dev/null || true) | sdkmanager --licenses >/dev/null 2>&1 || true
-          (yes 2>/dev/null || true) | sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-          (yes 2>/dev/null || true) | sdkmanager --install "platforms;android-36.1" || true
+          SDKMGR="$(command -v sdkmanager || find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          (yes 2>/dev/null || true) | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+          (yes 2>/dev/null || true) | "$SDKMGR" --sdk_root="$SDK_DIR" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          (yes 2>/dev/null || true) | "$SDKMGR" --sdk_root="$SDK_DIR" --install "platforms;android-36.1" || true
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -118,9 +119,10 @@ jobs:
           printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n' > "$SDK_DIR/licenses/android-sdk-license"
           printf '\n84831b9409646a918e30573bab4c9c91346d8abd\n504667f4c0de7af1a06de9f4b1727b84351f2910\n' > "$SDK_DIR/licenses/android-sdk-preview-license"
           printf '\n33b6a2b64607f11b759f320ef9dff4ae5c47d97a\n' > "$SDK_DIR/licenses/google-gdk-license"
-          (yes 2>/dev/null || true) | sdkmanager --licenses >/dev/null 2>&1 || true
-          (yes 2>/dev/null || true) | sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-          (yes 2>/dev/null || true) | sdkmanager --install "platforms;android-36.1" || true
+          SDKMGR="$(command -v sdkmanager || find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          (yes 2>/dev/null || true) | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+          (yes 2>/dev/null || true) | "$SDKMGR" --sdk_root="$SDK_DIR" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          (yes 2>/dev/null || true) | "$SDKMGR" --sdk_root="$SDK_DIR" --install "platforms;android-36.1" || true
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
