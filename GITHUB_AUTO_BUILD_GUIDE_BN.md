@@ -12,8 +12,8 @@
 - **Workflow-এর নাম**: `TK Studio Android CI`
 
 এই Workflow ফাইলটি নিচের কাজগুলো ধাপে ধাপে সম্পন্ন করে:
-1. কোড চেকআউট করে (`actions/checkout@v4`)।
-2. **JDK 21 (Temurin)**, **Android SDK** (`android-actions/setup-android@v3` দিয়ে `platforms;android-36`, `platforms;android-36.1`, `build-tools;36.0.0` ও SDK লাইসেন্স), এবং **Gradle 9.3.1** সেটআপ করে (`gradle/actions/setup-gradle@v4`)।
+1. কোড চেকআউট করে (`actions/checkout@v5`)।
+2. **JDK 21 (Temurin)** (`actions/setup-java@v5`), **Android SDK** (প্রি-ইনস্টল্ড `sdkmanager --sdk_root` দিয়ে `platforms;android-36`, `platforms;android-36.1`, `build-tools;36.0.0` ও SDK লাইসেন্স), এবং **Gradle 9.3.1** সেটআপ করে (`gradle/actions/setup-gradle@v5`)।
 3. `.env.example` এবং `debug.keystore` নিরাপদভাবে নিশ্চিত করে (`debug.keystore.base64` ডিকোড করে, না থাকলে `keytool` দিয়ে স্বয়ংক্রিয়ভাবে `debug.keystore` তৈরি করে)।
 4. GitHub CI-বান্ধব মেমোরি (`-Xmx3g`, `workers.max=2`, `--no-configuration-cache`) ব্যবহার করে পূর্ণ ইউনিট ও Robolectric টেস্ট চালায় (`:app:testDebugUnitTest`)।
 5. Debug APK বিল্ড করে (`:app:assembleDebug`) এবং `apksigner` দিয়ে সিগনেচার যাচাই করে।
