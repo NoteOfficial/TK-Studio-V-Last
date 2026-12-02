@@ -100,6 +100,7 @@ jobs:
         with:
           name: tk-studio-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
           if-no-files-found: error
 
   unit-tests:
@@ -184,4 +185,5 @@ jobs:
         with:
           name: tk-studio-unit-test-reports
           path: app/build/reports/tests/
+          retention-days: 14
           if-no-files-found: warn
