@@ -301,15 +301,23 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(Icons.Rounded.Restore, contentDescription = null, tint = p.warning)
+                        val isBuildTask = draft.kind == "BUILD_TASK"
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Unsaved Draft Detected", style = MaterialTheme.typography.titleSmall, color = p.text)
                             Text(
-                                "${File(draft.targetPath).name} (${state.recoveryDrafts.size} draft(s))",
+                                text = if (isBuildTask) "Interrupted Build Detected" else "Unsaved Draft Detected",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = p.text
+                            )
+                            Text(
+                                "${File(draft.targetPath).name} (${state.recoveryDrafts.size} record(s))",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
                         }
-                        StudioPrimaryButton(text = "Restore", onClick = { onRestoreDraft(draft) })
+                        StudioPrimaryButton(
+                            text = if (isBuildTask) "Resume" else "Restore",
+                            onClick = { onRestoreDraft(draft) }
+                        )
                         StudioSecondaryButton(text = "Dismiss", onClick = { onDismissDraft(draft.id) })
                     }
                 }

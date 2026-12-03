@@ -1,6 +1,6 @@
 # GitHub-এ TK Studio অটোমেটিক APK বিল্ড গাইড (বাংলা)
 
-এই গাইডটি অনুসরণ করে আপনি **TK Studio (`0.6.8`)** প্রোজেক্ট GitHub-এ push করলেই স্বয়ংক্রিয়ভাবে Unit Test (`ExampleUnitTest`, `AuditVerificationTest`, `ToolchainEnginesTest`, ও `ExampleRobolectricTest`), Kotlin Compile এবং **Debug APK** তৈরি ও ডাউনলোড করতে পারবেন।
+এই গাইডটি অনুসরণ করে আপনি **TK Studio (`0.6.8`)** প্রোজেক্ট GitHub-এ push করলেই স্বয়ংক্রিয়ভাবে সব Unit Test (`ExampleUnitTest`, `AuditVerificationTest`, `ToolchainEnginesTest`, `EndToEndEnginesAuditTest` এবং অনলাইন `ExampleRobolectricTest`), Kotlin Compile এবং **Debug APK** তৈরি ও ডাউনলোড করতে পারবেন।
 
 ---
 
@@ -15,8 +15,8 @@
 1. **Checkout ও JDK/Gradle**: কোড চেকআউট (`actions/checkout@v5`), **JDK 21 (Temurin)** (`actions/setup-java@v5`), এবং **Gradle 9.3.1** (`gradle/actions/setup-gradle@v5`) সেটআপ করে।
 2. **Android SDK 36 সেটআপ**: সরাসরি প্রি-ইনস্টল্ড `sdkmanager --sdk_root` ব্যবহার করে `platform-tools`, `platforms;android-36`, `platforms;android-36.1`, এবং `build-tools;36.0.0` ইনস্টল ও SDK লাইসেন্স গ্রহণ করে।
 3. **Keystore ও Env সুরক্ষা**: `.env.example` নিশ্চিত করে এবং `debug.keystore.base64` ডিকোড করে (না থাকলে `keytool` দিয়ে স্বয়ংক্রিয়ভাবে `debug.keystore` তৈরি করে)।
-4. **Job 1 (`build-apk`)**: `:app:assembleDebug` দিয়ে **Debug APK** তৈরি করে, `apksigner verify` ও `zipalign -c -v 4` দিয়ে সিগনেচার/অ্যালাইনমেন্ট যাচাই করে, SHA-256 প্রিন্ট করে এবং `tk-studio-debug-apk` Artifact হিসেবে আপলোড করে।
-5. **Job 2 (`unit-tests`)**: `~/.m2/repository` ক্যাশ ব্যবহার করে পূর্ণ `:app:testDebugUnitTest` (সব Unit, Security, Toolchain ও Robolectric SDK 36 UI টেস্ট) চালায় এবং `tk-studio-unit-test-reports` Artifact আপলোড করে।
+4. **Job 1 (`build-apk`)**: `:app:assembleDebug` দিয়ে **Debug APK** তৈরি করে, `apksigner verify --verbose` ও `zipalign -c -v 4` দিয়ে সিগনেচার/অ্যালাইনমেন্ট যাচাই করে, SHA-256 প্রিন্ট করে এবং `tk-studio-debug-apk` Artifact হিসেবে আপলোড করে।
+5. **Job 2 (`unit-tests`)**: `~/.m2/repository` ক্যাশ ব্যবহার করে পূর্ণ `:app:testDebugUnitTest` (সব Unit, Security, Toolchain, End-to-End ও Robolectric SDK 36 UI টেস্ট) চালায় এবং `tk-studio-unit-test-reports` Artifact আপলোড করে।
 
 ---
 
@@ -36,8 +36,8 @@
   1. GitHub-এ আপনার রিপোজিটরি খুলুন।
   2. **Settings -> Actions -> General** অপশনে যান।
   3. **Allow all actions and reusable workflows** সিলেক্ট করে **Save** দিন।
-- *(ঐচ্ছিক — ভবিষ্যতে Signed Release APK চাইলে)*:
-  `app/build.gradle.kts` অনুযায়ী রিলিজ বিল্ডের জন্য আপনার নিজস্ব আপলোড কীস্টোর (`my-upload-key.jks`) এবং **Repository Secrets** হিসেবে `STORE_PASSWORD` ও `KEY_PASSWORD` প্রয়োজন হবে। এগুলো কখনোই কোডে commit করবেন না—শুধুমাত্র **Settings -> Secrets and variables -> Actions** এ সংরক্ষণ করবেন।
+- *(ঐচ্ছিক — ভবিষ্যতে Play Store Signed Release APK চাইলে)*:
+  `app/build.gradle.kts` অনুযায়ী রিলিজ বিল্ডের জন্য আপনার নিজস্ব আপলোড কীস্টোর (`my-upload-key.jks` বা `KEYSTORE_PATH`) এবং **Repository Secrets** হিসেবে `STORE_PASSWORD` ও `KEY_PASSWORD` প্রয়োজন হবে। এগুলো কখনোই কোডে commit করবেন না—শুধুমাত্র **Settings -> Secrets and variables -> Actions** এ সংরক্ষণ করবেন।
 
 ---
 
@@ -48,7 +48,7 @@
 ```bash
 git status
 git add .
-git commit -m "Update TK Studio branding, dark theme, toolchain & audit"
+git commit -m "Complete final audit, fixes & end-to-end verification tests"
 git push origin main
 ```
 

@@ -481,12 +481,38 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun restoreRecoveryDraft(draft: CrashRecoveryEntity) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                File(draft.targetPath).takeIf { it.parentFile?.exists() == true }?.writeText(draft.payload)
+            if (draft.kind == "BUILD_TASK") {
+                dao.deleteRecovery(draft.id)
+                selectBuildProject(draft.projectId)
+                _uiState.update { it.copy(recoveryDrafts = dao.getAllRecoveryRecords()) }
+                showMessage("Restored interrupted build context for ${File(draft.targetPath).name}")
+                return@launch
+            }
+            val written = withContext(Dispatchers.IO) {
+                val target = File(draft.targetPath)
+                if (!target.isDirectory && target.parentFile?.exists() == true) {
+                    target.writeText(draft.payload)
+                    true
+                } else false
             }
             dao.deleteRecovery(draft.id)
-            _uiState.update { it.copy(recoveryDrafts = dao.getAllRecoveryRecords()) }
-            showMessage("Recovered draft for ${File(draft.targetPath).name}")
+            _uiState.update { st ->
+                val nextTabs = if (written) {
+                    st.openTabs.map { t ->
+                        if (t.absolutePath == draft.targetPath) t.copy(content = draft.payload, savedContent = draft.payload) else t
+                    }
+                } else st.openTabs
+                st.copy(
+                    recoveryDrafts = dao.getAllRecoveryRecords(),
+                    openTabs = nextTabs,
+                    previewRevision = st.previewRevision + 1
+                )
+            }
+            showMessage(
+                if (written) "Recovered draft for ${File(draft.targetPath).name}"
+                else "Cleared unavailable draft record",
+                isError = !written
+            )
         }
     }
 
@@ -601,9 +627,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             workspaceRepo.deleteProject(projectId)
             dao.clearProjectCache(projectId)
             _uiState.update { state ->
+                val remainingTabs = state.openTabs.filterNot { it.projectId == projectId }
+                val nextActive = if (state.activeTabPath != null && remainingTabs.none { it.absolutePath == state.activeTabPath }) {
+                    remainingTabs.lastOrNull()?.absolutePath
+                } else state.activeTabPath
                 state.copy(
                     explorerProject = if (state.explorerProject?.id == projectId) null else state.explorerProject,
-                    openTabs = state.openTabs.filterNot { it.projectId == projectId },
+                    openTabs = remainingTabs,
+                    activeTabPath = nextActive,
+                    liveProjectId = if (state.liveProjectId == projectId) null else state.liveProjectId,
+                    liveProjectFiles = if (state.liveProjectId == projectId) emptyList() else state.liveProjectFiles,
+                    selectedBuildProjectId = if (state.selectedBuildProjectId == projectId) null else state.selectedBuildProjectId,
                     incrementalCacheCount = dao.countCacheEntries()
                 )
             }
@@ -1215,6 +1249,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             res.onSuccess { (backup, count) ->
                 refreshBuildDiagnostics(proj.id)
                 refreshProjectsOnly()
+                reloadLiveTabsForProject(proj)
                 showMessage("Applied $count safe manifest fix(es); backup saved (${backup.name})")
             }.onFailure { err ->
                 showMessage("Safe repair failed: ${err.message}", isError = true)
@@ -1234,13 +1269,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val queueId = UUID.randomUUID().toString().take(8)
             val mode = _uiState.value.selectedBuildMode
             val profile = _uiState.value.selectedBuildProfile
+            val tools = _uiState.value.toolchainItems.ifEmpty { toolchainRepo.inspectToolchain() }
             val cfg = if (mode == BuildMode.AUTO) {
-                _uiState.value.autoBuildProposal?.proposedConfig ?: _uiState.value.buildConfigSpec
+                buildEngine.buildAutoProposal(proj, _uiState.value.buildConfigSpec, tools).proposedConfig
             } else {
                 _uiState.value.buildConfigSpec
             }
             val selectedKey = _uiState.value.signingKeys.firstOrNull { it.alias == cfg.signingAlias }
-            val tools = _uiState.value.toolchainItems.ifEmpty { toolchainRepo.inspectToolchain() }
 
             dao.upsertBuildQueue(
                 BuildQueueEntity(
@@ -1723,6 +1758,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(gitMergePreview = null) }
                 refreshLocalGit(project)
                 refreshProjectsOnly()
+                reloadLiveTabsForProject(project)
                 if (res.conflictingFiles.isEmpty()) {
                     showMessage("Merged '$sourceBranch' cleanly (${res.cleanFiles.size} file(s))")
                 } else {
@@ -1739,6 +1775,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }.onSuccess {
                 refreshLocalGit(project)
                 refreshProjectsOnly()
+                reloadLiveTabsForProject(project)
                 showMessage("Resolved conflict in $relativePath (${if (keepOurs) "kept ours" else "accepted theirs"})")
             }.onFailure { showMessage("Resolve conflict failed: ${it.message}", isError = true) }
         }
@@ -1763,6 +1800,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }.onSuccess { count ->
                 refreshLocalGit(project)
                 refreshProjectsOnly()
+                reloadLiveTabsForProject(project)
                 showMessage("Applied stash ($count file(s))")
             }.onFailure { showMessage("Pop stash failed: ${it.message}", isError = true) }
         }
@@ -2410,6 +2448,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             backupRepo.restoreSnapshot(snapshot, project, password).onSuccess { count ->
                 val list = backupRepo.loadSnapshots()
                 refreshProjectsOnly()
+                reloadLiveTabsForProject(project)
                 _uiState.update { it.copy(backups = list, isBackupBusy = false, backupDiffPreview = null) }
                 showMessage("Restored $count files (pre-rollback backup saved)")
             }.onFailure {
@@ -2486,10 +2525,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleProjectPermission(project: ProjectMetadata, permission: String, add: Boolean) {
         viewModelScope.launch {
-            codeMapEngine.toggleProjectPermission(project, permission, add).onSuccess {
-                scanProjectCodeMap(project)
-                showMessage(if (add) "Added $permission" else "Removed $permission")
-            }
+            codeMapEngine.toggleProjectPermission(project, permission, add)
+                .onSuccess {
+                    scanProjectCodeMap(project)
+                    showMessage(if (add) "Added $permission" else "Removed $permission")
+                }
+                .onFailure { err ->
+                    showMessage("Permission update failed: ${err.message}", isError = true)
+                }
         }
     }
 
@@ -2508,10 +2551,41 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun backupRoomDatabase() {
         viewModelScope.launch {
-            dbIntegrity.backupDatabaseFile().onSuccess { file ->
-                runQaSuite()
-                showMessage("Database backed up (${file.name})")
+            dbIntegrity.backupDatabaseFile()
+                .onSuccess { file ->
+                    runQaSuite()
+                    showMessage("Database backed up (${file.name})")
+                }
+                .onFailure { err ->
+                    showMessage("Database backup failed: ${err.message}", isError = true)
+                }
+        }
+    }
+
+    private suspend fun reloadLiveTabsForProject(project: ProjectMetadata) {
+        val refreshedFiles = withContext(Dispatchers.IO) { workspaceRepo.listAllEditableFiles(project) }
+        val reloadedTabText = withContext(Dispatchers.IO) {
+            _uiState.value.openTabs
+                .filter { it.projectId == project.id && File(it.absolutePath).isFile }
+                .associate { it.absolutePath to workspaceRepo.readFileText(it.absolutePath) }
+        }
+        _uiState.update { st ->
+            val updatedTabs = st.openTabs.mapNotNull { tab ->
+                if (tab.projectId != project.id) tab
+                else {
+                    val fresh = reloadedTabText[tab.absolutePath] ?: return@mapNotNull null
+                    tab.copy(content = fresh, savedContent = fresh)
+                }
             }
+            val nextActive = if (st.activeTabPath != null && updatedTabs.none { it.absolutePath == st.activeTabPath }) {
+                updatedTabs.lastOrNull()?.absolutePath
+            } else st.activeTabPath
+            st.copy(
+                openTabs = updatedTabs,
+                activeTabPath = nextActive,
+                liveProjectFiles = if (st.liveProjectId == project.id) refreshedFiles else st.liveProjectFiles,
+                previewRevision = st.previewRevision + 1
+            )
         }
     }
 

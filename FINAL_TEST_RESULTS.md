@@ -1,6 +1,6 @@
 # TK Studio (`0.6.8`) — Final Test Results
 
-All tests and binary verifications below were executed **after the final branding, Dark-theme restoration, UX fix, and documentation/test updates**.
+All builds, static checks, pure-JVM unit/security/toolchain/E2E tests, and APK binary verifications below were executed **after the final code fixes and test additions**.
 
 ---
 
@@ -8,41 +8,42 @@ All tests and binary verifications below were executed **after the final brandin
 
 | Metric | Count | Notes |
 |---|---:|---|
-| **Total Automated Pure-JVM Tests Executed** | **36** | `ExampleUnitTest` (23) + `AuditVerificationTest` (6) + `ToolchainEnginesTest` (7) |
-| **Passed** | **36** | Zero failures and zero skipped tests across all 36 pure-JVM tests |
-| **Failed** | **0** | Pure-JVM, security, CI workflow, branding, and toolchain suites all green |
-| **Fixed & Added in Final Audit** | **7** | Added & verified 7 `ToolchainEnginesTest` tests covering ZipAlign, ApkSigner, AAPT2, DEX, Kotlin Analyzer, SDK/Dark Theme, and PNG/Mipmap Logo integrity |
-| **Blocked Locally (Offline Sandbox / Missing Runtime)** | **3** | `ExampleRobolectricTest` (3 tests blocked by offline `MavenArtifactFetcher` `IOException`), Emulator/ADB `androidTest` (`BLOCKED`), `:app:assembleRelease` (`my-upload-key.jks` & passwords absent) |
-| **Not Tested (Live Network / Device Hardware)** | **4** | Live GitHub OAuth & push/pull endpoints, remote GitHub Actions cloud runner execution, physical device WebView touch gestures, Android 13+ notification permission dialog |
+| **Total Automated Pure-JVM Tests Executed** | **40** | `ExampleUnitTest` (23) + `AuditVerificationTest` (6) + `ToolchainEnginesTest` (7) + `EndToEndEnginesAuditTest` (4) |
+| **Passed** | **40** | Zero failures and zero skipped tests across all 40 pure-JVM tests |
+| **Failed** | **0** | All 4 pure-JVM suites passed cleanly |
+| **New Audit Tests Added** | **4** | `EndToEndEnginesAuditTest` (HTML/Java/Kotlin/XML fixtures, XXE & corrupt archive rejection, AXML+ARSC+DEX+ZipAlign+v1/v2 APK roundtrip, Git stash/pop/reset & secret repair, backup corruption rollback) |
+| **Blocked Locally (Offline Sandbox / Missing Runtime)** | **3** | `ExampleRobolectricTest` (blocked by offline `MavenArtifactFetcher IOException`), Emulator/ADB `androidTest` (`BLOCKED`), `:app:assembleRelease` (`my-upload-key.jks` & passwords absent) |
+| **Not Tested (Live Network / Device Hardware)** | **4** | Live GitHub OAuth & push/pull endpoints, remote GitHub Actions cloud runner execution, physical device WebView touch gestures, Android 13+ runtime notification prompt |
 
 ---
 
 ## 2. Exact Commands & Verified Outcomes
 
-### A. Applet Build Check
-- **Command**: `compile_applet`
-- **Outcome**: **PASS** (`Build succeeded - the applet is compiled`)
+### A. Applet Build & Android Lint Check
+- **`compile_applet`**: **PASS** (`Build succeeded - the applet is compiled`)
+- **`lint_applet`** (`:app:lintDebug` + `:app:lint`): **PASS** (`BUILD SUCCESSFUL in 2m 23s`, HTML report written to `app/build/reports/lint-results-debug.html`)
 
-### B. Full Pure-JVM Unit, Security, CI & Toolchain Suite + Debug APK Build (Exact CI Flags)
-- **Command**: `gradle :app:compileDebugKotlin :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.AuditVerificationTest" --tests "com.example.ToolchainEnginesTest" :app:assembleDebug --rerun-tasks "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2 --no-configuration-cache --console=plain`
-- **Outcome**: **PASS** (`BUILD SUCCESSFUL in 2m 58s`, 49 actionable tasks executed)
+### B. Full Pure-JVM Test Suite + Debug APK Build (Exact CI Flags)
+- **Command**: `gradle :app:compileDebugKotlin :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.AuditVerificationTest" --tests "com.example.ToolchainEnginesTest" --tests "com.example.EndToEndEnginesAuditTest" :app:assembleDebug --rerun-tasks "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2 --no-configuration-cache --console=plain`
+- **Outcome**: **PASS** (`BUILD SUCCESSFUL in 1m 59s`, 49 actionable tasks executed)
 
-| Test Suite | Passed | Failed | Skipped | Scope Verified |
-|---|---:|---:|---:|---|
-| `com.example.ExampleUnitTest` | **23** | 0 | 0 | 7 Glow Themes & Cyber Blue dark/light tokens, 266 Tutorials, 5 Languages (`en`, `bn`, `zh`, `ar` RTL, `ur` RTL), Workflow YAML generator/validator, Utility tools, Secret redaction, Build profiles, Web-to-APK wrapper codegen/limits, Native compat & safe manifest repair, Local `.tkstudio_git` flows, APK SDK compat, KeyVault & PinVault crypto, Resource audit, Settings JSON export |
-| `com.example.AuditVerificationTest` | **6** | 0 | 0 | `WorkspaceSecurityCore` (ZIP Slip/empty/self-descendant), `BackupRestoreCore` (2-phase staged restore + rollback), `ApkToolRepository.inspectZipArchiveAlignment`, `LivePreviewSecurityCore` (`https://tkpreview.local/` origin & confinement), `WebToApkWrapperEngine` + `NativeCompatibilityAnalyzer`, and `/.github/workflows/android-ci.yml` security & secret audit |
-| `com.example.ToolchainEnginesTest` | **7** | 0 | 0 | `ZipAlignEngine` (4-byte `STORED` & 4096-byte `.so` alignment), `ApkSignerEngine` (EC & RSA JAR v1 + APK Sig Block v2 `"APK Sig Block 42"`), `Aapt2ResourceEngine` (AXML compile/decode, `resources.arsc`, `res/` naming lint), `DexToolkitEngine` (DEX 035 build + Adler32/SHA-1 corruption check), `KotlinSourceAnalyzerEngine` (nested comments, raw strings, syntax diagnostics), `AndroidSdkRegistryEngine` + `ThemeBrightnessMode.DARK` default, and `tk_studio_logo.png` / adaptive XML / `mipmap-{mdpi..xxxhdpi}` / `themes.xml` dark config |
+| Test Suite | Passed | Failed | Skipped | Time | Scope Verified |
+|---|---:|---:|---:|---:|---|
+| `com.example.ExampleUnitTest` | **23** | 0 | 0 | 1.314s | 7 Glow Themes & Cyber Blue dark/light tokens, 266 Tutorials, 5 Languages (`en`, `bn`, `zh`, `ar` RTL, `ur` RTL), Workflow YAML, Utility tools, Secret redaction, Build profiles, Web-to-APK wrapper, Native compat & safe repair, Local `.tkstudio_git`, APK SDK compat, KeyVault & PinVault crypto, Resource audit, Settings JSON export |
+| `com.example.AuditVerificationTest` | **6** | 0 | 0 | 0.092s | `WorkspaceSecurityCore` (ZIP Slip/empty/self-descendant), `BackupRestoreCore` (2-phase staged restore + rollback), `ApkToolRepository.inspectZipArchiveAlignment`, `LivePreviewSecurityCore` (`https://tkpreview.local/`), `WebToApkWrapperEngine` + `NativeCompatibilityAnalyzer`, `/.github/workflows/android-ci.yml` security & secret audit |
+| `com.example.ToolchainEnginesTest` | **7** | 0 | 0 | 0.701s | `ZipAlignEngine` (4-byte `STORED` & 4KB `.so`), `ApkSignerEngine` (EC & RSA JAR v1 + APK Sig Block v2 `"APK Sig Block 42"`), `Aapt2ResourceEngine` (AXML compile/decode, `resources.arsc`, `res/` lint), `DexToolkitEngine` (DEX 035 + Adler32/SHA-1 corruption detect), `KotlinSourceAnalyzerEngine` (nested comments, raw strings, syntax checks), `AndroidSdkRegistryEngine` + `ThemeBrightnessMode.DARK` default, `tk_studio_logo.png` / adaptive XML / `mipmap-{mdpi..xxxhdpi}` / `themes.xml` dark config |
+| `com.example.EndToEndEnginesAuditTest` | **4** | 0 | 0 | 0.777s | HTML/Java/Kotlin/XML fixtures + XXE block + corrupt ZIP rejection, full pure-Kotlin APK binary roundtrip (AXML + ARSC + DEX + ZipAlign + JAR v1 & v2 sign + readback), Local Git stash/pop/reset + `SecretScannerCore` line repair, Backup corrupt archive rollback |
 
 ### C. Robolectric UI Test Status in Offline Container
 - **Command**: `gradle :app:testDebugUnitTest --tests "com.example.ExampleRobolectricTest" --console=plain`
-- **Outcome**: **BLOCKED** — `ExampleRobolectricTest > classMethod FAILED` with `MavenArtifactFetcher.java:129` -> `java.io.IOException at HttpURLConnection.java:2034` because the offline container blocks outbound Maven downloads required by Robolectric for Android SDK 36 runtime JARs. Runs remotely on GitHub Actions CI where network access and `~/.m2/repository` cache exist.
+- **Outcome**: **BLOCKED** — `ExampleRobolectricTest > classMethod FAILED` (`MavenArtifactFetcher.java:129` -> `java.io.IOException at HttpURLConnection.java:2034`) because the offline container blocks outbound Maven Central access for Robolectric SDK 36 runtime JARs. Runs remotely in the online GitHub Actions `unit-tests` job with `~/.m2/repository` caching.
 
 ### D. Debug APK Binary Artifact Verification
 - **Artifact Path**: `app/build/outputs/apk/debug/app-debug.apk`
 - **File Size**: `20,256,877` bytes (~19.32 MB)
-- **SHA-256**: `84463c568c344d01b590ab9e5d814d21f1de83ccd25b231b595d3512e6e06d45`
+- **SHA-256**: `5beaa2d8e8c134dd7eea8f5adf143597e16c94a4ee72bc970f2a7174bc8f5ba5`
 - **Signature Verification** (`apksigner verify --verbose app/build/outputs/apk/debug/app-debug.apk`):
-  - **Exit Code**: `0` (**PASS** — `Verified using v2 scheme (APK Signature Scheme v2): true`, `Number of signers: 1`)
+  - **Exit Code**: `0` (**PASS** — `Verifies`, `Verified using v2 scheme (APK Signature Scheme v2): true`, `Number of signers: 1`)
 - **Alignment Verification** (`zipalign -c -v 4 app/build/outputs/apk/debug/app-debug.apk`):
   - **Exit Code**: `0` (**PASS** — `Verification successful`)
 
@@ -50,7 +51,7 @@ All tests and binary verifications below were executed **after the final brandin
 
 ## 3. Blocked & Untested Scenarios (Explicit Disclosure)
 
-1. **Robolectric SDK 36 UI Tests (`ExampleRobolectricTest`)**: **BLOCKED** offline inside build container (`MavenArtifactFetcher IOException`). Execute on GitHub Actions CI or online workstation to re-verify all 3 Compose UI tests (`verifyAppIdentityAndVersion`, `verifyBottomNavOrderAndProfileSettingsGear`, `verifyCreateProjectAndNavigateAllCoreTabs`).
-2. **Android Emulator / ADB Instrumented Tests (`app/src/androidTest/`)**: **BLOCKED** — No emulator daemon or `adb` bridge exists inside this container.
-3. **Signed Release APK (`gradle :app:assembleRelease`)**: **BLOCKED** — Developer's private `my-upload-key.jks` and `STORE_PASSWORD`/`KEY_PASSWORD` secrets are not in the workspace.
-4. **Live GitHub OAuth + Push/Pull + Remote Cloud CI + Physical Device Smoke**: **NOT TESTED** — Requires developer's live GitHub push/credentials and physical device / streaming emulator interaction with `app-debug.apk`.
+1. **Robolectric SDK 36 UI Tests (`ExampleRobolectricTest`)**: **BLOCKED** offline inside build container (`MavenArtifactFetcher IOException`). Execute on GitHub Actions CI or an online workstation to run all 3 Compose UI tests.
+2. **Android Emulator / ADB Instrumented Tests (`app/src/androidTest/`)**: **BLOCKED** — No Android emulator daemon or `adb` bridge exists inside this execution environment.
+3. **Signed Release APK (`gradle :app:assembleRelease`)**: **BLOCKED** — Developer's private `my-upload-key.jks` and `STORE_PASSWORD`/`KEY_PASSWORD` secrets are not included in the workspace.
+4. **Live GitHub OAuth + Push/Pull + Remote Cloud CI + Physical Device Smoke**: **NOT TESTED** — Requires developer's live GitHub credentials/push and physical Android hardware or streaming emulator verification with `app-debug.apk`.

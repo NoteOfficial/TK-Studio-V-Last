@@ -578,8 +578,12 @@ fun BuildCenterScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     val visibleLogs = state.activeBuildLogs.filter { line ->
-                        (logFilter == "ALL" || line.contains(logFilter, ignoreCase = true)) &&
-                            (logSearch.isBlank() || line.contains(logSearch, ignoreCase = true))
+                        val matchesSeverity = when (logFilter) {
+                            "ALL" -> true
+                            "FAILED" -> line.contains("FAIL", ignoreCase = true) || line.contains("ERROR", ignoreCase = true)
+                            else -> line.contains(logFilter, ignoreCase = true)
+                        }
+                        matchesSeverity && (logSearch.isBlank() || line.contains(logSearch, ignoreCase = true))
                     }
                     visibleLogs.takeLast(14).forEach { line ->
                         Text(line, style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)

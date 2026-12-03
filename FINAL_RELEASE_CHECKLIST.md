@@ -1,21 +1,22 @@
-# TK Studio (`0.6.8`) — Final Release Checklist
+# TK Studio (`0.6.8`) — Final Release Readiness Checklist
 
-| # | Release Gate | Status | Evidence / Required Action |
+| Status | # | Release Gate | Evidence / Required Developer Action |
 |---|---|---|---|
-| 1 | App Identity (`com.tkofficial.tkstudio`, `0.6.8`, `versionCode = 1`) | **PASS** | Verified in `app/build.gradle.kts`, `AndroidManifest.xml`, and `strings.xml`. |
-| 2 | Custom PNG Brand Logo (`tk_studio_logo.png` + Full-Bleed Adaptive Icon + Mipmaps + In-App Headers) | **PASS** | Verified in `ToolchainEnginesTest.customLogoAndDarkThemeAssetsAreConfiguredCorrectly` and `BrandAndCanvasArt.kt`. |
-| 3 | Cyber Blue Dark Theme Default + 7 Themes + Light/System Switching + Reduce Motion | **PASS** | Verified in `ExampleUnitTest` + `ToolchainEnginesTest` + `SettingsScreen.kt` + dark `res/values/themes.xml`. |
-| 4 | Developer Attribution & Contact (`TK OFFICIAL`, `tkofficial68@gmail.com`, `@MR_TK_68`) | **PASS** | Verified across Profile/Settings/About UI screens. |
-| 5 | 5 Bottom Tabs, Profile Brand Mark, Settings Gear & Adaptive Tablet Rail | **PASS** | Verified in `MainActivity.kt` and `ProfileScreen.kt`. |
-| 6 | 5 Languages (`en`, `bn`, `zh`, `ar` RTL, `ur` RTL) & 266 Tutorials | **PASS** | Verified 100% completeness in `ExampleUnitTest`. |
-| 7 | Pure-Kotlin On-Device Toolchain (`10/10` Active: Kotlin Analyzer, AAPT2, DEX, ZipAlign, ApkSigner, SDK Catalog) | **PASS** | Verified in `ToolchainEnginesTest` (7/7 tests) and `ToolchainRepository.runSelfTest`. |
-| 8 | Least-Privilege Manifest Permissions & Google Play Storage Compliance | **PASS** | `INTERNET`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS` only; Photo Picker / SAF used instead of broad storage permissions. |
-| 9 | Cloud Backup Exclusion (`allowBackup=false`, vault/keystore/DataStore excluded) | **PASS** | Verified in `AndroidManifest.xml`, `backup_rules.xml`, and `data_extraction_rules.xml`. |
-| 10 | Path Traversal / ZIP Slip / XML Entity / WebView Origin Security | **PASS** | Verified in `AuditVerificationTest` (`WorkspaceSecurityCore`, `BackupRestoreCore`, `LivePreviewSecurityCore`, XML validators). |
-| 11 | Pure-JVM Unit, Security, CI & Toolchain Test Suite (`36/36`) | **PASS** | `gradle :app:testDebugUnitTest --tests ExampleUnitTest --tests AuditVerificationTest --tests ToolchainEnginesTest` exited `0`. |
-| 12 | Debug APK Build, v2 Signature & 4-Byte Zipalign | **PASS** | `app-debug.apk` (`20,256,877` bytes, SHA-256 `84463c56...6e06d45`, `apksigner` + `zipalign` exit `0`). |
-| 13 | GitHub Actions Automatic Build Workflow (`/.github/workflows/android-ci.yml`) | **PASS** | Passes `WorkflowBuilderEngine.auditWorkflow` & `SecretScannerCore` (`AuditVerificationTest`). |
-| 14 | Robolectric UI Compose Suite (`ExampleRobolectricTest`, 3 tests) | **BLOCKED** | Offline container blocks Maven Central SDK 36 download; verify via GitHub Actions `unit-tests` job after push. |
-| 15 | Physical Device / Streaming Emulator Interactive Smoke Test | **NOT TESTED** | Install `app-debug.apk` on Android hardware/emulator and test launcher icon, dark theme, Live Coding WebView, SAF picker, and PIN lock. |
-| 16 | Release Keystore Signing (`:app:assembleRelease`) | **BLOCKED** | Developer must supply `my-upload-key.jks` + `STORE_PASSWORD` & `KEY_PASSWORD` secrets for Play Store distribution. |
-| 17 | GitHub Cloud CI Remote Execution & Live OAuth Smoke Test | **NOT TESTED** | Push code to `main`/`master` on GitHub to execute cloud CI and retrieve `tk-studio-debug-apk` artifact. |
+| [x] | 1 | App Identity (`com.tkofficial.tkstudio`, `0.6.8`, `versionCode = 1`) | Verified in `app/build.gradle.kts`, `AndroidManifest.xml`, and `strings.xml`. |
+| [x] | 2 | Custom PNG Brand Logo (`tk_studio_logo.png` + Full-Bleed Adaptive Icon + Mipmaps + In-App Headers) | Verified in `ToolchainEnginesTest` and `BrandAndCanvasArt.kt`. |
+| [x] | 3 | Cyber Blue Dark Theme Default (`#080A12`) + 7 Themes + Light/System Switching + Reduce Motion | Verified in `ExampleUnitTest`, `ToolchainEnginesTest`, `SettingsScreen.kt`, and dark `themes.xml`. |
+| [x] | 4 | Developer Attribution (`TK OFFICIAL`, `tkofficial68@gmail.com`, `@MR_TK_68`) | Verified in `ProfileScreen.kt` and `SettingsScreen.kt` (`About`). |
+| [x] | 5 | 5 Bottom Tabs, Adaptive Tablet Rail & Sub-Screen `BackHandler` | Verified in `MainActivity.kt` and secondary screens. |
+| [x] | 6 | 5 Languages (`en`, `bn`, `zh`, `ar` RTL, `ur` RTL) & 266 Tutorials (`23` Series) | Verified 100% key completeness in `ExampleUnitTest`. |
+| [x] | 7 | Pure-Kotlin On-Device Toolchain (`10/10` Active + Self-Tests) | Verified in `ToolchainEnginesTest` and `EndToEndEnginesAuditTest`. |
+| [x] | 8 | Least-Privilege Manifest (`INTERNET`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`) & Play Storage Compliance | Verified in `AndroidManifest.xml`, `SettingsScreen.kt`, and `lintDebug`; SAF + Photo Picker used instead of broad storage permissions. |
+| [x] | 9 | Cloud Backup Exclusion (`allowBackup=false`, vault/keystore/DataStore excluded) | Verified in `AndroidManifest.xml`, `backup_rules.xml`, and `data_extraction_rules.xml`. |
+| [x] | 10 | Security Guards (ZIP-Slip, Atomic Restore, XXE Block, `https://tkpreview.local/` WebView, Secret Redaction, PIN Lockout) | Verified across `AuditVerificationTest`, `ExampleUnitTest`, and `EndToEndEnginesAuditTest`. |
+| [x] | 11 | Android Lint (`:app:lintDebug` + `:app:lint`) & Zero Placeholder/Mock Code | `lint_applet` exited cleanly (`BUILD SUCCESSFUL`). |
+| [x] | 12 | Pure-JVM Unit, Security, CI, Toolchain & End-to-End Test Suite (**40/40 PASS**) | Executed with exact CI flags; `0` failures, `0` skipped. |
+| [x] | 13 | Debug APK Build, v2 Signature & 4-Byte ZipAlign | `app/build/outputs/apk/debug/app-debug.apk` (`20,256,877` bytes, SHA-256 `5beaa2d8e8c134dd7eea8f5adf143597e16c94a4ee72bc970f2a7174bc8f5ba5`, `apksigner` + `zipalign` exit `0`). |
+| [x] | 14 | GitHub Actions Automatic Build Workflow (`/.github/workflows/android-ci.yml`) | Passes `WorkflowBuilderEngine.auditWorkflow` & `SecretScannerCore` (`AuditVerificationTest`). |
+| [ ] | 15 | **BLOCKED Locally**: Robolectric SDK 36 UI Compose Suite (`ExampleRobolectricTest`, 3 tests) | Offline sandbox blocks Maven Central SDK 36 download; verify remotely via GitHub Actions `unit-tests` job after push. |
+| [ ] | 16 | **NOT TESTED Locally**: Physical Device / Emulator Interactive Smoke Test | Install `app-debug.apk` on physical device or streaming emulator to test launcher icon, dark UI, touch ergonomics, Live Coding WebView, SAF picker, and PIN lock. |
+| [ ] | 17 | **BLOCKED Locally**: Signed Release APK/AAB (`:app:assembleRelease`) | Supply private `my-upload-key.jks` (or `KEYSTORE_PATH`) + `STORE_PASSWORD` & `KEY_PASSWORD` before Play Store release upload. |
+| [ ] | 18 | **NOT TESTED Locally**: Live GitHub OAuth Device Flow, Remote Push/Pull & Cloud CI Run | Push code to `main`/`master` on GitHub, authorize live OAuth/PAT, and download `tk-studio-debug-apk` from Actions Artifacts. |
