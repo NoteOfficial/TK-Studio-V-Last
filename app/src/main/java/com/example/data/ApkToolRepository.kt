@@ -186,6 +186,9 @@ class ApkToolRepository(private val context: Context) {
             var hasManifest = false
             var manifestBytes: ByteArray? = null
             var hasMetaInfSig = false
+            val metaInfCertBlocks = mutableListOf<ByteArray>()
+            val dexNotes = mutableListOf<String>()
+            var totalDexMethods = 0
             var allUncompressedAligned = true
             val notes = mutableListOf<String>()
 
@@ -211,14 +214,25 @@ class ApkToolRepository(private val context: Context) {
                         )
                         if (e.name == "AndroidManifest.xml") {
                             hasManifest = true
-                            manifestBytes = zip.getInputStream(e).readBytes()
+                            manifestBytes = zip.getInputStream(e).use { it.readBytes() }
                         }
-                        if (e.name.startsWith("classes") && e.name.endsWith(".dex")) dexCount++
+                        if (e.name.startsWith("classes") && e.name.endsWith(".dex")) {
+                            dexCount++
+                            val dexBytes = zip.getInputStream(e).use { it.readBytes() }
+                            val dexInfo = DexToolkitEngine.inspectDexBytes(dexBytes)
+                            totalDexMethods += dexInfo.methodCount
+                            if (dexInfo.isValid) {
+                                dexNotes.add("${e.name}: DEX ${dexInfo.dexVersion} (${dexInfo.classCount} classes, ${dexInfo.methodCount} methods)")
+                            } else {
+                                dexNotes.add("${e.name}: ${dexInfo.summaryNote}")
+                            }
+                        }
                         if (e.name.startsWith("lib/")) {
                             e.name.split('/').getOrNull(1)?.let { abis.add(it) }
                         }
                         if (e.name.startsWith("META-INF/") && (e.name.endsWith(".RSA") || e.name.endsWith(".DSA") || e.name.endsWith(".EC"))) {
                             hasMetaInfSig = true
+                            metaInfCertBlocks.add(zip.getInputStream(e).use { it.readBytes() })
                         }
                     }
                 }
@@ -226,11 +240,13 @@ class ApkToolRepository(private val context: Context) {
 
             // Try Android PackageManager for authoritative manifest + signature inspection
             val pkgInfo = readArchivePackageInfo(file.absolutePath)
-            val permissions = mutableSetOf<String>()
-            val activities = mutableListOf<String>()
-            val services = mutableListOf<String>()
-            val receivers = mutableListOf<String>()
-            val providers = mutableListOf<String>()
+            val decodedAxml = manifestBytes?.let { Aapt2ResourceEngine.decodeBinaryManifest(it) }
+
+            val permissions = linkedSetOf<String>()
+            val activities = linkedSetOf<String>()
+            val services = linkedSetOf<String>()
+            val receivers = linkedSetOf<String>()
+            val providers = linkedSetOf<String>()
 
             pkgInfo?.requestedPermissions?.let { permissions.addAll(it) }
             pkgInfo?.activities?.mapTo(activities) { it.name }
@@ -238,8 +254,16 @@ class ApkToolRepository(private val context: Context) {
             pkgInfo?.receivers?.mapTo(receivers) { it.name }
             pkgInfo?.providers?.mapTo(providers) { it.name }
 
-            // Fallback / supplemental AXML binary string pool scan if PackageManager didn't populate all fields
-            val axmlStrings = manifestBytes?.let { extractAxmlStrings(it) } ?: emptyList()
+            // Supplement with Aapt2ResourceEngine binary AXML tree when PackageManager misses fields
+            if (decodedAxml != null) {
+                if (permissions.isEmpty()) permissions.addAll(decodedAxml.permissions)
+                if (activities.isEmpty()) activities.addAll(decodedAxml.activities)
+                if (services.isEmpty()) services.addAll(decodedAxml.services)
+                if (receivers.isEmpty()) receivers.addAll(decodedAxml.receivers)
+                if (providers.isEmpty()) providers.addAll(decodedAxml.providers)
+            }
+
+            val axmlStrings = decodedAxml?.strings ?: manifestBytes?.let { extractAxmlStrings(it) } ?: emptyList()
             if (permissions.isEmpty()) {
                 axmlStrings.filter { it.startsWith("android.permission.") }.forEach { permissions.add(it) }
             }
@@ -249,7 +273,9 @@ class ApkToolRepository(private val context: Context) {
             val hasV2Block = detectApkSigBlockV2(file)
             if (hasV2Block) sigSchemes.add("v2/v3 (APK Signature Block)")
 
-            val certs = extractSigningCertificates(pkgInfo)
+            val certs = extractSigningCertificates(pkgInfo).ifEmpty {
+                extractFallbackCertificatesFromBlobs(metaInfCertBlocks)
+            }
             val isVerified = certs.isNotEmpty() || sigSchemes.isNotEmpty()
 
             if (!hasManifest) {
@@ -258,11 +284,17 @@ class ApkToolRepository(private val context: Context) {
             if (sigSchemes.isEmpty()) {
                 notes.add("No APK signature block or META-INF certificate detected (unsigned archive).")
             }
+            notes.addAll(dexNotes.take(4))
+            if (totalDexMethods > 65536) {
+                notes.add("Multidex active: total DEX method references ($totalDexMethods) exceed 65K single-DEX ceiling.")
+            }
 
             val vCode = if (pkgInfo != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode
                 else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
-            } else 0L
+            } else {
+                decodedAxml?.versionCode ?: 0L
+            }
 
             ApkInspectionReport(
                 fileName = file.name,
@@ -271,16 +303,19 @@ class ApkToolRepository(private val context: Context) {
                 sha256 = hashes.sha256,
                 sha1 = hashes.sha1,
                 md5 = hashes.md5,
-                packageName = pkgInfo?.packageName ?: axmlStrings.firstOrNull { it.contains('.') && !it.startsWith("android.") && !it.contains('/') } ?: "Unknown",
-                versionName = pkgInfo?.versionName ?: "Unknown",
+                packageName = pkgInfo?.packageName
+                    ?: decodedAxml?.packageName
+                    ?: axmlStrings.firstOrNull { it.contains('.') && !it.startsWith("android.") && !it.contains('/') }
+                    ?: "Unknown",
+                versionName = pkgInfo?.versionName ?: decodedAxml?.versionName ?: "Unknown",
                 versionCode = vCode,
-                minSdk = pkgInfo?.applicationInfo?.minSdkVersion,
-                targetSdk = pkgInfo?.applicationInfo?.targetSdkVersion,
+                minSdk = pkgInfo?.applicationInfo?.minSdkVersion ?: decodedAxml?.minSdk,
+                targetSdk = pkgInfo?.applicationInfo?.targetSdkVersion ?: decodedAxml?.targetSdk,
                 permissions = permissions.sorted(),
-                activities = activities,
-                services = services,
-                receivers = receivers,
-                providers = providers,
+                activities = activities.toList(),
+                services = services.toList(),
+                receivers = receivers.toList(),
+                providers = providers.toList(),
                 entries = entries.sortedBy { it.path },
                 dexCount = dexCount,
                 abis = abis.sorted(),
@@ -292,6 +327,59 @@ class ApkToolRepository(private val context: Context) {
                 parseNotes = notes
             )
         }
+    }
+
+    suspend fun alignApkFile(sourceFile: File): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = sourceFile.nameWithoutExtension.removeSuffix("_aligned").removeSuffix("_signed")
+            val outFile = File(cacheApkDir, "${base}_aligned.apk")
+            ZipAlignEngine.alignZipOrApk(sourceFile, outFile).getOrThrow()
+            outFile
+        }
+    }
+
+    suspend fun signApkFile(
+        sourceFile: File,
+        key: com.example.model.SigningKeyInfo?,
+        password: String
+    ): Result<ApkSignSummary> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = sourceFile.nameWithoutExtension.removeSuffix("_signed")
+            val outFile = File(cacheApkDir, "${base}_signed.apk")
+            if (key != null) {
+                require(password.isNotBlank()) { "Keystore password required for '${key.alias}'." }
+                ApkSignerEngine.signApkWithStoredVaultKey(context.filesDir, sourceFile, outFile, key, password).getOrThrow()
+            } else {
+                val kp = ApkSignerEngine.generateQuickDevKeyPair("EC")
+                ApkSignerEngine.signApk(sourceFile, outFile, kp.private, kp.public, null, alignFirst = true).getOrThrow()
+            }
+        }
+    }
+
+    private fun extractFallbackCertificatesFromBlobs(blobs: List<ByteArray>): List<ApkSigningCertInfo> {
+        if (blobs.isEmpty()) return emptyList()
+        val cf = CertificateFactory.getInstance("X.509")
+        val certs = mutableListOf<ApkSigningCertInfo>()
+        blobs.forEach { blob ->
+            runCatching {
+                val parsed = cf.generateCertificates(ByteArrayInputStream(blob))
+                parsed.forEach { c ->
+                    val cert = c as? X509Certificate ?: return@forEach
+                    val fp = MessageDigest.getInstance("SHA-256")
+                        .digest(cert.encoded)
+                        .joinToString(":") { "%02X".format(it) }
+                    certs.add(
+                        ApkSigningCertInfo(
+                            subject = cert.subjectX500Principal.name,
+                            issuer = cert.issuerX500Principal.name,
+                            sha256Fingerprint = fp,
+                            algorithm = cert.sigAlgName
+                        )
+                    )
+                }
+            }
+        }
+        return certs.distinctBy { it.sha256Fingerprint }
     }
 
     suspend fun compareApks(left: ApkInspectionReport, right: ApkInspectionReport): ApkComparisonResult =

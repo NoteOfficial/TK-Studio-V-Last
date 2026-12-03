@@ -1,0 +1,246 @@
+package com.example
+
+import com.example.data.Aapt2ResourceEngine
+import com.example.data.AndroidSdkRegistryEngine
+import com.example.data.ApkSignerEngine
+import com.example.data.ApkToolRepository
+import com.example.data.DexToolkitEngine
+import com.example.data.KotlinSourceAnalyzerEngine
+import com.example.data.UtilityToolsEngine
+import com.example.data.ZipAlignEngine
+import com.example.model.AppSettingsState
+import com.example.ui.theme.ThemeBrightnessMode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import kotlin.io.path.createTempDirectory
+
+class ToolchainEnginesTest {
+
+    @Test
+    fun zipAlignEngineAlignsStoredAssetsAnd4KbNativeLibrariesAfterDeflatedEntries() {
+        val dir = createTempDirectory("tk_zipalign_engine").toFile()
+        try {
+            val rawApk = File(dir, "raw.apk")
+            val assetBytes = "ASSET_BYTES_UNALIGNED".toByteArray(StandardCharsets.UTF_8)
+            val soBytes = "ELF_SO_LIB_BYTES_12345".toByteArray(StandardCharsets.UTF_8)
+
+            ZipOutputStream(FileOutputStream(rawApk)).use { zos ->
+                zos.putNextEntry(ZipEntry("classes.dex").apply { method = ZipEntry.DEFLATED })
+                zos.write("deflated-dex-payload-hello".toByteArray())
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("assets/data.bin").apply {
+                    method = ZipEntry.STORED
+                    size = assetBytes.size.toLong()
+                    compressedSize = assetBytes.size.toLong()
+                    crc = CRC32().apply { update(assetBytes) }.value
+                })
+                zos.write(assetBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("lib/arm64-v8a/libnative.so").apply {
+                    method = ZipEntry.STORED
+                    size = soBytes.size.toLong()
+                    compressedSize = soBytes.size.toLong()
+                    crc = CRC32().apply { update(soBytes) }.value
+                })
+                zos.write(soBytes)
+                zos.closeEntry()
+            }
+
+            val alignedApk = File(dir, "aligned.apk")
+            val report = ZipAlignEngine.alignZipOrApk(rawApk, alignedApk).getOrThrow()
+            assertTrue("Expected fully aligned APK: ${report.unalignedEntries}", report.isFullyAligned)
+            assertEquals(2, report.storedEntries)
+            assertEquals(3, report.totalEntries)
+
+            val inspectMap = ApkToolRepository.inspectZipArchiveAlignment(alignedApk)
+            assertEquals(true, inspectMap["classes.dex"])
+            assertEquals(true, inspectMap["assets/data.bin"])
+            assertEquals(true, inspectMap["lib/arm64-v8a/libnative.so"])
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun apkSignerEngineSignsWithBothEcAndRsaApplyingV1JarAndV2Block() {
+        val dir = createTempDirectory("tk_apksigner").toFile()
+        try {
+            val unsignedApk = File(dir, "unsigned.apk")
+            val asset = "hello-world".toByteArray(StandardCharsets.UTF_8)
+            ZipOutputStream(FileOutputStream(unsignedApk)).use { zos ->
+                zos.putNextEntry(ZipEntry("AndroidManifest.xml").apply { method = ZipEntry.DEFLATED })
+                zos.write("<manifest package=\"com.tkofficial.demo\"/>".toByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("res/raw/sample.txt").apply {
+                    method = ZipEntry.STORED
+                    size = asset.size.toLong()
+                    compressedSize = asset.size.toLong()
+                    crc = CRC32().apply { update(asset) }.value
+                })
+                zos.write(asset)
+                zos.closeEntry()
+            }
+
+            for (alg in listOf("EC", "RSA")) {
+                val kp = ApkSignerEngine.generateQuickDevKeyPair(alg)
+                val signed = File(dir, "signed_${alg.lowercase()}.apk")
+                val summary = ApkSignerEngine.signApk(unsignedApk, signed, kp.private, kp.public).getOrThrow()
+                assertTrue(summary.schemesApplied.any { it.contains("v1") })
+                assertTrue(summary.schemesApplied.any { it.contains("v2") })
+                assertTrue("Signed APK should remain zipaligned", summary.isZipAligned)
+
+                ZipFile(signed).use { zf ->
+                    assertNotNull(zf.getEntry("META-INF/MANIFEST.MF"))
+                    assertNotNull(zf.getEntry("META-INF/TKSTUDIO.SF"))
+                    val certEntryName = if (alg == "EC") "META-INF/TKSTUDIO.EC" else "META-INF/TKSTUDIO.RSA"
+                    val certEntry = zf.getEntry(certEntryName)
+                    assertNotNull("Expected $certEntryName", certEntry)
+                    val blob = zf.getInputStream(certEntry).use { it.readBytes() }
+                    val cf = CertificateFactory.getInstance("X.509")
+                    val certs = cf.generateCertificates(ByteArrayInputStream(blob))
+                    assertEquals(1, certs.size)
+                    val x509 = certs.first() as X509Certificate
+                    x509.verify(kp.public)
+                }
+
+                assertTrue("Expected APK Sig Block 42 magic", signed.readBytes().decodeToString().contains("APK Sig Block 42"))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aapt2ResourceEngineCompilesDecodesAxmlBuildsArscAndLintsResources() {
+        val dir = createTempDirectory("tk_aapt2").toFile()
+        try {
+            val xml = """
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                    package="com.tkofficial.sample"
+                    android:versionCode="42"
+                    android:versionName="1.4.2">
+                    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
+                    <uses-permission android:name="android.permission.INTERNET" />
+                    <application android:label="SampleApp" android:usesCleartextTraffic="false">
+                        <activity android:name=".MainActivity" android:exported="true" />
+                    </application>
+                </manifest>
+            """.trimIndent()
+
+            val axml = Aapt2ResourceEngine.compileXmlToBinaryAxml(xml)
+            val decoded = Aapt2ResourceEngine.decodeBinaryManifest(axml)
+            assertNotNull(decoded)
+            assertEquals("com.tkofficial.sample", decoded?.packageName)
+            assertEquals("1.4.2", decoded?.versionName)
+            assertEquals(42L, decoded?.versionCode)
+            assertEquals(24, decoded?.minSdk)
+            assertEquals(36, decoded?.targetSdk)
+            assertTrue(decoded?.permissions?.contains("android.permission.INTERNET") == true)
+            assertTrue(decoded?.activities?.contains(".MainActivity") == true)
+
+            val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc("com.tkofficial.sample", "SampleApp")
+            val arscType = ByteBuffer.wrap(arsc).order(ByteOrder.LITTLE_ENDIAN).getShort(0).toInt() and 0xFFFF
+            assertEquals(0x0002, arscType)
+            assertTrue(arsc.size > 300)
+
+            val resDrawable = File(dir, "app/src/main/res/drawable").apply { mkdirs() }
+            File(resDrawable, "good_icon.png").writeBytes(byteArrayOf(1, 2, 3))
+            assertTrue(Aapt2ResourceEngine.lintResourcesInDirectory(dir).isEmpty())
+
+            File(resDrawable, "Bad-Icon.png").writeBytes(byteArrayOf(1, 2, 3))
+            val lintIssues = Aapt2ResourceEngine.lintResourcesInDirectory(dir)
+            assertEquals(1, lintIssues.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun dexToolkitEngineBuildsValidDexAndDetectsCorruption() {
+        val dex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/tkstudio/Demo;")
+        val ok = DexToolkitEngine.inspectDexBytes(dex)
+        assertTrue(ok.isValid)
+        assertEquals("035", ok.dexVersion)
+        assertTrue(ok.checksumValid)
+        assertTrue(ok.sha1Valid)
+        assertEquals(1, ok.classCount)
+
+        val corrupted = dex.copyOf().apply { this[size - 1] = (this[size - 1].toInt() xor 0xFF).toByte() }
+        val bad = DexToolkitEngine.inspectDexBytes(corrupted)
+        assertFalse(bad.isValid)
+        assertFalse(bad.checksumValid)
+        assertFalse(bad.sha1Valid)
+    }
+
+    @Test
+    fun kotlinSourceAnalyzerHandlesNestedCommentsRawStringsAndSyntaxErrors() {
+        val validSource = """
+            package com.tkofficial.demo
+            import androidx.compose.runtime.Composable
+
+            /* outer /* nested {[( */ still comment */
+            @Composable
+            fun DemoCard() {
+                val raw = ${'"'}${'"'}${'"'}unclosed { brace in raw string${'"'}${'"'}${'"'}
+                val s = "escaped quote \" and brace } inside string"
+            }
+        """.trimIndent()
+
+        val validRes = KotlinSourceAnalyzerEngine.analyzeSource("DemoCard.kt", validSource)
+        assertFalse("Unexpected syntax error: ${validRes.diagnostics}", validRes.hasErrors)
+        assertEquals("com.tkofficial.demo", validRes.packageName)
+        assertTrue(validRes.declaredSymbols.contains("DemoCard"))
+
+        val brokenSource = """
+            package com.tkofficial.demo
+            fun Broken() {
+                val list = listOf(1, 2, 3
+            }
+        """.trimIndent()
+        val errRes = KotlinSourceAnalyzerEngine.analyzeSource("Broken.kt", brokenSource)
+        assertTrue(errRes.hasErrors)
+        assertTrue(errRes.diagnostics.any { it.severity == "ERROR" })
+    }
+
+    @Test
+    fun sdkRegistryUtilitiesAndDefaultWhiteThemeAreValid() {
+        val internet = AndroidSdkRegistryEngine.lookupPermission("android.permission.INTERNET")
+        assertNotNull(internet)
+        assertFalse(internet!!.playPolicyRestricted)
+
+        val broadStorage = AndroidSdkRegistryEngine.lookupPermission("android.permission.READ_EXTERNAL_STORAGE")
+        assertNotNull(broadStorage)
+        assertTrue(broadStorage!!.playPolicyRestricted)
+
+        val deprecated = AndroidSdkRegistryEngine.scanDeprecatedApisInSource("Legacy.kt", "class Legacy : AsyncTask<Void, Void, Void>()")
+        assertTrue(deprecated.any { it.contains("AsyncTask") })
+
+        val b64 = UtilityToolsEngine.base64Encode("TK Studio")
+        assertEquals("TK Studio", UtilityToolsEngine.base64Decode(b64).getOrThrow())
+
+        val shortHex = UtilityToolsEngine.convertHexColor("#0af").getOrThrow()
+        assertTrue(shortHex.contains("#FF00AAFF"))
+        val alphaHex = UtilityToolsEngine.convertHexColor("0x80112233").getOrThrow()
+        assertTrue(alphaHex.contains("#80112233"))
+
+        // Default theme must be white (LIGHT)
+        assertEquals(ThemeBrightnessMode.LIGHT, AppSettingsState().brightnessMode)
+    }
+}

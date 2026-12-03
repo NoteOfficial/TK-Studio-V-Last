@@ -139,6 +139,15 @@ object MyApplicationsEngine {
                 return Triple(pkg, verName, verCode)
             }
         }
+        val gradleFile = File(project.directoryPath, "app/build.gradle.kts").takeIf { it.exists() }
+            ?: File(project.directoryPath, "build.gradle.kts").takeIf { it.exists() }
+        if (gradleFile != null) {
+            val text = runCatching { gradleFile.readText() }.getOrDefault("")
+            val appId = Regex("""applicationId\s*=?\s*["']([^"']+)["']""").find(text)?.groupValues?.getOrNull(1) ?: project.packageId
+            val verName = Regex("""versionName\s*=?\s*["']([^"']+)["']""").find(text)?.groupValues?.getOrNull(1) ?: "1.0.0"
+            val verCode = Regex("""versionCode\s*=?\s*(\d+)""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+            return Triple(appId, verName, verCode)
+        }
         return Triple(project.packageId, "1.0.0", 1)
     }
 
@@ -151,12 +160,13 @@ object MyApplicationsEngine {
     ): Result<Unit> = runCatching {
         val dir = File(project.directoryPath)
         if (!dir.exists()) throw IllegalStateException("Project directory not found.")
+        val safeAppName = appName.trim().ifBlank { project.name }
+        val safePkg = packageId.trim().ifBlank { project.packageId }
+        val safeVerName = versionName.trim().ifBlank { "1.0.0" }
+        val safeVerCode = versionCode.coerceAtLeast(1)
+
         val cfgFile = File(dir, "app.config.json")
         if (cfgFile.exists()) {
-            val safeAppName = appName.trim().ifBlank { project.name }
-            val safePkg = packageId.trim().ifBlank { project.packageId }
-            val safeVerName = versionName.trim().ifBlank { "1.0.0" }
-            val safeVerCode = versionCode.coerceAtLeast(1)
             val updated = upsertJsonFields(
                 raw = cfgFile.readText(),
                 stringFields = linkedMapOf(
@@ -167,6 +177,34 @@ object MyApplicationsEngine {
                 intFields = linkedMapOf("versionCode" to safeVerCode)
             )
             cfgFile.writeText(updated)
+        }
+
+        val gradleFile = File(dir, "app/build.gradle.kts").takeIf { it.exists() }
+            ?: File(dir, "build.gradle.kts").takeIf { it.exists() }
+        if (gradleFile != null) {
+            var gText = gradleFile.readText()
+            gText = gText.replace(
+                Regex("""(applicationId\s*=?\s*["'])([^"']+)(["'])"""),
+                "$1${Regex.escapeReplacement(safePkg)}$3"
+            )
+            gText = gText.replace(
+                Regex("""(versionName\s*=?\s*["'])([^"']+)(["'])"""),
+                "$1${Regex.escapeReplacement(safeVerName)}$3"
+            )
+            gText = gText.replace(
+                Regex("""(versionCode\s*=?\s*)(\d+)"""),
+                "$1$safeVerCode"
+            )
+            gradleFile.writeText(gText)
+        }
+
+        val stringsXml = File(dir, "app/src/main/res/values/strings.xml").takeIf { it.exists() }
+        if (stringsXml != null) {
+            val xml = stringsXml.readText().replace(
+                Regex("""(<string\s+name="app_name">)([^<]*)(</string>)"""),
+                "$1${Regex.escapeReplacement(safeAppName)}$3"
+            )
+            stringsXml.writeText(xml)
         }
     }
 

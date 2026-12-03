@@ -69,12 +69,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -266,6 +268,18 @@ fun TKStudioAppRoot(
             brightnessMode = settings.brightnessMode,
             motionConfig = motionConfig
         ) {
+            val view = LocalView.current
+            val isDarkPalette = StudioTheme.palette.isDark
+            DisposableEffect(view, isDarkPalette) {
+                val window = (view.context as? Activity)?.window
+                if (window != null) {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !isDarkPalette
+                    controller.isAppearanceLightNavigationBars = !isDarkPalette
+                }
+                onDispose {}
+            }
+
             val navController = rememberNavController()
             val navBackStack by navController.currentBackStackEntryAsState()
             val currentRoute = navBackStack?.destination?.route ?: StudioRoutes.ROUTE_HOME
@@ -479,6 +493,8 @@ fun TKStudioAppRoot(
                                         onInspectSelfApk = viewModel::inspectSelfApk,
                                         onInspectApkUri = viewModel::inspectApkUri,
                                         onExtractPrimaryApk = viewModel::extractPrimaryApk,
+                                        onAlignPrimaryApk = viewModel::alignPrimaryApk,
+                                        onSignPrimaryApk = viewModel::signPrimaryApk,
                                         onNavigateSigningWizard = { navController.navigate(StudioRoutes.ROUTE_SIGNING_WIZARD) },
                                         onNavigateBuildCenter = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) },
                                         onShowMessage = viewModel::showMessage
@@ -806,14 +822,18 @@ private fun StudioBottomNavigationBar(
     onSelectRoute: (String) -> Unit
 ) {
     val p = StudioTheme.palette
+    val navBgBrush = remember(p.glassSurface, p.elevated) {
+        Brush.verticalGradient(
+            listOf(p.glassSurface.copy(alpha = 0.94f), p.elevated.copy(alpha = 0.98f))
+        )
+    }
+    val tabShape = remember { RoundedCornerShape(16.dp) }
+    val selectedBg = p.primary.copy(alpha = 0.18f)
+    val selectedBorderColor = p.primary.copy(alpha = 0.45f)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(p.glassSurface.copy(alpha = 0.94f), p.elevated.copy(alpha = 0.98f))
-                )
-            )
+            .background(navBgBrush)
             .border(width = 1.dp, color = p.border)
             .navigationBarsPadding()
             .padding(horizontal = 6.dp, vertical = 6.dp)
@@ -830,10 +850,10 @@ private fun StudioBottomNavigationBar(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (selected) p.primary.copy(alpha = 0.18f) else Color.Transparent)
+                        .clip(tabShape)
+                        .background(if (selected) selectedBg else Color.Transparent)
                         .then(
-                            if (selected) Modifier.border(1.dp, p.primary.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            if (selected) Modifier.border(1.dp, selectedBorderColor, tabShape)
                             else Modifier
                         )
                         .clickable { onSelectRoute(tab.route) }

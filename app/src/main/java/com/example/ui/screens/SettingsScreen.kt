@@ -1063,7 +1063,7 @@ private fun SettingsSubpage(
                 onUpdateSettings {
                     it.copy(
                         themeId = StudioThemeId.CYBER_BLUE,
-                        brightnessMode = ThemeBrightnessMode.DARK,
+                        brightnessMode = ThemeBrightnessMode.LIGHT,
                         glowIntensity = 1.0f,
                         glassOpacity = 0.88f,
                         compactMode = false,
@@ -1074,7 +1074,7 @@ private fun SettingsSubpage(
             }
         ) {
             Text(
-                "Restores Cyber Blue dark theme, default glass opacity, and standard text scaling.",
+                "Restores Cyber Blue white (light) theme, default glass opacity, and standard text scaling.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = p.textSecondary
             )

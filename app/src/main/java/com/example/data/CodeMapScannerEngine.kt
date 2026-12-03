@@ -85,7 +85,7 @@ class CodeMapScannerEngine(private val context: Context) {
                 }
             }
 
-            if (file.length() < 512_000 && ext in setOf("html", "htm", "js", "ts", "css", "kt", "java", "xml", "json", "toml")) {
+            if (file.length() < 512_000 && ext in setOf("html", "htm", "js", "ts", "css", "kt", "kts", "gradle", "java", "xml", "json", "toml")) {
                 val content = runCatching { file.readText() }.getOrDefault("")
                 importRegex.findAll(content).take(20).forEach { m ->
                     imports.add("$rel: ${m.value.trim()}")
@@ -125,6 +125,40 @@ class CodeMapScannerEngine(private val context: Context) {
                             )
                         }
                     }.onFailure { manifestIssues.add("Invalid package.json: ${it.message}") }
+                }
+
+                if (file.name.endsWith(".gradle") || file.name.endsWith(".gradle.kts")) {
+                    Regex("""(?:implementation|api|ksp|kapt|testImplementation|androidTestImplementation)\s*\(?\s*["']([^"']+)["']""")
+                        .findAll(content)
+                        .forEach { m ->
+                            val coord = m.groupValues[1]
+                            dependencies.add(
+                                DependencyRecord(
+                                    name = coord.substringBeforeLast(':'),
+                                    versionOrUrl = coord.substringAfterLast(':', "BOM/Managed"),
+                                    format = "Gradle Dependency",
+                                    checksumHint = sha256Short(coord),
+                                    licenseNote = "Maven / Google",
+                                    status = "Declared in ${file.name}"
+                                )
+                            )
+                        }
+                }
+                if (file.name == "libs.versions.toml") {
+                    Regex("""^([A-Za-z0-9_-]+)\s*=\s*\{[^}]*(?:group|module)\s*=\s*"([^"]+)"[^}]*\}""", RegexOption.MULTILINE)
+                        .findAll(content)
+                        .forEach { m ->
+                            dependencies.add(
+                                DependencyRecord(
+                                    name = m.groupValues[2],
+                                    versionOrUrl = "libs.${m.groupValues[1].replace('-', '.')}",
+                                    format = "Version Catalog",
+                                    checksumHint = sha256Short(m.groupValues[2]),
+                                    licenseNote = "Gradle Catalog",
+                                    status = "Catalog Entry"
+                                )
+                            )
+                        }
                 }
 
                 if (ext == "xml") {
@@ -179,7 +213,11 @@ class CodeMapScannerEngine(private val context: Context) {
                     var xml = manifest.readText()
                     val tag = """    <uses-permission android:name="$permission" />"""
                     if (add && !xml.contains(permission)) {
-                        xml = xml.replace("<application", "$tag\n    <application")
+                        xml = when {
+                            xml.contains("<application") -> xml.replace("<application", "$tag\n    <application")
+                            xml.contains("</manifest>") -> xml.replace("</manifest>", "$tag\n</manifest>")
+                            else -> "$xml\n$tag"
+                        }
                     } else if (!add) {
                         xml = xml.lines().filterNot { it.contains(permission) }.joinToString("\n")
                     }
@@ -252,15 +290,16 @@ class CodeMapScannerEngine(private val context: Context) {
                 )
             )
         }
-        if (content.contains("getUserMedia")) {
+        if (content.contains("getUserMedia") || content.contains("CameraX") || content.contains("android.hardware.camera2")) {
             val perm = "android.permission.CAMERA"
+            val spec = AndroidSdkRegistryEngine.lookupPermission(perm)
             list.add(
                 PermissionSuggestion(
                     permission = perm,
                     sourceFile = relPath,
-                    reason = "Media capture stream requested in script",
-                    apiTrigger = "navigator.mediaDevices.getUserMedia",
-                    riskLevel = "Elevated",
+                    reason = spec?.note ?: "Camera capture API referenced in code",
+                    apiTrigger = "Camera / getUserMedia",
+                    riskLevel = spec?.protectionLevel?.replaceFirstChar { it.uppercase() } ?: "Elevated",
                     isCurrentlyDeclared = perm in declared
                 )
             )

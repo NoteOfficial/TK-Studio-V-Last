@@ -115,7 +115,7 @@ fun ToolchainScreen(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 StudioPrimaryButton(
-                    text = "Import Tool / JAR",
+                    text = "Import Spec / JAR",
                     icon = Icons.Rounded.UploadFile,
                     onClick = { toolPicker.launch(arrayOf("*/*")) },
                     modifier = Modifier
@@ -156,8 +156,8 @@ fun ToolchainScreen(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Path:    ${tool.path}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
-                Text("ABI:     ${tool.abi} • Exec: ${if (tool.executable) "Yes" else "No"}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
+                Text("Engine:  ${tool.path}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
+                Text("ABI:     ${tool.abi} • Sandbox: ${if (tool.executable) "Play-Safe Active" else "Restricted"}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
                 Text("License: ${tool.licenseInfo}", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
                 Text("Compat:  ${tool.compatibilityNote}", style = MaterialTheme.typography.labelSmall, color = if (tool.isAvailable) p.success else p.warning)
                 Text("Hash:    ${tool.sha256.take(28)}...", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)

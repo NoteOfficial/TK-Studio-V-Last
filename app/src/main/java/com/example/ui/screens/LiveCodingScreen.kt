@@ -691,14 +691,13 @@ private fun CodeEditorPane(
             }
         }
 
-        val lines = remember(tab.content) { tab.content.split('\n') }
-        val lineCount = lines.size.coerceAtLeast(1)
+        val lineCount = remember(tab.content) { countNewlinesInRange(tab.content, tab.content.length) + 1 }
         val lineNumbersText = remember(lineCount) {
             (1..lineCount).joinToString("\n")
         }
         val cursorOffset = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
         val activeLineNum = remember(fieldValue.text, cursorOffset) {
-            fieldValue.text.substring(0, cursorOffset).count { it == '\n' } + 1
+            countNewlinesInRange(fieldValue.text, cursorOffset) + 1
         }
 
         Row(
@@ -786,14 +785,35 @@ private fun CodeEditorPane(
     }
 }
 
+private fun countNewlinesInRange(text: String, endExclusive: Int): Int {
+    val limit = endExclusive.coerceIn(0, text.length)
+    var count = 0
+    for (i in 0 until limit) {
+        if (text[i] == '\n') count++
+    }
+    return count
+}
+
 private class SyntaxHighlightTransformation(private val palette: StudioPalette) : VisualTransformation {
     private val keywords = Regex("\\b(const|let|var|function|return|if|else|for|while|class|import|package|fun|val|override|true|false|null|export|default)\\b")
     private val tags = Regex("</?[A-Za-z0-9\\-]+|>")
     private val strings = Regex("\"[^\"]*\"|'[^']*'|`[^`]*`")
     private val comments = Regex("//.*|/\\*[\\s\\S]*?\\*/|<!--.*?-->")
 
+    private var cachedRaw: String? = null
+    private var cachedResult: TransformedText? = null
+
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
+        if (raw == cachedRaw) {
+            cachedResult?.let { return it }
+        }
+        if (raw.length > 35_000) {
+            val plain = TransformedText(text, OffsetMapping.Identity)
+            cachedRaw = raw
+            cachedResult = plain
+            return plain
+        }
         val highlighted = buildAnnotatedString {
             append(raw)
             keywords.findAll(raw).forEach { m ->
@@ -809,7 +829,10 @@ private class SyntaxHighlightTransformation(private val palette: StudioPalette) 
                 addStyle(SpanStyle(color = palette.textSecondary.copy(alpha = 0.7f)), m.range.first, m.range.last + 1)
             }
         }
-        return TransformedText(highlighted, OffsetMapping.Identity)
+        val out = TransformedText(highlighted, OffsetMapping.Identity)
+        cachedRaw = raw
+        cachedResult = out
+        return out
     }
 }
 
@@ -884,17 +907,22 @@ private fun PreviewPane(
         val projectRoot = remember(projectDirPath) { File(projectDirPath).canonicalFile }
         val entryFileObj = remember(projectDirPath, entryFile) { File(projectDirPath, entryFile).canonicalFile }
         val entryBaseDir = remember(entryFileObj) { entryFileObj.parentFile ?: projectRoot }
+        val canonicalPathCache = remember { HashMap<String, String>() }
         val entryAbs = entryFileObj.absolutePath
-        val entryContent = openTabs.firstOrNull {
-            runCatching { File(it.absolutePath).canonicalPath }.getOrNull() == entryAbs
-        }?.content ?: runCatching { entryFileObj.readText() }.getOrElse {
-            "<html><body><h3>No entry HTML found ($entryFile)</h3></body></html>"
-        }
-
         val tabsMap = remember(openTabs) {
-            openTabs.mapNotNull { tab ->
-                runCatching { File(tab.absolutePath).canonicalPath }.getOrNull()?.let { it to tab.content }
-            }.toMap()
+            buildMap(openTabs.size) {
+                openTabs.forEach { tab ->
+                    val canonical = canonicalPathCache.getOrPut(tab.absolutePath) {
+                        runCatching { File(tab.absolutePath).canonicalPath }.getOrDefault(tab.absolutePath)
+                    }
+                    put(canonical, tab.content)
+                }
+            }
+        }
+        val entryContent = tabsMap[entryAbs] ?: remember(entryFileObj, revision) {
+            runCatching { entryFileObj.readText() }.getOrElse {
+                "<html><body><h3>No entry HTML found ($entryFile)</h3></body></html>"
+            }
         }
         val snapshotRef = remember {
             AtomicReference(

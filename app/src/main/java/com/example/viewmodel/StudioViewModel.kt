@@ -81,9 +81,11 @@ import com.example.model.WorkspaceNode
 import com.example.ui.theme.StudioThemeId
 import com.example.ui.theme.ThemeBrightnessMode
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -96,6 +98,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import kotlin.math.abs
 
 data class TaskNotification(
     val id: String,
@@ -257,6 +260,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var activeBuildJob: Job? = null
     private var activeImportJob: Job? = null
     private var ciPollingJob: Job? = null
+    private var editorSaveJob: Job? = null
+    private var previewReloadJob: Job? = null
+    private var lastUndoPushMs: Long = 0L
     private var lastBackgroundTimestampMs: Long = 0L
 
     private val artifactsDir: File
@@ -269,78 +275,106 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshAll() {
         viewModelScope.launch {
-            settingsStore.migrateLegacyTokenIfNeeded(credentialStore)
-            val tools = toolchainRepo.inspectToolchain()
-            val toolEnv = toolchainRepo.inspectEnvironment(tools)
-            val perms = securityEngine.getDeclaredPermissions()
-            val env = envHealthEngine.inspectHealth()
-            val cacheCount = runCatching { dao.countCacheEntries() }.getOrDefault(0)
-            runCatching {
-                dao.getPendingOrInterruptedBuilds()
-                    .filter { it.status == "RUNNING" }
-                    .forEach { stale ->
-                        dao.upsertBuildQueue(
-                            stale.copy(status = "INTERRUPTED", updatedAt = System.currentTimeMillis())
-                        )
+            val loaded = withContext(Dispatchers.IO) {
+                settingsStore.migrateLegacyTokenIfNeeded(credentialStore)
+                coroutineScope {
+                    val toolsD = async { toolchainRepo.inspectToolchain() }
+                    val permsD = async { securityEngine.getDeclaredPermissions() }
+                    val envD = async { envHealthEngine.inspectHealth() }
+                    val cacheCountD = async { runCatching { dao.countCacheEntries() }.getOrDefault(0) }
+                    val cleanupD = async {
+                        runCatching {
+                            dao.getPendingOrInterruptedBuilds()
+                                .filter { it.status == "RUNNING" }
+                                .forEach { stale ->
+                                    dao.upsertBuildQueue(
+                                        stale.copy(status = "INTERRUPTED", updatedAt = System.currentTimeMillis())
+                                    )
+                                }
+                        }
                     }
+                    val recoveryD = async { runCatching { dao.getAllRecoveryRecords() }.getOrDefault(emptyList()) }
+                    val dbReportD = async { runCatching { dbIntegrity.inspectAndVerify(db) }.getOrNull() }
+                    val settingsD = async { settings.first() }
+                    val projectsD = async { workspaceRepo.loadProjects() }
+                    val buildsD = async { buildEngine.loadHistory() }
+                    val keysD = async { signingRepo.loadKeys() }
+                    val snapsD = async { backupRepo.loadSnapshots() }
+                    val storageD = async { workspaceRepo.getTotalStorageUsageBytes() }
+                    val breakdownD = async { envHealthEngine.computeStorageBreakdown() }
+                    val artsD = async { loadDownloadedArtifactsFromDisk() }
+
+                    cleanupD.await()
+                    val tools = toolsD.await()
+                    val toolEnv = toolchainRepo.inspectEnvironment(tools)
+                    val currentSettings = settingsD.await()
+                    val lockPolicy = credentialStore.loadPinLockStatus(
+                        enabled = currentSettings.pinLockEnabled,
+                        autoLockSeconds = currentSettings.autoLockSeconds
+                    )
+                    StartupSnapshot(
+                        tools = tools,
+                        toolEnv = toolEnv,
+                        perms = permsD.await(),
+                        env = envD.await(),
+                        cacheCount = cacheCountD.await(),
+                        recovery = recoveryD.await(),
+                        dbReport = dbReportD.await(),
+                        currentSettings = currentSettings,
+                        lockPolicy = lockPolicy,
+                        projects = projectsD.await(),
+                        builds = buildsD.await(),
+                        keys = keysD.await(),
+                        snaps = snapsD.await(),
+                        storage = storageD.await(),
+                        breakdown = breakdownD.await(),
+                        downloadedArts = artsD.await()
+                    )
+                }
             }
-            val recovery = runCatching { dao.getAllRecoveryRecords() }.getOrDefault(emptyList())
-            val dbReport = runCatching { dbIntegrity.inspectAndVerify(db) }.getOrNull()
-            val currentSettings = settings.first()
-            val lockPolicy = credentialStore.loadPinLockStatus(
-                enabled = currentSettings.pinLockEnabled,
-                autoLockSeconds = currentSettings.autoLockSeconds
-            )
-            val projects = workspaceRepo.loadProjects()
-            val builds = buildEngine.loadHistory()
-            val keys = signingRepo.loadKeys()
-            val snaps = backupRepo.loadSnapshots()
-            val storage = workspaceRepo.getTotalStorageUsageBytes()
-            val breakdown = envHealthEngine.computeStorageBreakdown()
-            val downloadedArts = loadDownloadedArtifactsFromDisk()
 
             StudioEventLogger.log(
                 "INFO",
                 "Startup",
-                "Initialized workspace (${projects.size} projects, DB v${dbReport?.schemaVersion ?: 2} ${dbReport?.integrityMessage ?: "checked"})"
+                "Initialized workspace (${loaded.projects.size} projects, DB v${loaded.dbReport?.schemaVersion ?: 2} ${loaded.dbReport?.integrityMessage ?: "checked"})"
             )
 
             _uiState.update { state ->
-                val effectiveProjects = (state.projects + projects).distinctBy { it.id }
+                val effectiveProjects = (state.projects + loaded.projects).distinctBy { it.id }
                 val defaultProject = effectiveProjects.firstOrNull()
                 val liveId = state.liveProjectId?.takeIf { id -> effectiveProjects.any { it.id == id } }
-                    ?: if (currentSettings.openLastProjectOnStartup) defaultProject?.id else null
+                    ?: if (loaded.currentSettings.openLastProjectOnStartup) defaultProject?.id else null
                 val buildId = state.selectedBuildProjectId?.takeIf { id -> effectiveProjects.any { it.id == id } } ?: defaultProject?.id
-                val myApps = MyApplicationsEngine.deriveApplications(effectiveProjects, builds, keys, downloadedArts)
+                val myApps = MyApplicationsEngine.deriveApplications(effectiveProjects, loaded.builds, loaded.keys, loaded.downloadedArts)
                 state.copy(
                     isInitializing = false,
                     projects = effectiveProjects,
-                    buildHistory = builds,
-                    toolchainItems = tools,
-                    toolchainEnvReport = toolEnv,
-                    signingKeys = keys,
-                    backups = snaps,
-                    declaredPermissions = perms,
+                    buildHistory = loaded.builds,
+                    toolchainItems = loaded.tools,
+                    toolchainEnvReport = loaded.toolEnv,
+                    signingKeys = loaded.keys,
+                    backups = loaded.snaps,
+                    declaredPermissions = loaded.perms,
                     threatModelChecklist = securityEngine.getThreatModelChecklist(),
-                    appLockPolicy = lockPolicy,
-                    isAppLocked = lockPolicy.enabled && lockPolicy.hasPinConfigured && state.isInitializing,
-                    downloadedArtifacts = downloadedArts,
+                    appLockPolicy = loaded.lockPolicy,
+                    isAppLocked = loaded.lockPolicy.enabled && loaded.lockPolicy.hasPinConfigured && state.isInitializing,
+                    downloadedArtifacts = loaded.downloadedArts,
                     myApplications = myApps,
-                    storageUsageBytes = storage,
-                    envHealth = env,
-                    storageBreakdown = breakdown,
-                    dbIntegritySummary = dbReport?.let { "Room DB v${it.schemaVersion}: ${it.integrityMessage}" },
-                    incrementalCacheCount = cacheCount,
-                    recoveryDrafts = recovery,
+                    storageUsageBytes = loaded.storage,
+                    envHealth = loaded.env,
+                    storageBreakdown = loaded.breakdown,
+                    dbIntegritySummary = loaded.dbReport?.let { "Room DB v${it.schemaVersion}: ${it.integrityMessage}" },
+                    incrementalCacheCount = loaded.cacheCount,
+                    recoveryDrafts = loaded.recovery,
                     liveProjectId = liveId,
                     selectedBuildProjectId = buildId,
-                    splitRatio = currentSettings.defaultSplitRatio,
-                    previewViewport = currentSettings.defaultPreviewViewport,
-                    selectedBuildProfile = currentSettings.defaultBuildProfile
+                    splitRatio = loaded.currentSettings.defaultSplitRatio,
+                    previewViewport = loaded.currentSettings.defaultPreviewViewport,
+                    selectedBuildProfile = loaded.currentSettings.defaultBuildProfile
                 )
             }
             _uiState.value.projects.firstOrNull()?.let {
-                if (currentSettings.openLastProjectOnStartup && _uiState.value.liveProjectFiles.isEmpty()) {
+                if (loaded.currentSettings.openLastProjectOnStartup && _uiState.value.liveProjectFiles.isEmpty()) {
                     selectLiveCodingProject(it.id)
                 }
                 refreshBuildDiagnostics(it.id)
@@ -348,6 +382,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
     }
+
+    private data class StartupSnapshot(
+        val tools: List<ToolchainItem>,
+        val toolEnv: ToolchainEnvironmentReport,
+        val perms: List<String>,
+        val env: EnvironmentHealthReport,
+        val cacheCount: Int,
+        val recovery: List<CrashRecoveryEntity>,
+        val dbReport: DatabaseIntegrityManager.DbHealthReport?,
+        val currentSettings: AppSettingsState,
+        val lockPolicy: AppLockPolicyConfig,
+        val projects: List<ProjectMetadata>,
+        val builds: List<BuildRecord>,
+        val keys: List<SigningKeyInfo>,
+        val snaps: List<BackupSnapshot>,
+        val storage: Long,
+        val breakdown: StorageBreakdown,
+        val downloadedArts: List<DownloadedArtifactRecord>
+    )
 
     fun clearSnackbar() {
         _uiState.update { it.copy(snackbarMessage = null) }
@@ -703,8 +756,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     // --- Live Coding ---
     fun selectLiveCodingProject(projectId: String) {
         viewModelScope.launch {
+            flushPendingEditorSave(null)
             val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return@launch
-            val files = workspaceRepo.listAllEditableFiles(proj)
+            val files = withContext(Dispatchers.IO) { workspaceRepo.listAllEditableFiles(proj) }
             _uiState.update { it.copy(liveProjectId = projectId, liveProjectFiles = files) }
             val entry = files.firstOrNull { it.relativePath == proj.entryFile } ?: files.firstOrNull()
             if (entry != null) openFileInLiveCoding(proj.id, entry)
@@ -718,7 +772,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(activeTabPath = existing.absolutePath) }
                 return@launch
             }
-            val text = workspaceRepo.readFileText(node.absolutePath)
+            val text = withContext(Dispatchers.IO) { workspaceRepo.readFileText(node.absolutePath) }
             val tab = OpenEditorTab(
                 projectId = projectId,
                 relativePath = node.relativePath,
@@ -733,9 +787,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun selectEditorTab(absPath: String) = _uiState.update { it.copy(activeTabPath = absPath) }
+    fun selectEditorTab(absPath: String) {
+        val currentActive = _uiState.value.activeTabPath
+        if (currentActive != null && currentActive != absPath) {
+            viewModelScope.launch { flushPendingEditorSave(currentActive) }
+        }
+        _uiState.update { it.copy(activeTabPath = absPath) }
+    }
 
     fun closeEditorTab(absPath: String) {
+        editorSaveJob?.cancel()
+        previewReloadJob?.cancel()
         _uiState.update { state ->
             val next = state.openTabs.filterNot { it.absolutePath == absPath }
             val nextActive = if (state.activeTabPath == absPath) next.lastOrNull()?.absolutePath else state.activeTabPath
@@ -744,11 +806,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun saveAndCloseEditorTab(absPath: String) {
+        editorSaveJob?.cancel()
+        previewReloadJob?.cancel()
         val tab = _uiState.value.openTabs.firstOrNull { it.absolutePath == absPath } ?: return
         viewModelScope.launch {
             runCatching {
-                workspaceRepo.writeFileText(tab.projectId, tab.absolutePath, tab.content)
-                dao.deleteRecovery("draft:${tab.absolutePath}")
+                withContext(Dispatchers.IO) {
+                    workspaceRepo.writeFileText(tab.projectId, tab.absolutePath, tab.content)
+                    dao.deleteRecovery("draft:${tab.absolutePath}")
+                }
             }.onSuccess {
                 _uiState.update { state ->
                     val next = state.openTabs.filterNot { it.absolutePath == absPath }
@@ -768,32 +834,53 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateActiveEditorText(newText: String) {
         val activePath = _uiState.value.activeTabPath ?: return
-        var tabToProcess: OpenEditorTab? = null
+        val now = System.currentTimeMillis()
+        var changed = false
         _uiState.update { state ->
             val nextTabs = state.openTabs.map { tab ->
                 if (tab.absolutePath == activePath && tab.content != newText) {
-                    val updated = tab.copy(
+                    changed = true
+                    val shouldPushUndo = tab.undoStack.isEmpty() ||
+                        (now - lastUndoPushMs >= 650L) ||
+                        abs(newText.length - tab.content.length) >= 12 ||
+                        newText.endsWith('\n')
+                    val nextUndo = if (shouldPushUndo) {
+                        lastUndoPushMs = now
+                        (tab.undoStack + tab.content).takeLast(40)
+                    } else tab.undoStack
+                    tab.copy(
                         content = newText,
-                        undoStack = (tab.undoStack + tab.content).takeLast(40),
+                        undoStack = nextUndo,
                         redoStack = emptyList()
                     )
-                    tabToProcess = updated
-                    updated
                 } else tab
             }
-            state.copy(openTabs = nextTabs)
+            if (changed) state.copy(openTabs = nextTabs) else state
         }
-        val tab = tabToProcess ?: return
-        viewModelScope.launch {
+        if (!changed) return
+
+        editorSaveJob?.cancel()
+        editorSaveJob = viewModelScope.launch {
+            delay(350L)
+            persistTabContent(activePath)
+        }
+        if (settings.value.editorAutosave && settings.value.previewAutoRefresh) {
+            previewReloadJob?.cancel()
+            previewReloadJob = viewModelScope.launch {
+                delay(450L)
+                _uiState.update { it.copy(previewRevision = it.previewRevision + 1) }
+            }
+        }
+    }
+
+    private suspend fun persistTabContent(absPath: String) {
+        val tab = _uiState.value.openTabs.firstOrNull { it.absolutePath == absPath } ?: return
+        withContext(Dispatchers.IO) {
             if (settings.value.editorAutosave) {
                 workspaceRepo.writeFileText(tab.projectId, tab.absolutePath, tab.content)
                 markTabSaved(tab.absolutePath, tab.content)
                 dao.deleteRecovery("draft:${tab.absolutePath}")
-                if (settings.value.previewAutoRefresh) {
-                    _uiState.update { it.copy(previewRevision = it.previewRevision + 1) }
-                }
             } else {
-                // Save crash-recovery draft in Room until user explicitly saves
                 dao.upsertRecovery(
                     CrashRecoveryEntity(
                         id = "draft:${tab.absolutePath}",
@@ -808,13 +895,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private suspend fun flushPendingEditorSave(targetPath: String?) {
+        val hadPending = editorSaveJob?.isActive == true
+        editorSaveJob?.cancel()
+        previewReloadJob?.cancel()
+        val path = targetPath ?: _uiState.value.activeTabPath ?: return
+        if (hadPending) {
+            persistTabContent(path)
+        }
+    }
+
     fun saveActiveEditorTab() {
+        editorSaveJob?.cancel()
+        previewReloadJob?.cancel()
         val activePath = _uiState.value.activeTabPath ?: return
         val tab = _uiState.value.openTabs.firstOrNull { it.absolutePath == activePath } ?: return
         viewModelScope.launch {
-            workspaceRepo.writeFileText(tab.projectId, tab.absolutePath, tab.content)
+            withContext(Dispatchers.IO) {
+                workspaceRepo.writeFileText(tab.projectId, tab.absolutePath, tab.content)
+                dao.deleteRecovery("draft:${tab.absolutePath}")
+            }
             markTabSaved(tab.absolutePath, tab.content)
-            dao.deleteRecovery("draft:${tab.absolutePath}")
             _uiState.update { it.copy(previewRevision = it.previewRevision + 1) }
             showMessage("Saved ${tab.fileName}")
         }
@@ -976,6 +1077,48 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }.onFailure { err ->
                 _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null) }
                 showMessage("Extract failed: ${err.message}", isError = true)
+            }
+        }
+    }
+
+    fun alignPrimaryApk() {
+        val path = _uiState.value.primaryApkReport?.filePath ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingApk = true,
+                    apkTaskLabel = "ZipAlign 4-Byte / 4KB Page Aligning",
+                    apkTaskProgress = null,
+                    apkError = null
+                )
+            }
+            apkRepo.alignApkFile(File(path)).onSuccess { alignedFile ->
+                inspectApkFile(alignedFile, isSecondary = false)
+                showMessage("Aligned APK written: ${alignedFile.name}")
+            }.onFailure { err ->
+                _uiState.update { it.copy(isInspectingApk = false, apkError = err.message) }
+                showMessage("ZipAlign failed: ${err.message}", isError = true)
+            }
+        }
+    }
+
+    fun signPrimaryApk(key: SigningKeyInfo?, password: String) {
+        val path = _uiState.value.primaryApkReport?.filePath ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingApk = true,
+                    apkTaskLabel = "Signing APK (v1 JAR + v2 Block)",
+                    apkTaskProgress = null,
+                    apkError = null
+                )
+            }
+            apkRepo.signApkFile(File(path), key, password).onSuccess { summary ->
+                inspectApkFile(summary.outputFile, isSecondary = false)
+                showMessage("Signed ${summary.outputFile.name} (${summary.schemesApplied.joinToString(" + ")})")
+            }.onFailure { err ->
+                _uiState.update { it.copy(isInspectingApk = false, apkError = err.message) }
+                showMessage("APK signing failed: ${err.message}", isError = true)
             }
         }
     }
@@ -2208,6 +2351,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onAppBackgrounded() {
         lastBackgroundTimestampMs = System.currentTimeMillis()
+        viewModelScope.launch { flushPendingEditorSave(null) }
     }
 
     fun checkAutoLockOnResume() {

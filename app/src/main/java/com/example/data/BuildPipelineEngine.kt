@@ -614,8 +614,15 @@ class BuildPipelineEngine(private val context: Context) {
                     "Security defaults enforced (HTTPS preferred, mixed content blocked, SSL bypass disabled)" to Unit
                 }
 
-                // Step 10: Web/Asset Reference Scan
-                val webPreview = runStep(10, "Asset & Reference Verification", BuildStage.VALIDATING, 0.58f) {
+                // Step 10: Web/Asset Reference & SDK Deprecation Scan
+                val webPreview = runStep(10, "Asset & SDK Reference Verification", BuildStage.VALIDATING, 0.58f) {
+                    val sdkNotes = mutableListOf<String>()
+                    sourceFiles.filter { it.extension.lowercase() in setOf("kt", "java") }.forEach { sf ->
+                        val rel = sf.relativeTo(dir).path.replace(File.separatorChar, '/')
+                        val text = runCatching { sf.readText() }.getOrDefault("")
+                        sdkNotes.addAll(AndroidSdkRegistryEngine.scanDeprecatedApisInSource(rel, text))
+                    }
+                    sdkNotes.take(10).forEach { log("[SDK] $it") }
                     if (project.type == ProjectType.WEB_APP || project.type == ProjectType.WEB_TO_APK || profile == BuildProfile.WEB_BUNDLE) {
                         val preview = WebToApkWrapperEngine.inspectAndGeneratePreview(dir, project, config)
                         if (preview.missingAssets.isNotEmpty() && profile.strictValidation) {
@@ -624,7 +631,8 @@ class BuildPipelineEngine(private val context: Context) {
                             "Verified ${preview.assetRefs.size} web asset reference(s)" to preview
                         }
                     } else {
-                        "Scanned ${sourceFiles.count { it.extension in setOf("png", "webp", "svg", "xml", "css") }} project assets" to null
+                        val suffix = if (sdkNotes.isNotEmpty()) " (${sdkNotes.size} SDK deprecation note(s))" else ""
+                        "Scanned ${sourceFiles.count { it.extension in setOf("png", "webp", "svg", "xml", "css") }} project assets$suffix" to null
                     }
                 }
 
@@ -638,34 +646,45 @@ class BuildPipelineEngine(private val context: Context) {
                     }
                 }
 
-                // Step 12: XML & Resource Naming Lint
+                // Step 12: XML & Resource Naming Lint (Aapt2ResourceEngine)
                 runStep(12, "Resource Naming & XML Lint", BuildStage.VALIDATING, 0.70f) {
-                    val resNameRegex = Regex("^[a-z0-9_]+$")
+                    val resIssues = Aapt2ResourceEngine.lintResourcesInDirectory(dir)
+                    if (resIssues.isNotEmpty()) {
+                        throw BuildFailureException(
+                            "ERR_INVALID_RES_NAME",
+                            "Resource Naming Lint",
+                            "res/",
+                            resIssues.first()
+                        )
+                    }
                     sourceFiles.forEach { f ->
                         val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
-                        if (rel.contains("res/") && !f.extension.equals("xml", true)) {
-                            if (!resNameRegex.matches(f.nameWithoutExtension)) {
-                                throw BuildFailureException(
-                                    "ERR_INVALID_RES_NAME",
-                                    "Resource Naming Lint",
-                                    rel,
-                                    "Invalid Android resource filename '${f.name}'; must match [a-z0-9_]+"
-                                )
-                            }
-                        }
                         if (f.extension.equals("xml", true)) {
                             validateXmlWithLine(rel, f.readText())
                         }
                     }
-                    "All XML and Android resource identifiers passed validation" to Unit
+                    "All XML and Android resource identifiers passed AAPT2 validation" to Unit
                 }
 
                 // Step 13: JSON / HTML / Kotlin Syntax Validation
-                runStep(13, "Source Syntax & JSON/HTML Check", BuildStage.COMPILING, 0.76f) {
+                runStep(13, "Source Syntax & Kotlin/JSON/HTML Check", BuildStage.COMPILING, 0.76f) {
                     var checked = 0
                     sourceFiles.forEach { f ->
                         val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
                         when (f.extension.lowercase()) {
+                            "kt", "java" -> {
+                                val analysis = KotlinSourceAnalyzerEngine.analyzeSource(rel, f.readText())
+                                val firstErr = analysis.diagnostics.firstOrNull { it.severity == "ERROR" }
+                                if (firstErr != null) {
+                                    throw BuildFailureException(
+                                        "ERR_KOTLIN_SYNTAX",
+                                        "Source Syntax Check",
+                                        "$rel:${firstErr.line}",
+                                        "${firstErr.message} (line ${firstErr.line}, col ${firstErr.column})"
+                                    )
+                                }
+                                checked++
+                            }
                             "json" -> {
                                 runCatching { JSONObject(f.readText()) }.onFailure { err ->
                                     throw BuildFailureException("ERR_JSON_SYNTAX", "Source Syntax Check", rel, "Invalid JSON in $rel: ${err.message}")

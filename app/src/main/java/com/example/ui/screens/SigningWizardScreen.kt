@@ -145,8 +145,10 @@ fun SigningWizardScreen(
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(value = locality, onValueChange = { locality = it }, label = { Text("City (L)") }, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = country, onValueChange = { country = it.take(2) }, label = { Text("Country (C)") }, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = stateName, onValueChange = { stateName = it }, label = { Text("State (ST)") }, modifier = Modifier.weight(1f))
                         }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(value = country, onValueChange = { country = it.take(2).uppercase() }, label = { Text("Country Code (C)") }, modifier = Modifier.fillMaxWidth())
                     }
                     1 -> {
                         OutlinedTextField(value = alias, onValueChange = { alias = it }, label = { Text("Key Alias") }, modifier = Modifier.fillMaxWidth())
@@ -219,7 +221,7 @@ fun SigningWizardScreen(
                         Text("Review Certificate Spec", style = MaterialTheme.typography.titleMedium, color = p.cyan)
                         Spacer(Modifier.height(6.dp))
                         Text("Alias: $alias", style = MaterialTheme.typography.bodySmall, color = p.text)
-                        Text("Subject: CN=$cn, OU=$ou, O=$org, L=$locality, C=$country", style = MaterialTheme.typography.bodySmall, color = p.text)
+                        Text("Subject: CN=$cn, OU=$ou, O=$org, L=$locality, ST=$stateName, C=$country", style = MaterialTheme.typography.bodySmall, color = p.text)
                         Text("Algorithm: $algorithm (${if (algorithm == "EC") 256 else keySize}-bit) • $validityYears years", style = MaterialTheme.typography.bodySmall, color = p.text)
                         Text("Encryption: PBKDF2-HMAC-SHA256 + AES-256-GCM", style = MaterialTheme.typography.bodySmall, color = p.success)
                     }

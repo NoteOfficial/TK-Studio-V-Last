@@ -1,7 +1,5 @@
 package com.example.ui.theme
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -39,7 +38,7 @@ data class StudioMotionConfig(
 }
 
 val LocalStudioPalette = staticCompositionLocalOf {
-    studioPaletteFor(StudioThemeId.CYBER_BLUE, isDark = true)
+    studioPaletteFor(StudioThemeId.CYBER_BLUE, isDark = false)
 }
 
 val LocalStudioMotion = staticCompositionLocalOf {
@@ -68,7 +67,7 @@ private val StudioShapes = Shapes(
 @Composable
 fun TKStudioTheme(
     themeId: StudioThemeId = StudioThemeId.CYBER_BLUE,
-    brightnessMode: ThemeBrightnessMode = ThemeBrightnessMode.DARK,
+    brightnessMode: ThemeBrightnessMode = ThemeBrightnessMode.LIGHT,
     motionConfig: StudioMotionConfig = StudioMotionConfig(),
     content: @Composable () -> Unit
 ) {
@@ -78,88 +77,64 @@ fun TKStudioTheme(
         ThemeBrightnessMode.LIGHT -> false
         ThemeBrightnessMode.SYSTEM -> systemDark
     }
-    val target = studioPaletteFor(themeId, useDark)
-    val duration = motionConfig.standardDurationMs
-    val effectiveBorder = if (motionConfig.highContrastBorders) {
-        target.primary.copy(alpha = if (useDark) 0.72f else 0.65f)
-    } else {
-        target.border
+
+    val effectivePalette = remember(themeId, useDark, motionConfig.highContrastBorders) {
+        val target = studioPaletteFor(themeId, useDark)
+        if (motionConfig.highContrastBorders) {
+            target.copy(border = target.primary.copy(alpha = if (useDark) 0.72f else 0.65f))
+        } else {
+            target
+        }
     }
 
-    @Composable
-    fun morph(c: Color): Color = if (duration == 0) c else animateColorAsState(
-        targetValue = c,
-        animationSpec = tween(durationMillis = duration),
-        label = "themeMorph"
-    ).value
-
-    val animatedPalette = StudioPalette(
-        themeId = themeId,
-        isDark = useDark,
-        background = morph(target.background),
-        elevated = morph(target.elevated),
-        card = morph(target.card),
-        raised = morph(target.raised),
-        primary = morph(target.primary),
-        glow = morph(target.glow),
-        cyan = morph(target.cyan),
-        violet = morph(target.violet),
-        success = morph(target.success),
-        warning = morph(target.warning),
-        error = morph(target.error),
-        text = morph(target.text),
-        textSecondary = morph(target.textSecondary),
-        border = morph(effectiveBorder),
-        highlight = morph(target.highlight),
-        glassSurface = morph(target.glassSurface),
-        neuShadowDark = morph(target.neuShadowDark),
-        neuShadowLight = morph(target.neuShadowLight)
-    )
-
-    val m3Scheme = if (useDark) {
-        darkColorScheme(
-            primary = animatedPalette.primary,
-            onPrimary = Color.White,
-            secondary = animatedPalette.cyan,
-            onSecondary = Color(0xFF061018),
-            tertiary = animatedPalette.violet,
-            background = animatedPalette.background,
-            onBackground = animatedPalette.text,
-            surface = animatedPalette.card,
-            onSurface = animatedPalette.text,
-            surfaceVariant = animatedPalette.raised,
-            onSurfaceVariant = animatedPalette.textSecondary,
-            outline = animatedPalette.border,
-            error = animatedPalette.error,
-            onError = Color.White
-        )
-    } else {
-        lightColorScheme(
-            primary = animatedPalette.primary,
-            onPrimary = Color.White,
-            secondary = animatedPalette.cyan,
-            onSecondary = Color.White,
-            tertiary = animatedPalette.violet,
-            background = animatedPalette.background,
-            onBackground = animatedPalette.text,
-            surface = animatedPalette.card,
-            onSurface = animatedPalette.text,
-            surfaceVariant = animatedPalette.elevated,
-            onSurfaceVariant = animatedPalette.textSecondary,
-            outline = animatedPalette.border,
-            error = animatedPalette.error,
-            onError = Color.White
-        )
+    val m3Scheme = remember(effectivePalette, useDark) {
+        if (useDark) {
+            darkColorScheme(
+                primary = effectivePalette.primary,
+                onPrimary = Color.White,
+                secondary = effectivePalette.cyan,
+                onSecondary = Color(0xFF061018),
+                tertiary = effectivePalette.violet,
+                background = effectivePalette.background,
+                onBackground = effectivePalette.text,
+                surface = effectivePalette.card,
+                onSurface = effectivePalette.text,
+                surfaceVariant = effectivePalette.raised,
+                onSurfaceVariant = effectivePalette.textSecondary,
+                outline = effectivePalette.border,
+                error = effectivePalette.error,
+                onError = Color.White
+            )
+        } else {
+            lightColorScheme(
+                primary = effectivePalette.primary,
+                onPrimary = Color.White,
+                secondary = effectivePalette.cyan,
+                onSecondary = Color.White,
+                tertiary = effectivePalette.violet,
+                background = effectivePalette.background,
+                onBackground = effectivePalette.text,
+                surface = effectivePalette.card,
+                onSurface = effectivePalette.text,
+                surfaceVariant = effectivePalette.elevated,
+                onSurfaceVariant = effectivePalette.textSecondary,
+                outline = effectivePalette.border,
+                error = effectivePalette.error,
+                onError = Color.White
+            )
+        }
     }
 
     val currentDensity = LocalDensity.current
-    val scaledDensity = Density(
-        density = currentDensity.density,
-        fontScale = (currentDensity.fontScale * motionConfig.textScale).coerceIn(0.8f, 1.8f)
-    )
+    val scaledDensity = remember(currentDensity.density, currentDensity.fontScale, motionConfig.textScale) {
+        Density(
+            density = currentDensity.density,
+            fontScale = (currentDensity.fontScale * motionConfig.textScale).coerceIn(0.8f, 1.8f)
+        )
+    }
 
     CompositionLocalProvider(
-        LocalStudioPalette provides animatedPalette,
+        LocalStudioPalette provides effectivePalette,
         LocalStudioMotion provides motionConfig,
         LocalDensity provides scaledDensity
     ) {

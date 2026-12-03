@@ -1,6 +1,5 @@
 package com.example.data
 
-import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xml.sax.InputSource
@@ -72,12 +71,15 @@ object UtilityToolsEngine {
     }
 
     fun convertHexColor(hexInput: String): Result<String> = runCatching {
-        val clean = hexInput.trim().removePrefix("#")
-        val argb = when (clean.length) {
-            6 -> ("FF$clean").toLong(16).toInt()
-            8 -> clean.toLong(16).toInt()
-            else -> throw IllegalArgumentException("Expected 6 or 8 hex digits (e.g. #4169FF)")
+        val raw = hexInput.trim().removePrefix("#").removePrefix("0x").removePrefix("0X")
+        val normalized = when (raw.length) {
+            3 -> raw.map { "$it$it" }.joinToString("").let { "FF$it" }
+            4 -> raw.map { "$it$it" }.joinToString("")
+            6 -> "FF$raw"
+            8 -> raw
+            else -> throw IllegalArgumentException("Expected 3, 4, 6, or 8 hex digits (e.g. #4169FF)")
         }
+        val argb = normalized.toLong(16).toInt()
         val a = (argb ushr 24) and 0xFF
         val r = (argb ushr 16) and 0xFF
         val g = (argb ushr 8) and 0xFF
@@ -96,7 +98,7 @@ object UtilityToolsEngine {
             max == gf -> 60f * (((bf - rf) / d) + 2f)
             else -> 60f * (((rf - gf) / d) + 4f)
         }.let { if (it < 0f) it + 360f else it }
-        "HEX: #${clean.uppercase()}\nRGB: rgb($r, $g, $b) (Alpha $a)\nHSL: hsl(${h.roundToInt()}°, ${(s * 100).roundToInt()}%, ${(l * 100).roundToInt()}%)"
+        "HEX: #${normalized.uppercase()}\nRGB: rgb($r, $g, $b) (Alpha $a)\nHSL: hsl(${h.roundToInt()}°, ${(s * 100).roundToInt()}%, ${(l * 100).roundToInt()}%)"
     }
 
     fun computeHashes(text: String): String {
@@ -138,9 +140,9 @@ object UtilityToolsEngine {
         }.trimEnd()
     }
 
-    fun base64Encode(text: String): String = Base64.encodeToString(text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+    fun base64Encode(text: String): String = KeyVaultCrypto.encodeBase64(text.toByteArray(Charsets.UTF_8))
     fun base64Decode(encoded: String): Result<String> = runCatching {
-        String(Base64.decode(encoded.trim(), Base64.DEFAULT), Charsets.UTF_8)
+        String(KeyVaultCrypto.decodeBase64(encoded.trim()), Charsets.UTF_8)
     }
 
     fun urlEncode(text: String): String = URLEncoder.encode(text, "UTF-8")

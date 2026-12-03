@@ -20,12 +20,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,15 +43,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ApkToolRepository
 import com.example.model.ApkInspectionReport
+import com.example.model.SigningKeyInfo
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftChip
 import com.example.ui.components.StatusPill
+import com.example.ui.components.StudioDialog
 import com.example.ui.components.StudioPrimaryButton
 import com.example.ui.components.StudioSecondaryButton
 import com.example.ui.components.TaskLoadingCard
@@ -66,6 +72,8 @@ fun ApkToolScreen(
     onInspectSelfApk: () -> Unit,
     onInspectApkUri: (Uri, Boolean) -> Unit,
     onExtractPrimaryApk: () -> Unit,
+    onAlignPrimaryApk: () -> Unit,
+    onSignPrimaryApk: (SigningKeyInfo?, String) -> Unit,
     onNavigateSigningWizard: () -> Unit,
     onNavigateBuildCenter: () -> Unit,
     onShowMessage: (String, Boolean) -> Unit,
@@ -75,6 +83,9 @@ fun ApkToolScreen(
     val context = LocalContext.current
     var inspectorTab by remember { mutableIntStateOf(0) }
     var compareMode by remember { mutableStateOf(false) }
+    var showSignDialog by remember { mutableStateOf(false) }
+    var selectedVaultKey by remember { mutableStateOf<SigningKeyInfo?>(null) }
+    var keyPassword by remember { mutableStateOf("") }
 
     val primaryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onInspectApkUri(uri, false)
@@ -146,6 +157,24 @@ fun ApkToolScreen(
                     SoftChip(label = "Build Center", selected = false, onClick = onNavigateBuildCenter)
                     SoftChip(label = "Sign Keys", selected = false, icon = Icons.Rounded.VerifiedUser, onClick = onNavigateSigningWizard)
                     if (report != null) {
+                        SoftChip(
+                            label = "ZipAlign",
+                            selected = false,
+                            icon = Icons.Rounded.Compress,
+                            onClick = onAlignPrimaryApk,
+                            modifier = Modifier.testTag("apk_zipalign_button")
+                        )
+                        SoftChip(
+                            label = "Sign APK",
+                            selected = false,
+                            icon = Icons.Rounded.Key,
+                            onClick = {
+                                selectedVaultKey = state.signingKeys.firstOrNull()
+                                keyPassword = ""
+                                showSignDialog = true
+                            },
+                            modifier = Modifier.testTag("apk_sign_button")
+                        )
                         SoftChip(label = "Extract", selected = false, icon = Icons.Rounded.Unarchive, onClick = onExtractPrimaryApk)
                         SoftChip(
                             label = "Export/Share",
@@ -311,6 +340,57 @@ fun ApkToolScreen(
             }
         }
     }
+
+    if (showSignDialog && report != null) {
+        StudioDialog(
+            title = "Sign APK (v1 JAR + v2 Block)",
+            onDismiss = { showSignDialog = false },
+            confirmText = "Sign & Align",
+            onConfirm = {
+                val chosenKey = selectedVaultKey
+                val pwd = keyPassword
+                showSignDialog = false
+                onSignPrimaryApk(chosenKey, pwd)
+            }
+        ) {
+            Text(
+                "Produces a 4-byte ZipAligned APK signed with JAR v1 (META-INF) and APK Signature Scheme v2.",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.textSecondary
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SoftChip(
+                    label = "Quick Dev EC-P256",
+                    selected = selectedVaultKey == null,
+                    onClick = { selectedVaultKey = null }
+                )
+                state.signingKeys.forEach { key ->
+                    SoftChip(
+                        label = key.alias,
+                        selected = selectedVaultKey?.keystoreFileName == key.keystoreFileName,
+                        onClick = { selectedVaultKey = key }
+                    )
+                }
+            }
+            if (selectedVaultKey != null) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = keyPassword,
+                    onValueChange = { keyPassword = it },
+                    label = { Text("Password for ${selectedVaultKey?.alias}") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -373,7 +453,7 @@ private fun ApkOverviewTab(report: ApkInspectionReport) {
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            "Toolchain Note: Binary AXML string-pool inspection, ZIP/alignment checks, hashes, and APK Signature v1/v2/v3 verification run natively on-device. Full smali/apktool decompilation and resource recompilation require external desktop/CI binaries and are not bundled in-app.",
+            "Engine Status: Built-in pure-Kotlin AXML manifest decoder, DEX 035/039 analyzer, 4-byte/4KB ZipAligner, cryptographic hashes, and APK Signature v1/v2 signer run offline on-device.",
             style = MaterialTheme.typography.labelSmall,
             color = p.textSecondary
         )

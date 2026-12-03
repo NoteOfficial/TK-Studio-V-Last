@@ -53,7 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -81,25 +81,31 @@ fun StudioBackground(
     val p = StudioTheme.palette
     val motion = StudioTheme.motion
     val glowMult = if (motion.lowPerformanceMode) 0.5f else motion.glowIntensity
+    val primaryGlowAlpha = ((if (p.isDark) 0.14f else 0.06f) * glowMult).coerceIn(0f, 0.35f)
+    val cyanGlowAlpha = ((if (p.isDark) 0.09f else 0.04f) * glowMult).coerceIn(0f, 0.25f)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(p.background)
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(p.primary.copy(alpha = ((if (p.isDark) 0.14f else 0.08f) * glowMult).coerceIn(0f, 0.35f)), Color.Transparent),
-                        center = Offset(size.width * 0.85f, size.height * 0.10f),
-                        radius = size.maxDimension * 0.55f
-                    )
+            .drawWithCache {
+                val primaryCenter = Offset(size.width * 0.85f, size.height * 0.10f)
+                val primaryRadius = size.maxDimension * 0.55f
+                val primaryBrush = Brush.radialGradient(
+                    colors = listOf(p.primary.copy(alpha = primaryGlowAlpha), Color.Transparent),
+                    center = primaryCenter,
+                    radius = primaryRadius
                 )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(p.cyan.copy(alpha = ((if (p.isDark) 0.09f else 0.05f) * glowMult).coerceIn(0f, 0.25f)), Color.Transparent),
-                        center = Offset(size.width * 0.12f, size.height * 0.85f),
-                        radius = size.maxDimension * 0.45f
-                    )
+                val cyanCenter = Offset(size.width * 0.12f, size.height * 0.85f)
+                val cyanRadius = size.maxDimension * 0.45f
+                val cyanBrush = Brush.radialGradient(
+                    colors = listOf(p.cyan.copy(alpha = cyanGlowAlpha), Color.Transparent),
+                    center = cyanCenter,
+                    radius = cyanRadius
                 )
+                onDrawBehind {
+                    drawCircle(brush = primaryBrush, center = primaryCenter, radius = primaryRadius)
+                    drawCircle(brush = cyanBrush, center = cyanCenter, radius = cyanRadius)
+                }
             },
         content = content
     )
@@ -119,52 +125,62 @@ fun GlassCard(
 ) {
     val p = StudioTheme.palette
     val motion = StudioTheme.motion
-    val shape: Shape = RoundedCornerShape(cornerRadius)
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null && !motion.reduceMotion) 0.982f else 1f,
-        animationSpec = tween(durationMillis = 120),
-        label = "glassScale"
-    )
+    val shape: Shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val borderAlpha = (0.35f * motion.glowIntensity).coerceIn(0.15f, 0.75f)
     val borderColor = glowAccent?.copy(alpha = borderAlpha) ?: p.border
-    val topAlpha = if (p.isDark) motion.glassOpacity.coerceIn(0.55f, 1f) else (motion.glassOpacity + 0.08f).coerceIn(0.65f, 1f)
-    val bottomAlpha = (topAlpha - 0.10f).coerceIn(0.5f, 0.98f)
-    val bgBrush = Brush.verticalGradient(
-        colors = listOf(
-            p.glassSurface.copy(alpha = topAlpha),
-            p.card.copy(alpha = bottomAlpha)
+    val bgBrush = remember(p.glassSurface, p.card, p.isDark, motion.glassOpacity) {
+        val topAlpha = if (p.isDark) motion.glassOpacity.coerceIn(0.55f, 1f) else (motion.glassOpacity + 0.08f).coerceIn(0.65f, 1f)
+        val bottomAlpha = (topAlpha - 0.10f).coerceIn(0.5f, 0.98f)
+        Brush.verticalGradient(
+            colors = listOf(
+                p.glassSurface.copy(alpha = topAlpha),
+                p.card.copy(alpha = bottomAlpha)
+            )
         )
-    )
+    }
     val effectivePadding = if (motion.compactMode && contentPadding == PaddingValues(16.dp)) {
         PaddingValues(12.dp)
     } else contentPadding
 
-    val clickMod = if (onClick != null) {
-        Modifier.clickable(
-            interactionSource = interactionSource,
-            indication = androidx.compose.material3.ripple(color = glowAccent ?: p.primary),
-            onClick = onClick
+    val interactiveMod = if (onClick != null) {
+        val interactionSource = remember { MutableInteractionSource() }
+        val pressed by interactionSource.collectIsPressedAsState()
+        val scaleMod = if (!motion.reduceMotion && !motion.lowPerformanceMode) {
+            val scale by animateFloatAsState(
+                targetValue = if (pressed) 0.982f else 1f,
+                animationSpec = tween(durationMillis = 120),
+                label = "glassScale"
+            )
+            Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+        } else Modifier
+        scaleMod.then(
+            Modifier.clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(color = glowAccent ?: p.primary),
+                onClick = onClick
+            )
+        )
+    } else Modifier
+
+    val shadowMod = if (p.isDark && !motion.lowPerformanceMode) {
+        Modifier.shadow(
+            elevation = 8.dp,
+            shape = shape,
+            ambientColor = glowAccent ?: p.primary,
+            spotColor = p.neuShadowDark
         )
     } else Modifier
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .shadow(
-                elevation = if (motion.lowPerformanceMode) 0.dp else if (p.isDark) 10.dp else 6.dp,
-                shape = shape,
-                ambientColor = glowAccent ?: p.primary,
-                spotColor = p.neuShadowDark
-            )
+            .then(shadowMod)
             .clip(shape)
             .background(bgBrush, shape)
             .border(width = 1.dp, color = borderColor, shape = shape)
-            .then(clickMod)
+            .then(interactiveMod)
     ) {
         // Subtle top glass specular highlight
         Box(
@@ -196,32 +212,39 @@ fun SoftControl(
 ) {
     val p = StudioTheme.palette
     val motion = StudioTheme.motion
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && !motion.reduceMotion) 0.965f else 1f,
-        animationSpec = tween(durationMillis = 110),
-        label = "softScale"
-    )
+    val scaleMod = if (!motion.reduceMotion && !motion.lowPerformanceMode) {
+        val scale by animateFloatAsState(
+            targetValue = if (pressed) 0.965f else 1f,
+            animationSpec = tween(durationMillis = 110),
+            label = "softScale"
+        )
+        Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+    } else Modifier
+
     val effectiveInset = inset || pressed
     val bg = if (effectiveInset) p.elevated else p.raised
     val borderTopLeft = if (effectiveInset) p.neuShadowDark else p.neuShadowLight
     val borderColor = accent?.copy(alpha = 0.4f) ?: borderTopLeft.copy(alpha = 0.65f)
+    val shadowMod = if (p.isDark && !motion.lowPerformanceMode && !effectiveInset) {
+        Modifier.shadow(
+            elevation = 4.dp,
+            shape = shape,
+            ambientColor = p.neuShadowDark,
+            spotColor = p.neuShadowDark
+        )
+    } else Modifier
 
     Row(
         modifier = modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .shadow(
-                elevation = if (effectiveInset) 0.dp else 5.dp,
-                shape = shape,
-                ambientColor = p.neuShadowDark,
-                spotColor = p.neuShadowDark
-            )
+            .then(scaleMod)
+            .then(shadowMod)
             .clip(shape)
             .background(bg, shape)
             .border(1.dp, borderColor, shape)
