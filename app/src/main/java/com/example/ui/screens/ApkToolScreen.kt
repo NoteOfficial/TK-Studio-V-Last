@@ -349,8 +349,12 @@ fun ApkToolScreen(
             onConfirm = {
                 val chosenKey = selectedVaultKey
                 val pwd = keyPassword
-                showSignDialog = false
-                onSignPrimaryApk(chosenKey, pwd)
+                if (chosenKey != null && pwd.isBlank()) {
+                    onShowMessage("Enter password for key '${chosenKey.alias}'.", true)
+                } else {
+                    showSignDialog = false
+                    onSignPrimaryApk(chosenKey, pwd)
+                }
             }
         ) {
             Text(

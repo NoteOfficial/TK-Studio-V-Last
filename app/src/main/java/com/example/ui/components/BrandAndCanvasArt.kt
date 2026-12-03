@@ -3,10 +3,18 @@ package com.example.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -16,18 +24,18 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.TutorialDiagramType
 import com.example.ui.theme.StudioTheme
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
- * Code-drawn geometric TK Studio emblem (hexagonal code brackets + interlocking T/K monogram).
- * Zero PNG/SVG assets.
+ * Custom TK Studio brand mark rendered from the bundled RGBA PNG emblem.
  */
 @Composable
 fun StudioBrandMark(
@@ -36,80 +44,22 @@ fun StudioBrandMark(
     contentDesc: String = "TK Studio emblem"
 ) {
     val p = StudioTheme.palette
-    Canvas(
+    val corner = (size * 0.24f).coerceAtLeast(8.dp)
+    val shape = RoundedCornerShape(corner)
+    Box(
         modifier = modifier
             .size(size)
+            .shadow(elevation = 4.dp, shape = shape, ambientColor = p.glow, spotColor = p.primary)
+            .clip(shape)
+            .background(Color.White)
+            .border(width = 1.dp, color = p.primary.copy(alpha = 0.45f), shape = shape)
             .semantics { contentDescription = contentDesc }
     ) {
-        val w = this.size.width
-        val h = this.size.height
-        val cx = w / 2f
-        val cy = h / 2f
-        val r = minOf(w, h) * 0.45f
-
-        // Subtle ambient glow
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(p.glow.copy(alpha = 0.35f), Color.Transparent),
-                center = Offset(cx, cy),
-                radius = r * 1.2f
-            ),
-            radius = r * 1.2f,
-            center = Offset(cx, cy)
-        )
-
-        // Hexagonal outer frame
-        val hex = Path().apply {
-            for (i in 0 until 6) {
-                val angle = Math.toRadians((60 * i - 90).toDouble())
-                val x = cx + r * cos(angle).toFloat()
-                val y = cy + r * sin(angle).toFloat()
-                if (i == 0) moveTo(x, y) else lineTo(x, y)
-            }
-            close()
-        }
-        drawPath(
-            path = hex,
-            brush = Brush.linearGradient(listOf(p.card, p.raised)),
-        )
-        drawPath(
-            path = hex,
-            brush = Brush.linearGradient(listOf(p.cyan, p.primary, p.violet)),
-            style = Stroke(width = w * 0.065f, join = StrokeJoin.Round)
-        )
-
-        // Geometric "T" + "K" interlocking monogram
-        val strokeW = w * 0.085f
-        val monoBrush = Brush.linearGradient(listOf(p.cyan, p.text))
-        // T crossbar + stem
-        drawLine(
-            brush = monoBrush,
-            start = Offset(cx - r * 0.48f, cy - r * 0.34f),
-            end = Offset(cx + r * 0.48f, cy - r * 0.34f),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            brush = monoBrush,
-            start = Offset(cx - r * 0.14f, cy - r * 0.34f),
-            end = Offset(cx - r * 0.14f, cy + r * 0.42f),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-        // K diagonals
-        drawLine(
-            brush = Brush.linearGradient(listOf(p.primary, p.cyan)),
-            start = Offset(cx + r * 0.36f, cy - r * 0.08f),
-            end = Offset(cx - r * 0.12f, cy + r * 0.14f),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            brush = Brush.linearGradient(listOf(p.primary, p.cyan)),
-            start = Offset(cx - r * 0.02f, cy + r * 0.10f),
-            end = Offset(cx + r * 0.40f, cy + r * 0.42f),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
+        Image(
+            painter = painterResource(id = R.drawable.tk_studio_logo),
+            contentDescription = contentDesc,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
         )
     }
 }

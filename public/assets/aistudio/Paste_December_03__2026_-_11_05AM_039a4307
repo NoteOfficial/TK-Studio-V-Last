@@ -1,0 +1,1537 @@
+TK STUDIO — FINAL COMPLETE APP AUDIT, TESTING, REPAIR & RELEASE VALIDATION
+
+PROJECT STATUS
+
+All development Parts 1, 2, 3, 4 and 5 have been completed.
+
+This is NOT a new development phase and NOT a design-only task.
+
+Your task is to conduct a complete, professional, end-to-end audit of the entire existing TK Studio application, identify every possible issue, verify every feature and system, repair all fixable problems, and prepare the application for final release.
+
+You must work directly with the existing project source code.
+
+Do not recreate the application from scratch. Do not remove existing features. Do not simplify the architecture. Do not replace real systems with mock implementations.
+
+---
+
+1. READ AND UNDERSTAND THE ENTIRE PROJECT
+
+Before modifying anything:
+
+- Read "README_BN.md" completely.
+- Review all project instructions and specifications.
+- Inspect the entire existing project structure.
+- Review the implementation from Part 1 through Part 5.
+- Identify the current architecture, modules, dependencies, database, build engine, toolchain, UI navigation and feature implementation.
+- Identify implemented, partially implemented, missing, broken, unsupported and untested features.
+- Inspect the existing GitHub Actions workflows and CI/CD setup.
+- Review existing TODO, FIXME, placeholder, mock, dummy, temporary and incomplete code.
+
+Do not assume that a feature is working simply because its UI exists.
+
+Do not claim that something has been tested unless you actually performed the test.
+
+---
+
+2. CREATE A COMPLETE AUDIT REPORT
+
+Create the following document:
+
+"FINAL_AUDIT_REPORT.md"
+
+It must contain:
+
+- Project overview
+- Project architecture review
+- Module-by-module audit
+- Feature-by-feature audit
+- UI/UX audit
+- Engine audit
+- Toolchain audit
+- Build system audit
+- Permission audit
+- Security audit
+- Database audit
+- Performance audit
+- Animation audit
+- Accessibility audit
+- Localization audit
+- Git/GitHub audit
+- CI/CD audit
+- Testing results
+- Issues found
+- Issues repaired
+- Issues remaining
+- Unsupported features
+- Release readiness status
+
+Use the following status labels accurately:
+
+- PASS — Tested and working
+- FAIL — Tested and failed
+- FIXED — Problem repaired and retested successfully
+- PARTIAL — Some functionality works, but incomplete
+- NOT TESTED — Not tested yet
+- BLOCKED — Testing blocked by missing environment/tool/access
+- UNSUPPORTED — Not supported by the current architecture or environment
+- MISSING — Required implementation does not exist
+
+Never mark a feature PASS without actual verification evidence.
+
+---
+
+3. COMPLETE FEATURE-BY-FEATURE TESTING
+
+Audit every feature specified in the original TK Studio development requirements and every feature implemented in Parts 1–5.
+
+Test the following areas:
+
+A. Application Foundation
+
+- Application startup
+- Application shutdown
+- Navigation
+- Back navigation
+- App lifecycle
+- First launch
+- Returning launch
+- Crash recovery
+- State restoration
+- Database initialization
+- Data persistence
+- Configuration persistence
+- Theme persistence
+- Language persistence
+
+B. Home Screen
+
+- Every home screen card
+- Every quick action
+- Toolchain status
+- SDK status
+- Build status
+- Recent projects
+- Build queue
+- Storage information
+- RAM information
+- Project status
+- Navigation buttons
+- Empty states
+- Error states
+- Loading states
+
+Verify that all information is real and not fabricated.
+
+C. Project Management
+
+Test:
+
+- Create project
+- Import project
+- Open project
+- Rename project
+- Duplicate project
+- Archive project
+- Unarchive project
+- Delete project
+- Favorite project
+- Unfavorite project
+- Search project
+- Filter projects
+- Project details
+- Project settings
+- Export project
+- Backup project
+- Restore project
+- Recent projects
+- Project persistence after app restart
+
+Verify that file operations actually modify the correct project files.
+
+D. Import System
+
+Test every supported import format:
+
+- ZIP projects
+- Web projects
+- HTML files
+- CSS files
+- JavaScript files
+- Java files
+- Kotlin files
+- XML files
+- JAR files
+- AAR files
+- Native Android projects
+- Assets
+- Fonts
+- Images
+- Other supported project formats
+
+Test:
+
+- Corrupted ZIP files
+- Empty archives
+- Invalid archives
+- Duplicate files
+- Conflicting files
+- Missing files
+- Large files
+- Nested folders
+- Unsafe paths
+- ZIP Slip/path traversal protection
+- ZIP bomb protection
+- Extraction cancellation
+- Extraction recovery
+- Import rollback
+- Import failure reporting
+
+Verify that imported files are actually usable inside the project.
+
+E. Project File Manager
+
+Test:
+
+- File tree
+- Folder tree
+- Create file
+- Create folder
+- Rename file
+- Rename folder
+- Delete file
+- Delete folder
+- Copy
+- Move
+- Paste
+- Multi-select
+- Selection clearing
+- Breadcrumb navigation
+- Search
+- File sorting
+- Conflict handling
+- File permission handling
+- Undo or recovery where supported
+
+Check that file operations do not corrupt projects.
+
+F. Code Editor
+
+Test:
+
+- Open files
+- Edit files
+- Save files
+- Autosave
+- Syntax highlighting
+- Line numbers
+- Tabs
+- Multiple files
+- Search
+- Replace
+- Undo
+- Redo
+- Auto-indent
+- Cursor positioning
+- Large files
+- File encoding
+- Recovery after unexpected termination
+- Unsaved changes warnings
+- Editor settings
+- Keyboard compatibility
+- Scroll performance
+
+Verify that saved code is actually written to disk and that reopening the file displays the saved content.
+
+G. Live Coding
+
+Test:
+
+- HTML preview
+- CSS preview
+- JavaScript execution
+- Preview refresh
+- Refresh on save
+- Responsive preview
+- Split view
+- Stacked view
+- Split ratio adjustment
+- Local assets
+- Image loading
+- Fonts
+- JavaScript console
+- Error display
+- Preview navigation
+- Back navigation
+- Offline preview
+- WebView lifecycle
+- Preview cleanup
+
+Verify that the preview represents the actual current project code.
+
+Native Android preview must be tested only if the implementation supports it. Clearly report unsupported preview capabilities.
+
+H. Project Scanner and Analysis Engine
+
+Verify that the scanner can accurately identify:
+
+- Project type
+- Entry points
+- Activities
+- Packages
+- Modules
+- Source files
+- Resources
+- Assets
+- Dependencies
+- Gradle configuration
+- SDK requirements
+- Permissions
+- Manifest
+- Project structure
+- Build configuration
+
+Test scanner accuracy using different supported project types.
+
+I. Permission Manager
+
+Audit ALL permissions required by TK Studio itself and by the imported projects it manages.
+
+For TK Studio:
+
+- Review AndroidManifest.xml.
+- Review runtime permission requests.
+- Review special permissions.
+- Review Android version compatibility.
+- Review API level compatibility.
+- Review permission rationale.
+- Review denied permission handling.
+- Review permanent denial handling.
+- Review Settings redirection.
+- Review permission revocation.
+- Review app functionality when permissions are denied.
+
+For imported projects:
+
+- Detect permissions in source projects.
+- Explain permission purposes.
+- Identify normal, dangerous and special permissions.
+- Detect unnecessary permissions.
+- Detect suspicious or excessive permissions.
+- Verify permission compatibility with target SDK.
+- Verify manifest merging.
+- Ensure that permission modifications are user-confirmed.
+
+Never request unnecessary permissions.
+
+Never silently grant permissions.
+
+Never bypass Android security restrictions.
+
+Create a complete permission report.
+
+J. Configuration Center
+
+Test all configuration controls:
+
+- Package name
+- App name
+- Version name
+- Version code
+- Minimum SDK
+- Target SDK
+- Compile SDK
+- App icon
+- Adaptive icon
+- Splash screen
+- Orientation
+- Debug/Release
+- Build configuration
+- WebView configuration
+- Signing configuration
+- Output configuration
+
+Verify that settings are saved and actually affect the generated project or build.
+
+K. Manifest and Resource Processing
+
+Test:
+
+- Manifest parsing
+- Manifest merging
+- Manifest validation
+- XML validation
+- Resource validation
+- Resource conflict detection
+- Resource sanitization
+- Duplicate resource handling
+- Invalid resource names
+- Missing resources
+- Safe repair
+- Repair preview
+- Backup
+- Rollback
+
+Never silently destroy or overwrite user source files.
+
+L. Web-to-APK Engine
+
+Test:
+
+- Web project detection
+- Web project packaging
+- Generated Android wrapper
+- MainActivity
+- WebView setup
+- Back navigation
+- Loading screen
+- Error screen
+- Offline support
+- Cache
+- Upload
+- Download
+- File selection
+- Lifecycle
+- Status bar
+- Splash screen
+- Orientation
+- Local asset routing
+- HTTPS handling
+- URL restrictions
+- JavaScript settings
+- File access settings
+
+Security verification:
+
+- JavaScript enabled only when necessary.
+- Unsafe file access disabled.
+- HTTPS certificate errors must never be ignored.
+- Unsafe SSL override behavior must not exist.
+- Mixed content must be restricted.
+- External URLs must follow safe rules.
+- JavaScript interfaces must be limited and reviewed.
+- File upload/download must use safe Android mechanisms.
+- No unsafe WebView configuration.
+
+M. Native Android Build Engine
+
+Audit the complete native build engine.
+
+Test:
+
+- Java project
+- Kotlin project
+- XML resources
+- AndroidManifest
+- JAR dependencies
+- AAR dependencies
+- Native libraries where supported
+- Multi-module projects where supported
+- Dependency resolution
+- Compilation
+- Packaging
+- APK generation
+
+Identify all unsupported Gradle/project configurations accurately.
+
+Do not claim universal Android project compatibility.
+
+N. Toolchain and SDK
+
+Verify the real availability and usability of:
+
+- JDK/JRE
+- Java compiler
+- Kotlin compiler
+- Android SDK
+- SDK platforms
+- android.jar
+- AAPT2
+- D8
+- zipalign
+- apksigner
+- Build dependencies
+- Executable permissions
+- Tool versions
+- Tool integrity
+- ABI compatibility
+- Required storage
+- Available RAM
+
+Run actual toolchain health checks.
+
+Test missing-tool detection.
+
+Test corrupted tool detection.
+
+Test tool installation/import if supported.
+
+Test first-run setup.
+
+Test offline operation where supported.
+
+If a tool is missing, do not fake its availability. Report it clearly and provide a real setup path.
+
+O. Build Pipeline
+
+Test the actual complete build pipeline:
+
+1. Workspace lock
+2. Project snapshot
+3. Project scanning
+4. Configuration resolution
+5. Toolchain health
+6. SDK/dependency validation
+7. Manifest processing
+8. Resource processing
+9. AAPT2
+10. Java compilation
+11. Kotlin compilation
+12. D8
+13. APK packaging
+14. ZIP alignment
+15. APK signing
+16. APK verification
+17. APK inspection
+18. Output generation
+19. Build report
+20. Cleanup
+
+Test:
+
+- Auto Build
+- Manual Build
+- Custom Build
+- Fast Build
+- Stable Build
+- Clean Build
+- Low RAM Build
+- Debug Build
+- Release Build
+- Web Build
+- Native Build
+
+Verify that every build profile actually performs the intended operations.
+
+P. Incremental Build and Cache
+
+Test:
+
+- Cache creation
+- Cache reuse
+- Cache invalidation
+- Source hash verification
+- Dependency changes
+- Configuration changes
+- Corrupted cache
+- Cache cleanup
+- Clean build comparison
+- Incremental build correctness
+
+Ensure cache reuse never produces an incorrect APK.
+
+Q. Smart Build Brain
+
+Verify that:
+
+- Project analysis is real.
+- Build recommendations are based on project information.
+- Risk warnings are accurate.
+- Suggested build plans are valid.
+- Recommendations do not guarantee success.
+- No fake AI status or fake analysis is displayed.
+
+R. Auto Repair
+
+Test:
+
+- Issue detection
+- Safe repair
+- Repair preview
+- Backup
+- Manual repair
+- Repair history
+- Undo
+- Rollback
+- Failed repair handling
+
+Never apply destructive modifications without appropriate preview, backup or user approval.
+
+S. Failure Recovery
+
+Test:
+
+- Build failure
+- Import failure
+- Tool failure
+- Compilation failure
+- Out-of-memory handling
+- Storage shortage
+- Cancellation
+- App termination during build
+- Interrupted build recovery
+- Workspace lock recovery
+- Temporary file cleanup
+- Retry
+- Clean retry
+- Low RAM retry
+- Diagnostic retry
+- Project restoration
+
+Ensure failures never silently disappear.
+
+T. Diagnostic Console
+
+Test:
+
+- Real logs
+- Timestamp
+- Stage
+- Log levels
+- File/line information
+- Search
+- Filters
+- Copy
+- Export
+- Pause/resume
+- Clear logs
+- Error details
+- Secret redaction
+
+Ensure that API keys, passwords, tokens, signing secrets and private credentials never appear in logs.
+
+U. APK Inspector
+
+Test with real APK files:
+
+- Package name
+- App name
+- Version
+- SDK information
+- Components
+- Permissions
+- Files
+- APK size
+- Signature
+- Certificate information
+- Verification
+- Warnings
+- APK comparison
+
+Do not display fabricated APK information.
+
+V. Asset Studio
+
+Test every implemented tool:
+
+- Icon creation
+- Adaptive icons
+- Splash screen
+- Image editing
+- Image resize
+- Crop
+- Compression
+- Conversion
+- Font management
+- Resource management
+- Duplicate detection
+- Unused resource detection
+
+Verify actual output files.
+
+W. Utility Hub
+
+Test every available utility:
+
+- JSON viewer
+- XML viewer
+- Color picker
+- Hash calculator
+- Regex tester
+- Diff tool
+- ZIP explorer
+- Image converter
+- Base64 tool
+- URL encoder/decoder
+- Manifest viewer
+- Code formatter
+
+Each tool must produce correct results.
+
+X. Security and Privacy
+
+Perform a complete security review.
+
+Check:
+
+- Hardcoded secrets
+- API keys
+- Tokens
+- Passwords
+- Private credentials
+- Unsafe file access
+- Path traversal
+- ZIP extraction vulnerabilities
+- Unsafe WebView
+- Unsafe URLs
+- SQL injection risks
+- Insecure storage
+- Data leakage
+- Logging sensitive information
+- Signing key exposure
+- Git credentials
+- GitHub token storage
+- Permission abuse
+- Malicious imported files
+- Unsafe scripts
+- Executable files
+- Dependency vulnerabilities
+- Backup security
+- Encryption
+- PIN/biometric protection
+- App lock
+- Auto-lock
+- Secret masking
+
+Use secure Android storage where applicable.
+
+Never hardcode credentials.
+
+Never place signing secrets in source code.
+
+Y. Database
+
+Test:
+
+- Database initialization
+- Schema
+- Entities
+- DAO operations
+- Relationships
+- Migrations
+- Migration testing
+- Data integrity
+- Transaction handling
+- Corruption handling
+- Backup
+- Restore
+- Delete
+- Recovery
+
+Verify that migration changes do not destroy existing user data.
+
+Z. Revision History and Backup
+
+Test:
+
+- Snapshots
+- Revision creation
+- Revision history
+- Diff
+- Rollback preview
+- Rollback
+- Current snapshot before rollback
+- Backup
+- Restore
+- Backup verification
+- Hash verification
+- Optional encryption
+- Missing files
+- Corrupted backup
+- Restore conflicts
+
+Signing secrets must not be included in normal backups by default.
+
+AA. Storage and RAM Management
+
+Test:
+
+- Storage reporting
+- RAM reporting
+- Workspace size
+- Build space requirements
+- Cache size
+- Temporary files
+- Cleanup
+- Storage warnings
+- RAM limits
+- Worker limits
+- Low-RAM mode
+- Large project handling
+
+Ensure cleanup never deletes user source files.
+
+AB. Queue and Task Manager
+
+Test:
+
+- Task creation
+- Queue ordering
+- Queue persistence
+- Progress
+- Status
+- Retry
+- Cancel
+- Concurrent tasks
+- Workspace locking
+- App restart recovery
+- Task failure
+- Task cleanup
+
+Verify task status represents actual execution.
+
+AC. Git
+
+Test:
+
+- Initialize
+- Status
+- Diff
+- Stage
+- Unstage
+- Commit
+- History
+- Branches
+- Switch branch
+- Merge
+- Conflict detection
+- Conflict resolution
+- Stash
+- Pull
+- Push
+- Clone
+- Remote configuration
+
+Ensure credentials are securely stored.
+
+AD. GitHub Integration
+
+Test:
+
+- Authorization
+- Device/OAuth flow
+- Repository listing
+- Clone
+- Create repository
+- Push
+- Pull
+- Permission handling
+- Rate limit handling
+- Expired authorization
+- Reauthorization
+- Logout/disconnect
+- Credential removal
+
+Use least-privilege permissions.
+
+Never embed a GitHub client secret or personal access token in the application source.
+
+AE. CI/CD and GitHub Actions
+
+Review the existing CI/CD implementation.
+
+Verify that the application can automatically build when source code is pushed to GitHub.
+
+Configure or repair GitHub Actions as needed.
+
+Required behavior:
+
+- Push to configured branches triggers automatic CI.
+- Pull requests trigger verification where configured.
+- Code is checked.
+- Kotlin compilation is checked.
+- Tests are executed.
+- Android project configuration is validated.
+- Debug APK build is performed.
+- Build failures are clearly reported.
+- Successful builds upload APK artifacts.
+- Build logs are available.
+- Workflow cancellation works.
+- Failed jobs can be rerun.
+- No credentials are exposed.
+- Signing secrets are securely stored in GitHub Actions Secrets if release signing is configured.
+- Release workflows must not publish a release automatically unless explicitly configured and authorized.
+- No fake success messages.
+
+Inspect workflow YAML files.
+
+Verify triggers, permissions, job dependencies, SDK/JDK versions, Gradle setup, caching, tests, build commands and artifact upload.
+
+Make GitHub Push → Automatic Build work reliably within the project's actual requirements.
+
+Document how to activate and use the workflow.
+
+AF. GitHub Actions Automatic Build
+
+The final project must include a properly configured GitHub Actions workflow, if compatible with the project's build system.
+
+When the developer pushes code to the configured branch:
+
+- GitHub Actions starts automatically.
+- Project checkout occurs.
+- Required Java/JDK setup occurs.
+- Android SDK setup occurs.
+- Dependencies are resolved.
+- Tests run.
+- Compilation is checked.
+- APK is built.
+- Build result is reported.
+- APK artifact is uploaded if the build succeeds.
+- Failure details are available if the build fails.
+
+Verify the actual workflow configuration.
+
+Do not merely create a YAML file and claim that automatic builds work.
+
+If a real GitHub repository is available and authorization is granted, perform a real workflow run.
+
+If repository access is unavailable, validate workflow structure and commands locally, then clearly state that the remote workflow execution was NOT TESTED.
+
+AG. Applications Hub
+
+Test:
+
+- Application records
+- Project links
+- Package information
+- Version information
+- Build history
+- APK paths
+- Hashes
+- Signature information
+- Open
+- Edit
+- Upgrade
+- Rebuild
+- Version update
+- Compare
+- Install
+- Export
+- Backup
+- History
+
+Verify that application records reference real projects and builds.
+
+AH. Notifications
+
+Test:
+
+- Build progress
+- Build success
+- Build failure
+- Cancellation
+- Toolchain setup
+- Backup
+- Storage warning
+- Background task
+- Notification permissions
+- Android version compatibility
+- Notification channels
+- Foreground service behavior where applicable
+
+Do not send fake notifications.
+
+AI. Settings
+
+Test every setting and verify persistent behavior.
+
+Categories include:
+
+- General
+- Appearance
+- Animation
+- Editor
+- Live Coding
+- Build
+- Toolchain
+- WebView
+- Git/GitHub
+- CI/CD
+- APK/Signing
+- Permissions
+- Privacy/Security
+- Storage
+- Notifications
+- Accessibility
+- Language
+- Advanced
+- About
+
+Verify the settings UI controls actually affect their corresponding systems.
+
+AJ. Profile Hub
+
+Test all Profile destinations:
+
+- My Applications
+- Projects
+- Build History
+- Git/GitHub
+- CI/CD
+- Workflows
+- Artifacts
+- Releases
+- Toolchain
+- SDK
+- Signing Keys
+- Asset Studio
+- APK Inspector
+- Tutorials
+- Test Center
+- Backup/Restore
+- Privacy/Security
+- Settings
+- About
+
+Ensure every navigation item opens the correct page.
+
+Verify the Settings gear in Profile directly opens Settings.
+
+AK. Tutorials
+
+Audit:
+
+- Tutorial catalog
+- Lesson content
+- Series
+- Lesson numbering
+- Lesson navigation
+- Search
+- Progress
+- Completion
+- Resume
+- Language support
+- Tutorial UI
+
+A catalog entry must not be counted as a fully written lesson unless the actual lesson content exists.
+
+Verify tutorial completeness and report missing content.
+
+AL. Localization
+
+Test all available languages:
+
+- English
+- Bengali
+- Arabic
+- Simplified Chinese
+- Urdu
+
+Verify:
+
+- UI strings
+- Menus
+- Settings
+- Errors
+- Notifications
+- Dialogs
+- Tutorials
+- Empty states
+- Accessibility labels
+- Language persistence
+- Locale switching
+- RTL layout for Arabic and Urdu
+- LTR technical code/file paths
+
+Detect missing translations.
+
+AM. UI, DESIGN AND NAVIGATION
+
+Audit the complete app UI.
+
+Inspect every screen, dialog, bottom sheet, menu, card, button, navigation item and interactive component.
+
+Verify:
+
+- Design consistency
+- Theme consistency
+- Dark theme
+- Light theme
+- System theme
+- All seven custom themes
+- Color contrast
+- Typography
+- Spacing
+- Alignment
+- Responsive layout
+- Small screens
+- Large screens
+- Tablet layouts
+- Landscape layouts
+- Screen overflow
+- Scrolling
+- Touch targets
+- Icons
+- Cards
+- Borders
+- Glow
+- Glassmorphism
+- Neumorphism
+- Shadows
+- Loading screens
+- Empty states
+- Error states
+- Success states
+- Dialogs
+- Bottom sheets
+- Navigation
+- Accessibility
+
+Verify the five bottom navigation destinations:
+
+Home / Project / Live Coding / APK Tool / Profile
+
+Do not remove or change the required navigation destinations without documenting a genuine technical reason and obtaining approval.
+
+AN. Animations and Visual Effects
+
+Test every implemented animation.
+
+Verify:
+
+- Screen transitions
+- Navigation transitions
+- Button animations
+- Card animations
+- Folder animations
+- Loading animations
+- Progress animations
+- Theme transitions
+- Glow effects
+- Neumorphism effects
+- Glass effects
+- Motion consistency
+- Animation duration
+- Animation interruption
+- Lifecycle handling
+- Reduced Motion
+- Low-performance mode
+- Low-RAM devices
+
+Identify:
+
+- Broken animations
+- Unnecessary animations
+- Laggy animations
+- Excessive GPU effects
+- Stuttering
+- Overlapping animations
+- Animations that block interaction
+- Animations that continue after screens close
+- Motion accessibility issues
+
+Repair animation problems while preserving the design identity.
+
+AO. Performance
+
+Measure and test wherever possible:
+
+- Startup time
+- Navigation
+- Scrolling
+- UI responsiveness
+- Recomposition
+- Memory usage
+- CPU usage
+- Storage use
+- Large file performance
+- Import performance
+- Editor performance
+- Live preview performance
+- Build performance
+- Background processing
+
+Avoid:
+
+- Main-thread file operations
+- Excessive recomposition
+- Memory leaks
+- Unnecessary workers
+- Unnecessary animations
+- Excessive blur/particles
+- Unbounded concurrency
+- Unnecessary cache growth
+
+Use measured results rather than promising perfect performance on every device.
+
+AP. Accessibility
+
+Verify:
+
+- TalkBack
+- Screen reader labels
+- Touch target size
+- Contrast
+- Keyboard navigation
+- Focus
+- Font scaling
+- Reduced motion
+- RTL
+- Dialog accessibility
+- Error announcements
+
+Repair accessibility problems where possible.
+
+---
+
+4. AUTOMATED TESTING
+
+Create and run the appropriate tests.
+
+Include:
+
+- Unit tests
+- Database tests
+- Migration tests
+- Engine tests
+- Scanner tests
+- Import tests
+- File operation tests
+- Build pipeline tests
+- Security tests
+- Regression tests
+- UI tests
+- Navigation tests
+- Permission tests
+- CI/CD tests
+
+Create realistic test fixtures for:
+
+- HTML projects
+- Web projects
+- Java Android projects
+- Kotlin Android projects
+- XML resources
+- Projects with permissions
+- JAR dependencies
+- AAR dependencies
+- Multi-module projects where supported
+- Large projects
+- Invalid projects
+- Corrupted ZIP files
+- Unsafe ZIP files
+
+Do not use fake test results.
+
+Record the command executed, result and relevant evidence.
+
+---
+
+5. TEST EVERY BUTTON AND INTERACTION
+
+Create a complete interactive control audit.
+
+For every button, menu item, card, switch, dropdown, tab, dialog action and navigation control:
+
+- Identify its intended function.
+- Click or interact with it.
+- Verify the correct action occurs.
+- Verify state changes.
+- Verify data persistence.
+- Verify error handling.
+- Verify cancellation.
+- Verify back navigation.
+
+Classify every control:
+
+- Working
+- Broken
+- Partially working
+- Disabled correctly
+- Unsupported
+- Missing implementation
+
+No inert button should be falsely presented as functional.
+
+---
+
+6. REPAIR ALL DISCOVERED PROBLEMS
+
+After completing the initial audit:
+
+Create:
+
+"FINAL_BUG_FIX_TRACKER.md"
+
+For each problem record:
+
+- Bug ID
+- Feature/module
+- Severity
+- Description
+- Reproduction steps
+- Root cause
+- Repair performed
+- Files changed
+- Test performed
+- Retest result
+- Status
+
+Priority:
+
+P0 — Critical security/data loss/build blocker
+
+P1 — Major feature failure
+
+P2 — Important functional or UI problem
+
+P3 — Minor visual, usability or performance issue
+
+Fix problems in priority order.
+
+Do not only report bugs. Repair them whenever possible.
+
+Preserve existing working features.
+
+Do not delete features to make tests pass.
+
+Do not replace failed features with fake implementations.
+
+Do not make unrelated changes.
+
+Back up important files before risky changes.
+
+---
+
+7. REPEAT TESTS AFTER REPAIRS
+
+After fixing each major issue:
+
+- Re-run the affected test.
+- Re-run related regression tests.
+- Verify that previously working features still work.
+- Check for new problems.
+- Verify UI and navigation.
+- Verify persistence.
+- Verify build results.
+
+At the end, run the full available test suite again.
+
+---
+
+8. FINAL BUILD VERIFICATION
+
+Perform final verification:
+
+- Clean build
+- Debug build
+- Release build if environment permits
+- APK generation
+- APK signature verification
+- APK alignment verification
+- APK inspection
+- Package identity verification
+- Version verification
+- Permission verification
+- Installation test if a device/emulator is available
+- Launch test
+- Navigation test
+- Crash test
+- Main feature smoke test
+
+Verify the actual APK file exists.
+
+Record its:
+
+- File path
+- File size
+- Package name
+- Version
+- Version code
+- SHA-256
+- Signature status
+- Build configuration
+- Build result
+
+Do not claim a release APK was produced if it was not.
+
+---
+
+9. GITHUB PUSH → AUTOMATIC BUILD
+
+The final application repository must have a functioning CI/CD build workflow.
+
+Inspect and configure the GitHub Actions workflow.
+
+Requirements:
+
+- Push to configured branch automatically starts build.
+- Pull request verification is configured where appropriate.
+- Java/JDK version is compatible.
+- Android SDK setup is correct.
+- Gradle wrapper is used.
+- Dependency resolution is successful.
+- Unit tests run.
+- Kotlin compilation runs.
+- Debug APK build runs.
+- APK artifact is uploaded on success.
+- Build logs are available.
+- Failures are reported correctly.
+- Caching is safe and valid.
+- Workflow permissions are least privilege.
+- Secrets are not exposed.
+- Release signing secrets are configured securely when necessary.
+- No hardcoded secrets.
+- No automatic public release unless explicitly enabled.
+
+Inspect the workflow file and validate it.
+
+If possible, run the workflow on the actual GitHub repository after authorization.
+
+If not possible, explain precisely what remains to be tested remotely.
+
+Create:
+
+"GITHUB_AUTO_BUILD_GUIDE_BN.md"
+
+Include:
+
+- Workflow file location
+- GitHub Actions setup
+- Required repository settings
+- Required secrets if any
+- Which branch triggers the build
+- How to push code
+- How to view build status
+- How to download APK artifacts
+- How to inspect failures
+- How to rerun failed builds
+- How to change trigger branches
+
+---
+
+10. FINAL DOCUMENTATION
+
+Create or update:
+
+1. "FINAL_AUDIT_REPORT.md"
+2. "FINAL_BUG_FIX_TRACKER.md"
+3. "FINAL_TEST_RESULTS.md"
+4. "FINAL_RELEASE_CHECKLIST.md"
+5. "GITHUB_AUTO_BUILD_GUIDE_BN.md"
+6. "KNOWN_LIMITATIONS.md"
+
+Documentation must be based on actual implementation and test evidence.
+
+---
+
+11. FINAL RELEASE CHECKLIST
+
+Verify:
+
+- [ ] Project structure is correct.
+- [ ] Part 1 implementation is audited.
+- [ ] Part 2 implementation is audited.
+- [ ] Part 3 implementation is audited.
+- [ ] Part 4 implementation is audited.
+- [ ] Part 5 implementation is audited.
+- [ ] All features have been reviewed.
+- [ ] All buttons have been tested.
+- [ ] All navigation has been tested.
+- [ ] All permissions have been reviewed.
+- [ ] All themes have been tested.
+- [ ] All animations have been reviewed.
+- [ ] Dark theme works.
+- [ ] Light theme works.
+- [ ] System theme works.
+- [ ] Custom themes work.
+- [ ] Localization works.
+- [ ] RTL works.
+- [ ] Accessibility has been checked.
+- [ ] Security audit completed.
+- [ ] Database tests completed.
+- [ ] Import tests completed.
+- [ ] Editor tests completed.
+- [ ] Live Coding tests completed.
+- [ ] Toolchain tests completed.
+- [ ] Build engine tests completed.
+- [ ] APK Inspector tests completed.
+- [ ] Git/GitHub tests completed.
+- [ ] CI/CD workflow validated.
+- [ ] GitHub automatic build configured.
+- [ ] Regression tests passed.
+- [ ] Final build passed.
+- [ ] APK verified.
+- [ ] Documentation updated.
+- [ ] Remaining limitations documented.
+
+---
+
+12. FINAL REPORT TO THE DEVELOPER
+
+At the end, provide a clear summary:
+
+Overall Status
+
+- READY FOR RELEASE
+- READY WITH LIMITATIONS
+- NOT READY
+
+Test Summary
+
+- Total tests
+- Passed
+- Failed
+- Fixed
+- Not tested
+- Blocked
+
+Major Problems Found
+
+Major Problems Fixed
+
+Features Verified Working
+
+Features Partially Working
+
+Missing Features
+
+Unsupported Features
+
+Permissions Review
+
+UI/Design Review
+
+Animation Review
+
+Performance Review
+
+Security Review
+
+Build Engine Review
+
+APK Verification
+
+GitHub Automatic Build Status
+
+Remaining Actions Required from Developer
+
+Final APK Information
+
+Do not give a READY FOR RELEASE verdict if critical tests are blocked or major problems remain.
+
+---
+
+STRICT RULES
+
+- Work directly on the existing application.
+- Do not rebuild from scratch.
+- Do not remove existing functionality.
+- Do not fake testing.
+- Do not fabricate test results.
+- Do not claim an APK exists if it does not.
+- Do not claim GitHub Actions works without verifying it.
+- Do not claim all features work merely because the application compiles.
+- Do not hide bugs.
+- Do not ignore permissions.
+- Do not ignore UI/animation problems.
+- Do not ignore security.
+- Do not ignore performance.
+- Do not replace real features with dummy data.
+- Do not silently overwrite project files.
+- Do not expose secrets.
+- Keep a record of changes.
+- Repair, retest, and verify.
+- If a test cannot be performed, clearly state the reason and the required environment.
+- Prioritize correctness, reliability, security, real functionality, maintainability and release quality.
+
+Your goal is to transform the current completed TK Studio project into a properly audited, repaired, tested, verified and release-ready application—not merely to produce a report.

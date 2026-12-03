@@ -220,7 +220,7 @@ class ToolchainEnginesTest {
     }
 
     @Test
-    fun sdkRegistryUtilitiesAndDefaultWhiteThemeAreValid() {
+    fun sdkRegistryUtilitiesAndDefaultDarkThemeAreValid() {
         val internet = AndroidSdkRegistryEngine.lookupPermission("android.permission.INTERNET")
         assertNotNull(internet)
         assertFalse(internet!!.playPolicyRestricted)
@@ -240,7 +240,50 @@ class ToolchainEnginesTest {
         val alphaHex = UtilityToolsEngine.convertHexColor("0x80112233").getOrThrow()
         assertTrue(alphaHex.contains("#80112233"))
 
-        // Default theme must be white (LIGHT)
-        assertEquals(ThemeBrightnessMode.LIGHT, AppSettingsState().brightnessMode)
+        // Default theme must be Cyber Blue dark (DARK)
+        assertEquals(ThemeBrightnessMode.DARK, AppSettingsState().brightnessMode)
+    }
+
+    @Test
+    fun customLogoAndDarkThemeAssetsAreConfiguredCorrectly() {
+        var cursor: File? = File(".").canonicalFile
+        var resDir: File? = null
+        while (cursor != null) {
+            val candidate = File(cursor, "app/src/main/res")
+            if (candidate.isDirectory) {
+                resDir = candidate
+                break
+            }
+            cursor = cursor.parentFile
+        }
+        assertNotNull("Expected app/src/main/res directory", resDir)
+        val res = resDir!!
+
+        fun assertValidPngHeader(file: File) {
+            assertTrue("Missing PNG: ${file.absolutePath}", file.isFile)
+            val hdr = file.inputStream().use { ins -> ByteArray(8).also { ins.read(it) } }
+            val pngMagic = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+            assertTrue("Invalid PNG signature in ${file.name}", hdr.contentEquals(pngMagic))
+        }
+
+        assertValidPngHeader(File(res, "drawable/tk_studio_logo.png"))
+        val bgXml = File(res, "drawable/ic_launcher_background.xml").readText()
+        assertTrue(bgXml.contains("#FFFFFF"))
+        val fgXml = File(res, "drawable/ic_launcher_foreground.xml").readText()
+        assertTrue(fgXml.contains("@drawable/tk_studio_logo"))
+        assertTrue(fgXml.contains("108dp"))
+        assertTrue(File(res, "drawable/ic_launcher_monochrome.xml").isFile)
+
+        listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi").forEach { density ->
+            val dir = File(res, "mipmap-$density")
+            assertValidPngHeader(File(dir, "ic_launcher.png"))
+            assertValidPngHeader(File(dir, "ic_launcher_round.png"))
+            assertFalse(File(dir, "ic_launcher.webp").exists())
+            assertFalse(File(dir, "ic_launcher_round.webp").exists())
+        }
+
+        val themesXml = File(res, "values/themes.xml").readText()
+        assertTrue(themesXml.contains("android:Theme.DeviceDefault.NoActionBar"))
+        assertFalse(themesXml.contains("DeviceDefault.Light"))
     }
 }

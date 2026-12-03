@@ -622,7 +622,7 @@ data class AppLockPolicyConfig(
 
 data class AppSettingsState(
     val themeId: StudioThemeId = StudioThemeId.CYBER_BLUE,
-    val brightnessMode: ThemeBrightnessMode = ThemeBrightnessMode.LIGHT,
+    val brightnessMode: ThemeBrightnessMode = ThemeBrightnessMode.DARK,
     val reduceMotion: Boolean = false,
     val lowPerformanceMode: Boolean = false,
     val animSpeedMultiplier: Float = 1.0f,

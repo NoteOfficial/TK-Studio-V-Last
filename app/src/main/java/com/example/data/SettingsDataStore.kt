@@ -93,7 +93,7 @@ class SettingsDataStore(private val context: Context) {
         themeId = prefs[Keys.THEME_ID]?.let { runCatching { StudioThemeId.valueOf(it) }.getOrNull() }
             ?: StudioThemeId.CYBER_BLUE,
         brightnessMode = prefs[Keys.BRIGHTNESS_MODE]?.let { runCatching { ThemeBrightnessMode.valueOf(it) }.getOrNull() }
-            ?: ThemeBrightnessMode.LIGHT,
+            ?: ThemeBrightnessMode.DARK,
         reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false,
         lowPerformanceMode = prefs[Keys.LOW_PERF] ?: false,
         animSpeedMultiplier = (prefs[Keys.ANIM_SPEED] ?: 1.0f).coerceIn(0.5f, 1.5f),

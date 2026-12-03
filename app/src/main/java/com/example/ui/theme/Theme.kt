@@ -38,7 +38,7 @@ data class StudioMotionConfig(
 }
 
 val LocalStudioPalette = staticCompositionLocalOf {
-    studioPaletteFor(StudioThemeId.CYBER_BLUE, isDark = false)
+    studioPaletteFor(StudioThemeId.CYBER_BLUE, isDark = true)
 }
 
 val LocalStudioMotion = staticCompositionLocalOf {
@@ -67,7 +67,7 @@ private val StudioShapes = Shapes(
 @Composable
 fun TKStudioTheme(
     themeId: StudioThemeId = StudioThemeId.CYBER_BLUE,
-    brightnessMode: ThemeBrightnessMode = ThemeBrightnessMode.LIGHT,
+    brightnessMode: ThemeBrightnessMode = ThemeBrightnessMode.DARK,
     motionConfig: StudioMotionConfig = StudioMotionConfig(),
     content: @Composable () -> Unit
 ) {
