@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Key
@@ -74,6 +75,7 @@ fun ApkToolScreen(
     onExtractPrimaryApk: () -> Unit,
     onAlignPrimaryApk: () -> Unit,
     onSignPrimaryApk: (SigningKeyInfo?, String) -> Unit,
+    onSaveApkToUri: (File, Uri) -> Unit,
     onNavigateSigningWizard: () -> Unit,
     onNavigateBuildCenter: () -> Unit,
     onShowMessage: (String, Boolean) -> Unit,
@@ -92,6 +94,14 @@ fun ApkToolScreen(
     }
     val secondaryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onInspectApkUri(uri, true)
+    }
+    var pendingSaveFile by remember { mutableStateOf<File?>(null) }
+    val saveApkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { destUri ->
+        val src = pendingSaveFile
+        pendingSaveFile = null
+        if (destUri != null && src != null) onSaveApkToUri(src, destUri)
     }
 
     val report = state.primaryApkReport
@@ -177,7 +187,17 @@ fun ApkToolScreen(
                         )
                         SoftChip(label = "Extract", selected = false, icon = Icons.Rounded.Unarchive, onClick = onExtractPrimaryApk)
                         SoftChip(
-                            label = "Export/Share",
+                            label = "Save APK",
+                            selected = false,
+                            icon = Icons.Rounded.Download,
+                            onClick = {
+                                val src = File(report.filePath)
+                                pendingSaveFile = src
+                                saveApkLauncher.launch(src.name)
+                            }
+                        )
+                        SoftChip(
+                            label = "Share",
                             selected = false,
                             icon = Icons.Rounded.Share,
                             onClick = {

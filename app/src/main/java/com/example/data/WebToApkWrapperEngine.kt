@@ -63,9 +63,10 @@ object WebToApkWrapperEngine {
         }
 
         val effectivePermissions = (approvedPermissions.ifEmpty { suggestedPerms.toList() }).distinct().sorted()
-        val generatedKotlin = generateWrapperMainActivityKotlin(config, project.entryFile.ifBlank { "index.html" })
+        val entryRel = project.entryFile.ifBlank { "index.html" }
+        val generatedKotlin = generateWrapperMainActivityKotlin(config, entryRel)
         val generatedManifest = generateWrapperManifestXml(config, effectivePermissions)
-        val configJson = generateWrapperConfigJson(config, effectivePermissions)
+        val configJson = generateWrapperConfigJson(config, effectivePermissions, entryRel)
 
         val limitations = detectWebFrameworkLimitations(projectDir, allWebText)
         val securityDefaults = listOf(
@@ -337,13 +338,62 @@ class MainActivity : ComponentActivity() {
         }.trimEnd()
     }
 
-    fun generateWrapperConfigJson(config: BuildConfigSpec, permissions: List<String>): String {
+    /**
+     * Manifest tailored for direct on-device APK compilation:
+     * references compiled resources.arsc entries (@0x7f020000 app_name, @0x7f010000 ic_launcher)
+     * and binds the precompiled WebWrapperActivity in classes.dex across any custom packageId.
+     */
+    fun generateApkManifestXml(config: BuildConfigSpec, permissions: List<String>): String {
+        val pkg = config.packageId.ifBlank { "com.tkofficial.app" }
+        val screenOrientationAttr = when (config.orientation.lowercase()) {
+            "portrait" -> """android:screenOrientation="portrait""""
+            "landscape" -> """android:screenOrientation="landscape""""
+            else -> """android:screenOrientation="unspecified""""
+        }
+        val permsBlock = permissions.distinct().sorted().joinToString("\n") { perm ->
+            """    <uses-permission android:name="${escapeXml(perm)}" />"""
+        }
+        return buildString {
+            appendLine("""<?xml version="1.0" encoding="utf-8"?>""")
+            appendLine("""<manifest xmlns:android="http://schemas.android.com/apk/res/android"""")
+            appendLine("""    package="${escapeXml(pkg)}"""")
+            appendLine("""    android:versionCode="${config.versionCode.coerceAtLeast(1)}"""")
+            appendLine("""    android:versionName="${escapeXml(config.versionName.ifBlank { "1.0.0" })}">""")
+            appendLine("""    <uses-sdk android:minSdkVersion="${config.minSdk.coerceIn(21, 36)}" android:targetSdkVersion="${config.targetSdk.coerceIn(24, 36)}" />""")
+            if (permsBlock.isNotBlank()) appendLine(permsBlock)
+            appendLine("""    <application""")
+            appendLine("""        android:label="@0x7f020000"""")
+            appendLine("""        android:icon="@0x7f010000"""")
+            appendLine("""        android:allowBackup="false"""")
+            appendLine("""        android:usesCleartextTraffic="false">""")
+            appendLine("""        <activity""")
+            appendLine("""            android:name="com.tkofficial.webwrapper.WebWrapperActivity"""")
+            appendLine("""            android:exported="true"""")
+            appendLine("""            android:configChanges="orientation|screenSize|keyboardHidden"""")
+            appendLine("""            $screenOrientationAttr>""")
+            appendLine("""            <intent-filter>""")
+            appendLine("""                <action android:name="android.intent.action.MAIN" />""")
+            appendLine("""                <category android:name="android.intent.category.LAUNCHER" />""")
+            appendLine("""            </intent-filter>""")
+            appendLine("""        </activity>""")
+            appendLine("""    </application>""")
+            appendLine("""</manifest>""")
+        }.trimEnd()
+    }
+
+    fun generateWrapperConfigJson(
+        config: BuildConfigSpec,
+        permissions: List<String>,
+        entryFile: String = "index.html"
+    ): String {
         val allowlist = config.allowlistDomains.split(",", ";", " ")
             .map { it.trim() }.filter { it.isNotBlank() }
+        val cleanEntry = entryFile.removePrefix("./").ifBlank { "index.html" }
         return """
 {
   "appName": "${escapeJson(config.appName)}",
   "packageId": "${escapeJson(config.packageId)}",
+  "entryFile": "${escapeJson(cleanEntry)}",
   "versionName": "${escapeJson(config.versionName)}",
   "versionCode": ${config.versionCode},
   "minSdk": ${config.minSdk},

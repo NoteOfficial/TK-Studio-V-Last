@@ -47,17 +47,21 @@ object Aapt2ResourceEngine {
     private const val TYPE_REFERENCE = 0x01
     private const val TYPE_STRING = 0x03
     private const val TYPE_INT_DEC = 0x10
+    private const val TYPE_INT_HEX = 0x11
     private const val TYPE_INT_BOOLEAN = 0x12
 
     private val KNOWN_ANDROID_ATTR_IDS = mapOf(
-        "name" to 0x01010003,
+        "theme" to 0x01010000,
         "label" to 0x01010001,
         "icon" to 0x01010002,
+        "name" to 0x01010003,
+        "exported" to 0x01010010,
+        "screenOrientation" to 0x0101001e,
+        "configChanges" to 0x0101001f,
         "minSdkVersion" to 0x0101020c,
-        "targetSdkVersion" to 0x01010270,
         "versionCode" to 0x0101021b,
         "versionName" to 0x0101021c,
-        "exported" to 0x01010010,
+        "targetSdkVersion" to 0x01010270,
         "allowBackup" to 0x01010280,
         "usesCleartextTraffic" to 0x010104ec
     )
@@ -164,14 +168,57 @@ object Aapt2ResourceEngine {
                     bb.putShort(0) // idIndex
                     bb.putShort(0) // classIndex
                     bb.putShort(0) // styleIndex
-                    ev.attrs.forEach { (ans, aname, aval) ->
+                    // Sort attributes so Android namespace attributes with resource IDs appear cleanly ordered
+                    val sortedAttrs = ev.attrs.sortedBy { (_, aname, _) ->
+                        val resId = KNOWN_ANDROID_ATTR_IDS[aname]
+                        if (resId != null) resId.toLong() else Long.MAX_VALUE
+                    }
+                    sortedAttrs.forEach { (ans, aname, aval) ->
                         val aNsIdx = ans?.let { pool[it] } ?: -1
                         val aNameIdx = pool[aname]!!
                         val aValIdx = pool[aval]!!
                         bb.putInt(aNsIdx)
                         bb.putInt(aNameIdx)
+                        val refMatch = Regex("^@0x([0-9a-fA-F]{1,8})$").matchEntire(aval.trim())
                         val parsedInt = aval.toIntOrNull()
+                        val orientationEnum = if (aname == "screenOrientation") {
+                            when (aval.lowercase()) {
+                                "landscape" -> 0
+                                "portrait" -> 1
+                                "behind" -> 3
+                                "sensor" -> 4
+                                "nosensor" -> 5
+                                "fullsensor" -> 10
+                                "unspecified" -> -1
+                                else -> null
+                            }
+                        } else null
+                        val configMask = if (aname == "configChanges" && parsedInt == null) {
+                            parseConfigChangesFlags(aval)
+                        } else null
                         when {
+                            refMatch != null -> {
+                                val refId = refMatch.groupValues[1].toLong(16).toInt()
+                                bb.putInt(-1)
+                                bb.putShort(8)
+                                bb.put(0)
+                                bb.put(TYPE_REFERENCE.toByte())
+                                bb.putInt(refId)
+                            }
+                            orientationEnum != null -> {
+                                bb.putInt(-1)
+                                bb.putShort(8)
+                                bb.put(0)
+                                bb.put(TYPE_INT_DEC.toByte())
+                                bb.putInt(orientationEnum)
+                            }
+                            configMask != null -> {
+                                bb.putInt(-1)
+                                bb.putShort(8)
+                                bb.put(0)
+                                bb.put(TYPE_INT_HEX.toByte())
+                                bb.putInt(configMask)
+                            }
                             aval == "true" || aval == "false" -> {
                                 bb.putInt(-1)
                                 bb.putShort(8)
@@ -342,18 +389,30 @@ object Aapt2ResourceEngine {
     }
 
     /**
-     * Generates a valid minimal Android resources.arsc table chunk (RES_TABLE_TYPE = 0x0002).
+     * Generates a valid Android resources.arsc table (RES_TABLE_TYPE = 0x0002) with
+     * mipmap/ic_launcher (0x7f010000) and string/app_name (0x7f020000) RES_TABLE_TYPE_SPEC
+     * and RES_TABLE_TYPE entries so Android AssetManager & PackageManager resolve them cleanly.
      */
-    fun buildMinimalResourcesArsc(packageName: String, appName: String): ByteArray {
-        val globalPool = encodeUtf16StringPool(listOf(appName))
-        val typePool = encodeUtf16StringPool(listOf("string"))
-        val keyPool = encodeUtf16StringPool(listOf("app_name"))
+    fun buildMinimalResourcesArsc(
+        packageName: String,
+        appName: String,
+        iconPath: String = "res/mipmap-xxxhdpi-v4/ic_launcher.png"
+    ): ByteArray {
+        val globalPool = encodeUtf16StringPool(listOf(iconPath, appName))
+        val typePool = encodeUtf16StringPool(listOf("mipmap", "string"))
+        val keyPool = encodeUtf16StringPool(listOf("ic_launcher", "app_name"))
+
+        val mipmapSpec = buildSingleEntryTypeSpec(typeId = 1)
+        val mipmapType = buildSingleStringEntryType(typeId = 1, keyIdx = 0, globalStringIdx = 0)
+        val stringSpec = buildSingleEntryTypeSpec(typeId = 2)
+        val stringType = buildSingleStringEntryType(typeId = 2, keyIdx = 1, globalStringIdx = 1)
 
         // RES_TABLE_PACKAGE_TYPE (0x0200) header is 288 bytes
         val pkgNameBytes = packageName.take(127).toByteArray(StandardCharsets.UTF_16LE)
         val pkgHeader = ByteArray(288)
         System.arraycopy(pkgNameBytes, 0, pkgHeader, 12, minOf(pkgNameBytes.size, 256))
-        val pkgSize = 288 + typePool.size + keyPool.size
+        val pkgSize = 288 + typePool.size + keyPool.size +
+            mipmapSpec.size + mipmapType.size + stringSpec.size + stringType.size
         ByteBuffer.wrap(pkgHeader).order(ByteOrder.LITTLE_ENDIAN).apply {
             putShort(0x0200) // RES_TABLE_PACKAGE_TYPE
             putShort(288)
@@ -361,9 +420,9 @@ object Aapt2ResourceEngine {
             putInt(0x7f) // app package id
             position(268)
             putInt(288) // typeStrings offset
-            putInt(1)   // lastPublicType
+            putInt(2)   // lastPublicType
             putInt(288 + typePool.size) // keyStrings offset
-            putInt(1)   // lastPublicKey
+            putInt(2)   // lastPublicKey
         }
 
         val totalSize = 12 + globalPool.size + pkgSize
@@ -380,7 +439,80 @@ object Aapt2ResourceEngine {
             write(pkgHeader)
             write(typePool)
             write(keyPool)
+            write(mipmapSpec)
+            write(mipmapType)
+            write(stringSpec)
+            write(stringType)
         }.toByteArray()
+    }
+
+    private fun buildSingleEntryTypeSpec(typeId: Int): ByteArray {
+        return ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(0x0202) // RES_TABLE_TYPE_SPEC_TYPE
+            putShort(16)
+            putInt(20)
+            put(typeId.toByte())
+            put(0)
+            putShort(0)
+            putInt(1) // entryCount
+            putInt(0) // config flags for entry 0
+        }.array()
+    }
+
+    private fun buildSingleStringEntryType(typeId: Int, keyIdx: Int, globalStringIdx: Int): ByteArray {
+        val headerSize = 84 // 20 bytes ResTable_type header + 64 bytes default ResTable_config
+        val entriesStart = headerSize + 4
+        val entrySize = 16 // 8 bytes ResTable_entry + 8 bytes Res_value
+        val chunkSize = entriesStart + entrySize
+        return ByteBuffer.allocate(chunkSize).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(0x0201) // RES_TABLE_TYPE_TYPE
+            putShort(headerSize.toShort())
+            putInt(chunkSize)
+            put(typeId.toByte())
+            put(0)
+            putShort(0)
+            putInt(1) // entryCount
+            putInt(entriesStart)
+            putInt(64) // ResTable_config.size = 64 (default config; remaining 60 bytes zeroed)
+            position(headerSize)
+            putInt(0) // entry offset 0
+            // ResTable_entry
+            putShort(8) // size
+            putShort(0) // flags (simple value)
+            putInt(keyIdx) // key string index
+            // Res_value
+            putShort(8) // size
+            put(0) // res0
+            put(TYPE_STRING.toByte())
+            putInt(globalStringIdx)
+        }.array()
+    }
+
+    private fun parseConfigChangesFlags(raw: String): Int? {
+        val tokens = raw.split('|').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return null
+        var mask = 0
+        for (tok in tokens) {
+            mask = mask or when (tok) {
+                "mcc" -> 0x0001
+                "mnc" -> 0x0002
+                "locale" -> 0x0004
+                "touchscreen" -> 0x0008
+                "keyboard" -> 0x0010
+                "keyboardhidden" -> 0x0020
+                "navigation" -> 0x0040
+                "orientation" -> 0x0080
+                "screenlayout" -> 0x0100
+                "uimode" -> 0x0200
+                "screensize" -> 0x0400
+                "smallestscreensize" -> 0x0800
+                "density" -> 0x1000
+                "layoutdirection" -> 0x2000
+                "fontscale" -> 0x40000000
+                else -> return null
+            }
+        }
+        return mask
     }
 
     fun lintResourcesInDirectory(projectDir: File): List<String> {

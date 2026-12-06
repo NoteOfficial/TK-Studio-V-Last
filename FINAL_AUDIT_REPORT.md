@@ -56,11 +56,11 @@ TK Studio (`com.tkofficial.tkstudio`, v0.6.8) is an offline-first Android mobile
 | **B** | **Home Screen & Command Search** | **FIXED** | Env Health pill (`Env Ready • 10/10 Tools`), Command Search across projects/11 tools/266 tutorials, Notification center, Quick Actions, Crash/Interrupted Build Recovery card fixed (`TK-BUG-017`). |
 | **C** | **Project Workspace & Explorer** | **PASS** | Template scaffold (`WEB_APP`, `WEB_TO_APK`, `ANDROID_KOTLIN`, `BLANK`), search/filters/grid toggle, multi-select delete/rename/copy/move with `WorkspaceSecurityCore` canonical path confinement (`AuditVerificationTest`). |
 | **D** | **ZIP Import / Export (SAF)** | **PASS** | Rejects ZIP-Slip `..`/traversal, 0-file ZIPs, corrupt headers, >3,000 entries, >100 MB archives (`AuditVerificationTest`, `EndToEndEnginesAuditTest`). |
-| **E** | **Live Coding Multi-Tab Editor** | **FIXED** | Debounced autosave (`350ms`), coalesced 40-step Undo/Redo, Find & Replace, cached syntax highlighting, O(N) line gutter, dirty-tab Save & Close prompt, live tab sync on external disk restore/merge. |
-| **F** | **Origin-Confined Live WebView Preview** | **PASS** | Synthetic `https://tkpreview.local/` origin (`LivePreviewSecurityCore`), `allowFileAccess=false`, `MIXED_CONTENT_NEVER_ALLOW`, SSL cancel, JS console bridge, responsive viewports (`Mobile`/`Tablet`/`Desktop`). Device touch rendering **NOT TESTED** locally. |
-| **G** | **18-Step Build Center & Circuit** | **FIXED** | Mutex-locked 18-step verification + packaging pipeline, Auto/Manual/Custom modes, Fast/Low-RAM/Clean/Release profiles, fixed cross-project retry proposal race (`TK-BUG-018`) and `FAILED` log filter (`TK-BUG-019`). |
+| **E** | **Live Coding Multi-Tab Editor** | **FIXED** | Debounced autosave (`350ms`), coalesced 40-step Undo/Redo, Find & Replace, companion-cached syntax highlighting (`<=15K` chars), O(N) line gutter, dirty-tab Save & Close prompt, live tab sync on external disk restore/merge, zero per-keystroke coroutine sync overhead. |
+| **F** | **Origin-Confined Live WebView Preview** | **FIXED** | Synthetic `https://tkpreview.local/` origin (`LivePreviewSecurityCore`), `allowFileAccess=false`, `MIXED_CONTENT_NEVER_ALLOW`, SSL cancel, JS console bridge, responsive viewports (`Mobile`/`Tablet`/`Desktop`), fixed `tagKey` so `450ms` debounce skips keystroke-by-keystroke WebView reloads (`TK-BUG-021`). Device touch rendering **NOT TESTED** locally. |
+| **G** | **18-Step Build Center & Circuit** | **FIXED** | Mutex-locked 18-step verification + real APK compilation (`WEB_APP`/`WEB_TO_APK`/`HTML BLANK`) & source-bundle fallback (`ANDROID_KOTLIN`), direct `Install APK`/`Save APK`/`Share`/`Inspect APK` buttons, 1-tap GitHub Actions CI setup, fixed cross-project retry race (`TK-BUG-018`) & `FAILED` log filter (`TK-BUG-019`). |
 | **H** | **Incremental SHA-256 Cache** | **PASS** | Room `IncrementalCacheEntity` + `BuildVerificationUtils` tracks per-file SHA-256 + config fingerprint invalidation (`ExampleUnitTest`). |
-| **I** | **Web-to-APK Wrapper Engine** | **PASS** | Audits HTML asset links, flags missing scripts/styles & SPA/Vite/Webpack bundler limits, generates hardened Chromium wrapper Kotlin & manifest (`usesCleartextTraffic="false"`). Verified in `ExampleUnitTest` + `AuditVerificationTest`. |
+| **I** | **Web-to-APK Wrapper Engine & Real Binary APK** | **FIXED** | Compiles full installable `.apk` archives on-device using `Aapt2ResourceEngine` (AXML + `resources.arsc` with icon/label IDs `0x7f010000`/`0x7f020000`), pre-compiled `assets/webwrapper/classes.dex` (`WebWrapperActivity`), `STORED` 4-byte ZipAlign (`ZipAlignEngine`), and v1+v2 signing (`ApkSignerEngine` / persistent `"TK Studio Debug Key"`). Verified against Android SDK 36.0.0 `aapt2 dump badging`, `zipalign -c -v 4`, and `apksigner verify` (`ToolchainEnginesTest`). |
 | **J** | **Native Android Compatibility & Safe Manifest Repair** | **PASS** | Inspects Gradle plugins, CMake/NDK, SDK versions, exported components, and cleartext flags; creates `.bak` before confirmed repair (`AuditVerificationTest`). |
 | **K** | **Offline Pure-Kotlin Toolchain (`10/10`)** | **FIXED** | `jdk_art`, `webview_engine`, `zip_packager`, `crypto_signer`, `kotlinc`, `aapt2`, `d8`, `zipalign`, `apksigner`, `android.jar` catalog all active (`10/10`) with per-tool runnable self-tests (`ToolchainEnginesTest`). |
 | **L** | **Kotlin/Java Source Analyzer (`kotlinc`)** | **PASS** | Tokenizes Kotlin/Java source with nested block comment, raw triple-string, escaped quote, and brace/paren balance checks (`ToolchainEnginesTest`, `EndToEndEnginesAuditTest`). |
@@ -92,7 +92,7 @@ TK Studio (`com.tkofficial.tkstudio`, v0.6.8) is an offline-first Android mobile
 | **AL** | **Adaptive Phone / Tablet UI & Accessibility** | **PASS** | Bottom nav -> Rail (`>=720.dp`), `>=48dp` interactive touch targets (`StudioComponents`), non-null `contentDescription` on interactive icons, high-contrast & text-scale tuning. |
 | **AM** | **Gradle / CI Workflow (`android-ci.yml`)** | **PASS** | Dual-job CI (`build-apk` + `unit-tests`), JDK 21, Gradle 9.3.1, Node 24 actions, SDK 36/36.1 + `build-tools;36.0.0`, `apksigner`/`zipalign` verify (`AuditVerificationTest`). |
 | **AN** | **Lint & Static Code Quality** | **PASS** | `:app:lintDebug` + `:app:lint` completed cleanly (`BUILD SUCCESSFUL`); zero unfinished TODO/FIXME/MOCK code placeholders across `src/main/java`. |
-| **AO** | **Automated Pure-JVM Verification Suite** | **PASS** | **40 / 40** unit/security/toolchain/E2E tests passed after final code edits (`0` failed, `0` skipped). |
+| **AO** | **Automated Pure-JVM Verification Suite** | **PASS** | **41 / 41** unit/security/toolchain/SDK-verified APK/E2E tests passed after final code edits (`0` failed, `0` skipped). |
 | **AP** | **Robolectric / Device / Release Build** | **BLOCKED** | `ExampleRobolectricTest` blocked offline (`MavenArtifactFetcher IOException`); `:app:assembleRelease` blocked without `my-upload-key.jks`/passwords; emulator tests blocked (no ADB). |
 
 ---
@@ -100,7 +100,7 @@ TK Studio (`com.tkofficial.tkstudio`, v0.6.8) is an offline-first Android mobile
 ## 5. UI/UX, Animation, Performance & Accessibility Audit
 
 - **UI/UX & Theme Contrast**: `CYBER_BLUE` Dark (`#080A12` background, `#4169FF` primary, `#F4F7FF` text) provides crisp dark surface legibility alongside 6 additional palettes and Light/System overrides. `TextOverflow.Ellipsis` and horizontal scrollable chip bars prevent button text clipping.
-- **Performance**: Replaced expensive continuous theme `animateColorAsState` calls, cached `StudioBackground` radial shaders (`drawWithCache`) and `GlassCard` vertical gradients (`remember`), debounced disk writes (`350ms`) & preview reloads (`450ms`), used downsampled bitmaps (`inSampleSize`) in Asset Studio, and added Low-Performance Mode toggle.
+- **Performance**: Replaced continuous theme `animateColorAsState` calls, cached `StudioBackground` radial shaders (`drawWithCache`) and `GlassCard` vertical gradients (`remember`), limited `GlassCard` RenderNode shadow layers to accented cards, debounced disk writes (`350ms`) & preview reloads (`450ms` via `revision` `tagKey`), eliminated per-keystroke WebView reloads and editor `LaunchedEffect` launches, hoisted `Regex` compilation, used downsampled bitmaps (`inSampleSize`) in Asset Studio, and added Low-Performance Mode toggle.
 - **Animation**: `MotionEngine` scales durations cleanly (`0.5x`–`1.5x`) and halts `pulseEnabled` loops when `reduceMotion` or `lowPerformanceMode` is enabled.
 - **Accessibility**: `StudioPrimaryButton`, `StudioSecondaryButton`, `StudioDestructiveButton`, `StudioIconButton`, `SoftControl`, and `SoftSwitch` enforce `>= 48.dp` minimum interactive bounds; text scale ranges `0.85x–1.25x`; `StatusPill` pairs color dots with text labels (never color-only).
 
@@ -109,7 +109,7 @@ TK Studio (`com.tkofficial.tkstudio`, v0.6.8) is an offline-first Android mobile
 ## 6. Engine, Toolchain & Build System Audit
 
 - **No Mock Engines**: Zero hardcoded mock responses exist in the runtime toolchain or build engines.
-- **Pure-Kotlin Engine Scope vs Native Boundary**: Multi-module external Jetpack Compose apps still require desktop/CI Gradle (`android-ci.yml`), while HTML/CSS/JS, Web-to-APK wrapper packaging, Kotlin/Java tokenization, AXML/ARSC binary resource generation, DEX 035 inspection, ZipAlign (4-byte / 4KB), and v1+v2 APK signing run offline on-device.
+- **Pure-Kotlin Engine Scope vs Native Boundary**: Multi-module external Jetpack Compose apps still require desktop/CI Gradle (`android-ci.yml` with 1-tap setup in Build Center), while Web/Web-to-APK/HTML-Blank apps now compile into real, `zipalign`-verified, v1+v2 signed installable `.apk` files completely offline on-device using pre-compiled `WebWrapperActivity` `classes.dex`, AXML, `resources.arsc`, `ZipAlignEngine`, and `ApkSignerEngine`.
 - **Build System Compliance**: `app/build.gradle.kts` (`compileSdk 36.1`, `targetSdk 36`, `minSdk 24`, `versionCode 1`, `versionName "0.6.8"`) preserves signingConfigs, `proguard-rules.pro`, `gradle-wrapper.jar`, `gradle-wrapper.properties` (`9.3.1`), and `gradlew`.
 
 ---
@@ -143,11 +143,11 @@ Verified across all 19 Compose screens (`HomeScreen`, `ProjectScreen`, `LiveCodi
 
 ## 10. Issues Summary & Release Readiness
 
-- **Issues Found & Fixed**: **19** bugs fixed (`TK-BUG-001` through `TK-BUG-015` + `TK-BUG-017`, `TK-BUG-018`, `TK-BUG-019`, `TK-BUG-020` in `FINAL_BUG_FIX_TRACKER.md`).
+- **Issues Found & Fixed**: **21** bugs fixed (`TK-BUG-001` through `TK-BUG-015` + `TK-BUG-017` through `TK-BUG-021` in `FINAL_BUG_FIX_TRACKER.md`).
 - **Issues Remaining / Environment Blockers**:
   1. Robolectric SDK 36 UI suite (`ExampleRobolectricTest`) **BLOCKED** offline in sandbox (`MavenArtifactFetcher IOException`) — verify on online CI (`unit-tests` job).
   2. `:app:assembleRelease` **BLOCKED** locally without developer's private `my-upload-key.jks` + `STORE_PASSWORD`/`KEY_PASSWORD`.
   3. Instrumented device tests & live Android UI gestures **BLOCKED** / **NOT TESTED** without emulator/`adb`.
   4. Live GitHub OAuth / remote push-pull / cloud CI trigger **NOT TESTED** without developer PAT/push.
-- **Final APK Artifact**: `app/build/outputs/apk/debug/app-debug.apk` (`20,256,877` bytes, SHA-256 `5beaa2d8e8c134dd7eea8f5adf143597e16c94a4ee72bc970f2a7174bc8f5ba5`, `apksigner` v2 PASS, `zipalign -c -v 4` PASS).
+- **Final APK Artifact**: `app/build/outputs/apk/debug/app-debug.apk` (`21,615,263` bytes / ~20.61 MB, SHA-256 `9b17d0f863ecd1f21f0422893769f02034319dedf1552d9485d0a5e4002e0f94`, `apksigner` v2 PASS, `zipalign -c -v 4` PASS).
 - **Overall Release Readiness**: **READY WITH LIMITATIONS**

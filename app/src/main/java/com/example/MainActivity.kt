@@ -495,6 +495,7 @@ fun TKStudioAppRoot(
                                         onExtractPrimaryApk = viewModel::extractPrimaryApk,
                                         onAlignPrimaryApk = viewModel::alignPrimaryApk,
                                         onSignPrimaryApk = viewModel::signPrimaryApk,
+                                        onSaveApkToUri = viewModel::saveArtifactToUri,
                                         onNavigateSigningWizard = { navController.navigate(StudioRoutes.ROUTE_SIGNING_WIZARD) },
                                         onNavigateBuildCenter = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) },
                                         onShowMessage = viewModel::showMessage
@@ -541,6 +542,7 @@ fun TKStudioAppRoot(
                                             viewModel.inspectApkFile(file, isSecondary = false)
                                             navigateTab(StudioRoutes.ROUTE_APK_TOOL)
                                         },
+                                        onSaveArtifactToUri = viewModel::saveArtifactToUri,
                                         onBackupProject = { proj ->
                                             viewModel.createBackupSnapshot(proj, "Pre-Upgrade Backup", null)
                                         },
@@ -580,16 +582,26 @@ fun TKStudioAppRoot(
                                 composable(StudioRoutes.ROUTE_BUILD_CENTER) {
                                     BuildCenterScreen(
                                         state = uiState,
+                                        apkRepo = viewModel.apkRepo,
                                         onSelectProject = viewModel::selectBuildProject,
                                         onSelectMode = viewModel::selectBuildMode,
                                         onSelectProfile = viewModel::selectBuildProfile,
                                         onUpdateConfig = viewModel::updateBuildConfigSpec,
                                         onApplyAutoConfig = viewModel::applyProposedAutoConfig,
                                         onApplyNativeSafeRepair = viewModel::applyNativeSafeManifestRepair,
+                                        onSetupAndroidCiWorkflow = { projId ->
+                                            viewModel.setupAndroidCiWorkflow(projId)
+                                            navController.navigate(StudioRoutes.ROUTE_GIT_CI)
+                                        },
                                         onRefreshPreflight = { viewModel.refreshPreflight() },
                                         onStartBuild = { pwd -> viewModel.startBuild(pwd) },
                                         onCancelBuild = viewModel::cancelBuild,
                                         onExportReport = viewModel::exportBuildReport,
+                                        onSaveArtifactToUri = viewModel::saveArtifactToUri,
+                                        onInspectApkFile = { file ->
+                                            viewModel.inspectApkFile(file, isSecondary = false)
+                                            navigateTab(StudioRoutes.ROUTE_APK_TOOL)
+                                        },
                                         onOpenToolchain = { navController.navigate(StudioRoutes.ROUTE_TOOLCHAIN) },
                                         onShowMessage = { msg -> viewModel.showMessage(msg) },
                                         onBack = { navController.popBackStack() }

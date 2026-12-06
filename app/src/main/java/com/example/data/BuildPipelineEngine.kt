@@ -37,6 +37,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -296,20 +297,26 @@ class BuildPipelineEngine(private val context: Context) {
             toolchainItems.any { it.id == id && it.isAvailable }
         }
 
+        val isWebApk = project.type == ProjectType.WEB_APP ||
+            project.type == ProjectType.WEB_TO_APK ||
+            (project.type == ProjectType.BLANK && hasHtmlEntry(dir, project.entryFile))
+
         listOf(
             "Workspace directory present (${files.size} files)" to (dir.exists() && files.isNotEmpty()),
             "Entry file '${project.entryFile}' resolved" to hasEntry,
             "Storage headroom ($freeMb MB free)" to (freeBytes > 5 * 1024 * 1024),
             "JVM Heap headroom (${maxHeapMb} MB max heap)" to (maxHeapMb >= 64),
-            "Local ZIP + SHA-256 + WebWrapper generator ready" to true,
+            "Built-in AAPT2 + DEX + ZipAlign + v1/v2 APK Signer ready" to true,
             if (project.type == ProjectType.ANDROID_KOTLIN) {
                 if (nativeReady) {
                     "Imported native SDK binaries present" to true
                 } else {
-                    "Native binary APK CLI (aapt2/d8/kotlinc): Missing — source bundle/CI only" to false
+                    "Android Kotlin/Compose Gradle project: use GitHub Actions CI for Gradle APK" to false
                 }
+            } else if (isWebApk) {
+                "On-device Signed APK compiler ready for ${project.type.label}" to true
             } else {
-                "Web-to-APK wrapper & verified bundle ready for ${project.type.label}" to true
+                "Verified workspace packager ready for ${project.type.label}" to true
             }
         )
     }
@@ -320,13 +327,17 @@ class BuildPipelineEngine(private val context: Context) {
         toolchainItems: List<ToolchainItem>
     ): AutoBuildProposal = withContext(Dispatchers.IO) {
         val dir = File(project.directoryPath)
+        val isWebApk = project.type == ProjectType.WEB_APP ||
+            project.type == ProjectType.WEB_TO_APK ||
+            (project.type == ProjectType.BLANK && hasHtmlEntry(dir, project.entryFile))
         val safePkg = project.packageId.ifBlank {
             "com.tkofficial." + project.name.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" }
         }
+        val verName = currentConfig.versionName.ifBlank { "1.0.0" }
         val proposedOutName = currentConfig.outputFileName.ifBlank {
             val base = project.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            if (project.type == ProjectType.WEB_TO_APK || project.type == ProjectType.WEB_APP) {
-                "${base}_web_wrapper.tkbundle.zip"
+            if (isWebApk) {
+                "${base}_v${verName}.apk"
             } else {
                 "${base}_verified_source.zip"
             }
@@ -352,16 +363,16 @@ class BuildPipelineEngine(private val context: Context) {
             NativeCompatibilityAnalyzer.analyze(dir, project, toolchainItems)
         } else null
 
-        val canBinaryApk = nativeCompat?.isLocallyCompilable ?: false
-        val targetLabel = when (project.type) {
-            ProjectType.WEB_APP, ProjectType.WEB_TO_APK -> "Verified Web-to-APK Kotlin Wrapper Bundle (.tkbundle.zip)"
-            ProjectType.ANDROID_KOTLIN -> if (canBinaryApk) "Native Staged Bundle (CLI Ready)" else "Verified Android Source Bundle (.zip — requires CI for binary APK)"
-            ProjectType.BLANK -> "Verified Workspace Archive (.zip)"
+        val canBinaryApk = isWebApk || (nativeCompat?.isLocallyCompilable == true)
+        val targetLabel = when {
+            isWebApk -> "Installable Signed Android APK (.apk • v1+v2)"
+            project.type == ProjectType.ANDROID_KOTLIN -> if (canBinaryApk) "Native Staged Bundle (CLI Ready)" else "Verified Android Source Bundle (.zip — use GitHub Actions CI for Gradle APK)"
+            else -> "Verified Workspace Archive (.zip)"
         }
-        val summary = when (project.type) {
-            ProjectType.WEB_APP, ProjectType.WEB_TO_APK -> "Generates security-hardened Kotlin WebView wrapper + AndroidManifest + SHA-256 verified bundle."
-            ProjectType.ANDROID_KOTLIN -> nativeCompat?.recommendation ?: "Validates manifests/Kotlin sources and packages verified archive."
-            ProjectType.BLANK -> "Validates syntax and packages workspace files with SHA-256 manifest."
+        val summary = when {
+            isWebApk -> "Compiles binary AndroidManifest.xml + resources.arsc + WebWrapperActivity DEX, packs web assets, 4-byte ZipAligns, and signs v1+v2 installable APK."
+            project.type == ProjectType.ANDROID_KOTLIN -> nativeCompat?.recommendation ?: "Validates manifests/Kotlin sources and packages verified archive."
+            else -> "Validates syntax and packages workspace files with SHA-256 manifest."
         }
 
         AutoBuildProposal(
@@ -615,6 +626,11 @@ class BuildPipelineEngine(private val context: Context) {
                 }
 
                 // Step 10: Web/Asset Reference & SDK Deprecation Scan
+                val isWebApkBuild = project.type == ProjectType.WEB_APP ||
+                    project.type == ProjectType.WEB_TO_APK ||
+                    (profile == BuildProfile.WEB_BUNDLE && hasHtmlEntry(dir, project.entryFile)) ||
+                    (project.type == ProjectType.BLANK && hasHtmlEntry(dir, project.entryFile))
+
                 val webPreview = runStep(10, "Asset & SDK Reference Verification", BuildStage.VALIDATING, 0.58f) {
                     val sdkNotes = mutableListOf<String>()
                     sourceFiles.filter { it.extension.lowercase() in setOf("kt", "java") }.forEach { sf ->
@@ -623,12 +639,12 @@ class BuildPipelineEngine(private val context: Context) {
                         sdkNotes.addAll(AndroidSdkRegistryEngine.scanDeprecatedApisInSource(rel, text))
                     }
                     sdkNotes.take(10).forEach { log("[SDK] $it") }
-                    if (project.type == ProjectType.WEB_APP || project.type == ProjectType.WEB_TO_APK || profile == BuildProfile.WEB_BUNDLE) {
+                    if (isWebApkBuild) {
                         val preview = WebToApkWrapperEngine.inspectAndGeneratePreview(dir, project, config)
                         if (preview.missingAssets.isNotEmpty() && profile.strictValidation) {
                             "WARN: ${preview.missingAssets.size} missing local asset ref(s): ${preview.missingAssets.first()}" to preview
                         } else {
-                            "Verified ${preview.assetRefs.size} web asset reference(s)" to preview
+                            "Verified ${preview.assetRefs.size} web asset reference(s) for APK packaging" to preview
                         }
                     } else {
                         val suffix = if (sdkNotes.isNotEmpty()) " (${sdkNotes.size} SDK deprecation note(s))" else ""
@@ -636,10 +652,13 @@ class BuildPipelineEngine(private val context: Context) {
                     }
                 }
 
-                // Step 11: WebView Wrapper Codegen or Native Summary
-                runStep(11, "Wrapper Codegen / Compat Pass", BuildStage.COMPILING, 0.64f) {
-                    if (webPreview != null) {
-                        "Generated Kotlin MainActivity.kt (${webPreview.generatedKotlin.lines().size} lines) & AndroidManifest.xml" to Unit
+                // Step 11: Binary Manifest / ARSC / Wrapper Codegen
+                val apkManifestXml = if (webPreview != null) {
+                    WebToApkWrapperEngine.generateApkManifestXml(config, webPreview.suggestedPermissions)
+                } else null
+                runStep(11, "AAPT2 Binary Manifest & Wrapper Codegen", BuildStage.COMPILING, 0.64f) {
+                    if (webPreview != null && apkManifestXml != null) {
+                        "Generated binary manifest (${config.packageId}) & WebWrapperActivity runtime config" to Unit
                     } else {
                         val pluginCount = nativeReport?.detectedPlugins?.size ?: 0
                         "Verified native metadata ($pluginCount Gradle plugin(s) indexed)" to Unit
@@ -703,71 +722,188 @@ class BuildPipelineEngine(private val context: Context) {
                     "Validated syntax across $checked structured source file(s)" to Unit
                 }
 
-                // Step 14: Stage Isolated Build Workspace (never mutates user project source)
-                runStep(14, "Isolate Build Staging Workspace", BuildStage.PACKAGING, 0.82f) {
+                // Step 14: Stage Binary APK Components (AXML + ARSC + DEX + Icon) or Source Staging
+                var stagedAxmlBytes: ByteArray? = null
+                var stagedArscBytes: ByteArray? = null
+                var stagedDexBytes: ByteArray? = null
+                var stagedIconBytes: ByteArray? = null
+                var stagedConfigJson: ByteArray? = null
+
+                runStep(14, "Compile Binary Resources & DEX Runtime", BuildStage.PACKAGING, 0.82f) {
                     if (stagingDir.exists()) stagingDir.deleteRecursively()
                     stagingDir.mkdirs()
-                    if (webPreview != null) {
-                        val wrapperDir = File(stagingDir, "tk_android_wrapper/app/src/main")
-                        File(wrapperDir, "java/${config.packageId.replace('.', '/')}").mkdirs()
-                        File(wrapperDir, "assets").mkdirs()
-                        File(wrapperDir, "java/${config.packageId.replace('.', '/')}/MainActivity.kt").writeText(webPreview.generatedKotlin)
-                        File(wrapperDir, "AndroidManifest.xml").writeText(webPreview.generatedManifest)
-                        File(stagingDir, "tk_android_wrapper/tk_wrapper_config.json").writeText(webPreview.configJson)
+                    if (webPreview != null && apkManifestXml != null) {
+                        stagedAxmlBytes = Aapt2ResourceEngine.compileXmlToBinaryAxml(apkManifestXml)
+                        stagedArscBytes = Aapt2ResourceEngine.buildMinimalResourcesArsc(
+                            packageName = config.packageId.ifBlank { "com.tkofficial.app" },
+                            appName = config.appName.ifBlank { project.name }
+                        )
+                        stagedDexBytes = loadWebWrapperDexBytes()
+                        stagedIconBytes = resolveProjectIconBytes(dir)
+                        stagedConfigJson = webPreview.configJson.toByteArray(Charsets.UTF_8)
+                        "Compiled AXML (${stagedAxmlBytes!!.size}B), ARSC (${stagedArscBytes!!.size}B), DEX (${stagedDexBytes!!.size}B)" to Unit
+                    } else {
+                        "Prepared clean staging directory ${stagingDir.name} (source preserved untouched)" to Unit
                     }
-                    "Prepared clean staging directory ${stagingDir.name} (source preserved untouched)" to Unit
                 }
 
-                // Step 15: Assemble Output Bundle
-                val safeName = (config.outputFileName.ifBlank {
+                // Step 15: Assemble Output APK (Unsigned) or Verified Source Bundle
+                val rawSafeName = (config.outputFileName.ifBlank {
                     project.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
                 }).replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val artifactExt = if (webPreview != null) {
-                    if (safeName.endsWith(".tkbundle.zip")) "" else "_$id.tkbundle.zip"
-                } else {
-                    if (safeName.endsWith(".zip")) "" else "_$id.zip"
-                }
-                val outFile = File(buildsDir, "$safeName$artifactExt")
-                val artifactKind = if (webPreview != null) "WEB_TO_APK_WRAPPER_BUNDLE" else "VERIFIED_SOURCE_BUNDLE"
 
-                val manifestLines = runStep(15, "Assemble Verified Archive Bundle", BuildStage.PACKAGING, 0.88f) {
+                val outFile: File
+                val unsignedApkFile = File(stagingDir, "unsigned.apk")
+                val artifactKind: String
+
+                if (webPreview != null) {
+                    val baseApkName = rawSafeName
+                        .removeSuffix(".tkbundle.zip")
+                        .removeSuffix(".zip")
+                        .removeSuffix(".apk")
+                    val finalApkName = if (config.outputFileName.endsWith(".apk", ignoreCase = true)) {
+                        rawSafeName
+                    } else {
+                        "${baseApkName}_$id.apk"
+                    }
+                    outFile = File(buildsDir, finalApkName)
+                    artifactKind = "SIGNED_APK"
+                } else {
+                    val suffix = if (rawSafeName.endsWith(".zip", ignoreCase = true)) "" else "_$id.zip"
+                    outFile = File(buildsDir, "$rawSafeName$suffix")
+                    artifactKind = "VERIFIED_SOURCE_BUNDLE"
+                }
+
+                val manifestLines = runStep(15, if (webPreview != null) "Assemble Android APK Package" else "Assemble Verified Archive Bundle", BuildStage.PACKAGING, 0.88f) {
                     val digests = mutableListOf<String>()
-                    ZipOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { zos ->
+                    val targetPackFile = if (webPreview != null) unsignedApkFile else outFile
+                    ZipOutputStream(BufferedOutputStream(FileOutputStream(targetPackFile))).use { zos ->
                         zos.setLevel(config.compressionLevel.coerceIn(0, 9))
-                        sourceFiles.forEachIndexed { idx, file ->
+                        if (webPreview != null) {
+                            val axml = stagedAxmlBytes!!
+                            val arsc = stagedArscBytes!!
+                            val dex = stagedDexBytes!!
+                            val icon = stagedIconBytes!!
+                            val cfgJson = stagedConfigJson!!
+
+                            zos.putNextEntry(ZipEntry("AndroidManifest.xml").apply { method = ZipEntry.DEFLATED })
+                            zos.write(axml)
+                            zos.closeEntry()
+                            digests.add("${BuildVerificationUtils.sha256Bytes(axml)}  AndroidManifest.xml")
+
+                            // resources.arsc MUST be STORED (uncompressed) for Android 11+ (targetSdk 30+)
+                            zos.putNextEntry(ZipEntry("resources.arsc").apply {
+                                method = ZipEntry.STORED
+                                size = arsc.size.toLong()
+                                compressedSize = arsc.size.toLong()
+                                crc = CRC32().apply { update(arsc) }.value
+                            })
+                            zos.write(arsc)
+                            zos.closeEntry()
+                            digests.add("${BuildVerificationUtils.sha256Bytes(arsc)}  resources.arsc")
+
+                            zos.putNextEntry(ZipEntry("res/mipmap-xxxhdpi-v4/ic_launcher.png").apply {
+                                method = ZipEntry.STORED
+                                size = icon.size.toLong()
+                                compressedSize = icon.size.toLong()
+                                crc = CRC32().apply { update(icon) }.value
+                            })
+                            zos.write(icon)
+                            zos.closeEntry()
+                            digests.add("${BuildVerificationUtils.sha256Bytes(icon)}  res/mipmap-xxxhdpi-v4/ic_launcher.png")
+
+                            zos.putNextEntry(ZipEntry("classes.dex").apply { method = ZipEntry.DEFLATED })
+                            zos.write(dex)
+                            zos.closeEntry()
+                            digests.add("${BuildVerificationUtils.sha256Bytes(dex)}  classes.dex")
+
+                            zos.putNextEntry(ZipEntry("assets/tk_wrapper_config.json").apply { method = ZipEntry.DEFLATED })
+                            zos.write(cfgJson)
+                            zos.closeEntry()
+                            digests.add("${BuildVerificationUtils.sha256Bytes(cfgJson)}  assets/tk_wrapper_config.json")
+                        }
+
+                        val filteredFiles = sourceFiles.filterNot { f ->
+                            val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
+                            webPreview != null && (rel.startsWith("node_modules/") || rel == "tk_wrapper_config.json")
+                        }
+                        filteredFiles.forEachIndexed { idx, file ->
                             coroutineContext.ensureActive()
                             val rel = file.relativeTo(dir).path.replace(File.separatorChar, '/')
                             val digest = cacheEval.currentHashes[rel] ?: BuildVerificationUtils.sha256Bytes(file.readBytes())
                             digests.add("$digest  $rel")
                             val entryPrefix = if (webPreview != null) "assets/" else ""
-                            zos.putNextEntry(ZipEntry("$entryPrefix$rel"))
+                            zos.putNextEntry(ZipEntry("$entryPrefix$rel").apply { method = ZipEntry.DEFLATED })
                             FileInputStream(file).use { fis -> fis.copyTo(zos) }
                             zos.closeEntry()
                             if (idx % 5 == 0) {
-                                val frac = 0.84f + 0.05f * ((idx + 1).toFloat() / sourceFiles.size)
-                                onStageUpdate(BuildStage.PACKAGING, frac, "Packing $rel (${idx + 1}/${sourceFiles.size})")
+                                val frac = 0.84f + 0.05f * ((idx + 1).toFloat() / filteredFiles.size.coerceAtLeast(1))
+                                onStageUpdate(BuildStage.PACKAGING, frac, "Packing $rel (${idx + 1}/${filteredFiles.size})")
                             }
                         }
-                        if (stagingDir.exists()) {
-                            stagingDir.walkTopDown().filter { it.isFile }.forEach { sf ->
-                                val sRel = sf.relativeTo(stagingDir).path.replace(File.separatorChar, '/')
-                                val sDigest = BuildVerificationUtils.sha256Bytes(sf.readBytes())
-                                digests.add("$sDigest  $sRel")
-                                zos.putNextEntry(ZipEntry(sRel))
-                                FileInputStream(sf).use { fis -> fis.copyTo(zos) }
-                                zos.closeEntry()
-                            }
+
+                        if (webPreview == null) {
+                            zos.putNextEntry(ZipEntry("META-INF/TKSTUDIO_MANIFEST.SHA256"))
+                            zos.write(digests.joinToString("\n").toByteArray(Charsets.UTF_8))
+                            zos.closeEntry()
                         }
-                        zos.putNextEntry(ZipEntry("META-INF/TKSTUDIO_MANIFEST.SHA256"))
-                        zos.write(digests.joinToString("\n").toByteArray(Charsets.UTF_8))
-                        zos.closeEntry()
                     }
-                    "Wrote ${outFile.name} (${outFile.length()} bytes, compression=${config.compressionLevel})" to digests
+                    "Packed ${targetPackFile.name} (${targetPackFile.length()} bytes, ${digests.size} entries)" to digests
                 }
 
-                // Step 16: Cryptographic Signing / Digest Verification
-                runStep(16, "Cryptographic Signing & Digest", BuildStage.SIGNING, 0.93f) {
-                    if (signingKey != null && signingRepo != null) {
+                // Step 16: ZipAlign & Cryptographic APK Signing (v1 JAR + v2 Block)
+                var usedSigningAlias = signingKey?.alias.orEmpty()
+                var usedSigningFingerprint = signingKey?.sha256Fingerprint.orEmpty()
+
+                runStep(16, if (webPreview != null) "ZipAlign & APK Signer (v1 + v2)" else "Cryptographic Signing & Digest", BuildStage.SIGNING, 0.93f) {
+                    if (webPreview != null) {
+                        if (signingKey != null && signingRepo != null) {
+                            if (signingPassword.isBlank()) {
+                                throw BuildFailureException("ERR_MISSING_KEY_PASSWORD", "Signing", signingKey.alias, "Key password required to sign with '${signingKey.alias}'.")
+                            }
+                            val signSum = ApkSignerEngine.signApkWithStoredVaultKey(
+                                contextFilesDir = context.filesDir,
+                                inputApk = unsignedApkFile,
+                                outputApk = outFile,
+                                key = signingKey,
+                                password = signingPassword
+                            ).getOrElse { err ->
+                                throw BuildFailureException("ERR_KEY_UNLOCK_FAILED", "Signing", signingKey.alias, "Failed to unlock signing key '${signingKey.alias}': ${err.message}")
+                            }
+                            usedSigningAlias = signingKey.alias
+                            usedSigningFingerprint = signingKey.sha256Fingerprint
+                            "Signed & ZipAligned APK with '${signingKey.alias}' (${signSum.schemesApplied.joinToString(" + ")})" to Unit
+                        } else {
+                            val keysDir = File(context.filesDir, "tkstudio/keys")
+                            val (devKp, devFp) = ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(keysDir)
+                            val devSpec = SigningKeyInfo(
+                                alias = "TK Studio Debug Key",
+                                commonName = "TK Studio Local Debug",
+                                orgUnit = "Mobile",
+                                organization = config.appName.ifBlank { "TK Studio" },
+                                locality = "Studio",
+                                state = "Global",
+                                country = "US",
+                                algorithm = "EC",
+                                keySize = 256,
+                                validityYears = 25,
+                                createdAt = System.currentTimeMillis(),
+                                sha256Fingerprint = devFp,
+                                keystoreFileName = "tk_local_debug_ec.json"
+                            )
+                            val signSum = ApkSignerEngine.signApk(
+                                inputApk = unsignedApkFile,
+                                outputApk = outFile,
+                                privateKey = devKp.private,
+                                publicKey = devKp.public,
+                                subjectDnSpec = devSpec,
+                                alignFirst = true
+                            ).getOrThrow()
+                            usedSigningAlias = devSpec.alias
+                            usedSigningFingerprint = devFp
+                            "Signed & ZipAligned APK with persistent Debug Key (${signSum.signatureAlgorithm}, ${devFp.take(14)}...)" to Unit
+                        }
+                    } else if (signingKey != null && signingRepo != null) {
                         if (signingPassword.isBlank()) {
                             throw BuildFailureException("ERR_MISSING_KEY_PASSWORD", "Signing", signingKey.alias, "Key password required to sign with '${signingKey.alias}'.")
                         }
@@ -776,7 +912,7 @@ class BuildPipelineEngine(private val context: Context) {
                             throw BuildFailureException("ERR_KEY_UNLOCK_FAILED", "Signing", signingKey.alias, "Failed to unlock signing key '${signingKey.alias}': wrong password or corrupted key (${err.message}).")
                         }
                         File(buildsDir, "${outFile.name}.sig").writeText("alias=${signingKey.alias}\nfingerprint=${signingKey.sha256Fingerprint}\nsignature=$sigHex\n")
-                        "Signed artifact digest with key '${signingKey.alias}' (${signingKey.algorithm}-${signingKey.keySize})" to Unit
+                        "Signed archive digest with key '${signingKey.alias}' (${signingKey.algorithm}-${signingKey.keySize})" to Unit
                     } else {
                         "Computed SHA-256 manifest (${manifestLines.size} entries); no signing key selected" to Unit
                     }
@@ -788,6 +924,10 @@ class BuildPipelineEngine(private val context: Context) {
                         throw BuildFailureException("ERR_ARTIFACT_MISSING", "Integrity Verification", outFile.name, "Generated output file is missing or empty.")
                     }
                     var count = 0
+                    var manifestBytesRead: ByteArray? = null
+                    var hasArsc = false
+                    var hasDex = false
+                    var hasV1Cert = false
                     ZipFile(outFile).use { zf ->
                         val en = zf.entries()
                         while (en.hasMoreElements()) {
@@ -795,14 +935,32 @@ class BuildPipelineEngine(private val context: Context) {
                             if (ze.name.contains("..")) {
                                 throw BuildFailureException("ERR_ARCHIVE_PATH", "Integrity Verification", ze.name, "Unsafe archive entry detected.")
                             }
+                            if (ze.name == "AndroidManifest.xml") manifestBytesRead = zf.getInputStream(ze).use { it.readBytes() }
+                            if (ze.name == "resources.arsc") hasArsc = true
+                            if (ze.name == "classes.dex") hasDex = true
+                            if (ze.name.startsWith("META-INF/") && (ze.name.endsWith(".EC") || ze.name.endsWith(".RSA"))) hasV1Cert = true
                             count++
                         }
                     }
                     if (count == 0) {
                         throw BuildFailureException("ERR_ARCHIVE_EMPTY", "Integrity Verification", outFile.name, "Archive contains 0 entries.")
                     }
+                    if (webPreview != null) {
+                        val decoded = manifestBytesRead?.let { Aapt2ResourceEngine.decodeBinaryManifest(it) }
+                        if (decoded?.packageName.isNullOrBlank() || !hasArsc || !hasDex || !hasV1Cert) {
+                            throw BuildFailureException("ERR_INVALID_APK", "APK Verification", outFile.name, "Built APK missing required manifest/ARSC/DEX/signature components.")
+                        }
+                        val alignRep = ZipAlignEngine.verifyAlignment(outFile)
+                        if (!alignRep.isFullyAligned) {
+                            throw BuildFailureException("ERR_UNALIGNED_APK", "APK Verification", outFile.name, "Unaligned STORED entries: ${alignRep.unalignedEntries}")
+                        }
+                        val tail = outFile.readBytes().let { b -> String(b, maxOf(0, b.size - 1024), minOf(1024, b.size), Charsets.US_ASCII) }
+                        if (!tail.contains("APK Sig Block 42")) {
+                            throw BuildFailureException("ERR_MISSING_V2_SIG", "APK Verification", outFile.name, "Missing APK Signature Scheme v2 block.")
+                        }
+                    }
                     val hash = sha256File(outFile)
-                    "Verified $count archive entries & readback SHA-256=${hash.take(16)}..." to hash
+                    "Verified $count entries, ZipAlign & readback SHA-256=${hash.take(16)}..." to hash
                 }
 
                 // Step 18: Commit Cache & Report
@@ -835,8 +993,8 @@ class BuildPipelineEngine(private val context: Context) {
                     packageId = config.packageId.ifBlank { project.packageId },
                     versionName = config.versionName,
                     versionCode = config.versionCode,
-                    signingAlias = signingKey?.alias.orEmpty(),
-                    signingFingerprint = signingKey?.sha256Fingerprint.orEmpty()
+                    signingAlias = usedSigningAlias,
+                    signingFingerprint = usedSigningFingerprint
                 )
                 appendHistory(record)
                 record
@@ -921,6 +1079,69 @@ class BuildPipelineEngine(private val context: Context) {
                 record
             }
         }
+    }
+
+    private fun hasHtmlEntry(dir: File, entryFile: String): Boolean {
+        val candidates = listOf(
+            File(dir, entryFile.ifBlank { "index.html" }),
+            File(dir, "index.html"),
+            File(dir, "www/index.html"),
+            File(dir, "dist/index.html")
+        )
+        return candidates.any { f ->
+            f.isFile && (f.extension.equals("html", true) || f.extension.equals("htm", true))
+        }
+    }
+
+    private fun loadWebWrapperDexBytes(): ByteArray {
+        val bytes = runCatching {
+            context.assets.open("webwrapper/classes.dex").use { it.readBytes() }
+        }.getOrElse { err ->
+            throw BuildFailureException(
+                "ERR_WEBWRAPPER_DEX_MISSING",
+                "DEX Runtime Load",
+                "assets/webwrapper/classes.dex",
+                "Pre-compiled WebWrapperActivity DEX runtime missing: ${err.message}"
+            )
+        }
+        val dexInfo = DexToolkitEngine.inspectDexBytes(bytes)
+        if (!dexInfo.isValid) {
+            throw BuildFailureException(
+                "ERR_WEBWRAPPER_DEX_CORRUPT",
+                "DEX Runtime Load",
+                "assets/webwrapper/classes.dex",
+                "Bundled WebWrapperActivity DEX integrity check failed."
+            )
+        }
+        return bytes
+    }
+
+    private fun resolveProjectIconBytes(projectDir: File): ByteArray {
+        val customCandidates = listOf(
+            "res/mipmap-xxxhdpi/ic_launcher.png",
+            "res/drawable/ic_launcher.png",
+            "assets/ic_launcher.png",
+            "assets/icon.png",
+            "ic_launcher.png",
+            "icon.png",
+            "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+        )
+        for (rel in customCandidates) {
+            val f = File(projectDir, rel)
+            if (f.isFile && f.length() in 64L..2_000_000L) {
+                val hdr = ByteArray(4)
+                val readOk = runCatching { f.inputStream().use { it.read(hdr) == 4 } }.getOrDefault(false)
+                if (readOk &&
+                    hdr[0] == 0x89.toByte() &&
+                    hdr[1] == 0x50.toByte() &&
+                    hdr[2] == 0x4E.toByte() &&
+                    hdr[3] == 0x47.toByte()
+                ) {
+                    return f.readBytes()
+                }
+            }
+        }
+        return context.assets.open("webwrapper/ic_launcher.png").use { it.readBytes() }
     }
 
     private fun validateXmlWithLine(relPath: String, xml: String) {

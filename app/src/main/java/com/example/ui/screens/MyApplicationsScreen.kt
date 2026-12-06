@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.InstallMobile
@@ -72,6 +76,7 @@ fun MyApplicationsScreen(
     onUpgradeVersion: (String, String, String, String, Int) -> Unit,
     onPrepareRebuild: (MyApplicationRecord) -> Unit,
     onCompareApkFile: (File) -> Unit,
+    onSaveArtifactToUri: (File, Uri) -> Unit,
     onBackupProject: (ProjectMetadata) -> Unit,
     onOpenBuildHistory: () -> Unit,
     onNavigateBuildCenter: () -> Unit,
@@ -87,6 +92,21 @@ fun MyApplicationsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var upgradeTarget by remember { mutableStateOf<MyApplicationRecord?>(null) }
     var installConfirmTarget by remember { mutableStateOf<MyApplicationRecord?>(null) }
+    var pendingSaveFile by remember { mutableStateOf<File?>(null) }
+    val saveApkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { destUri ->
+        val src = pendingSaveFile
+        pendingSaveFile = null
+        if (destUri != null && src != null) onSaveArtifactToUri(src, destUri)
+    }
+    val saveZipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { destUri ->
+        val src = pendingSaveFile
+        pendingSaveFile = null
+        if (destUri != null && src != null) onSaveArtifactToUri(src, destUri)
+    }
 
     val filtered = remember(state.myApplications, searchQuery) {
         if (searchQuery.isBlank()) state.myApplications
@@ -285,7 +305,16 @@ fun MyApplicationsScreen(
                                 )
                             }
                             SoftChip(
-                                label = "Export",
+                                label = if (isApkArtifact) "Save APK" else "Save ZIP",
+                                selected = false,
+                                icon = Icons.Rounded.Download,
+                                onClick = {
+                                    pendingSaveFile = artifactFile
+                                    if (isApkArtifact) saveApkLauncher.launch(artifactFile.name) else saveZipLauncher.launch(artifactFile.name)
+                                }
+                            )
+                            SoftChip(
+                                label = "Share",
                                 selected = false,
                                 icon = Icons.Rounded.Share,
                                 onClick = {

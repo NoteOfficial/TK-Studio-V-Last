@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,14 +20,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,9 +48,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.example.data.ApkToolRepository
 import com.example.model.BuildConfigSpec
 import com.example.model.BuildMode
 import com.example.model.BuildProfile
@@ -57,31 +70,58 @@ import com.example.ui.components.StudioIconButton
 import com.example.ui.components.StudioPrimaryButton
 import com.example.ui.components.StudioSecondaryButton
 import com.example.ui.components.TaskLoadingCard
+import com.example.ui.components.formatBytes
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StudioTheme
 import com.example.viewmodel.StudioUiState
+import java.io.File
 
 @Composable
 fun BuildCenterScreen(
     state: StudioUiState,
+    apkRepo: ApkToolRepository,
     onSelectProject: (String) -> Unit,
     onSelectMode: (BuildMode) -> Unit,
     onSelectProfile: (BuildProfile) -> Unit,
     onUpdateConfig: (BuildConfigSpec) -> Unit,
     onApplyAutoConfig: () -> Unit,
     onApplyNativeSafeRepair: (String) -> Unit,
+    onSetupAndroidCiWorkflow: (String) -> Unit,
     onRefreshPreflight: () -> Unit,
     onStartBuild: (signingPassword: String) -> Unit,
     onCancelBuild: () -> Unit,
     onExportReport: (BuildRecord, BuildReportFormat) -> Unit,
+    onSaveArtifactToUri: (File, Uri) -> Unit,
+    onInspectApkFile: (File) -> Unit,
     onOpenToolchain: () -> Unit,
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     BackHandler { onBack() }
+
+    var pendingSaveFile by remember { mutableStateOf<File?>(null) }
+    val saveApkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { destUri ->
+        val src = pendingSaveFile
+        pendingSaveFile = null
+        if (destUri != null && src != null) {
+            onSaveArtifactToUri(src, destUri)
+        }
+    }
+    val saveZipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { destUri ->
+        val src = pendingSaveFile
+        pendingSaveFile = null
+        if (destUri != null && src != null) {
+            onSaveArtifactToUri(src, destUri)
+        }
+    }
 
     LaunchedEffect(state.selectedBuildProjectId) {
         onRefreshPreflight()
@@ -346,7 +386,7 @@ fun BuildCenterScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            SoftChip("Unsigned Digest", cfg.signingAlias.isBlank(), onClick = { onUpdateConfig(cfg.copy(signingAlias = "")) })
+                            SoftChip("Local Debug Key (Auto APK)", cfg.signingAlias.isBlank(), onClick = { onUpdateConfig(cfg.copy(signingAlias = "")) })
                             state.signingKeys.forEach { k ->
                                 SoftChip(k.alias, cfg.signingAlias == k.alias, onClick = { onUpdateConfig(cfg.copy(signingAlias = k.alias)) })
                             }
@@ -374,9 +414,8 @@ fun BuildCenterScreen(
         }
 
         // Web-to-APK Wrapper Preview OR Native Compatibility Report Card
-        if (state.webWrapperPreview != null && (selectedProj?.type == ProjectType.WEB_APP || selectedProj?.type == ProjectType.WEB_TO_APK)) {
+        state.webWrapperPreview?.let { wp ->
             item {
-                val wp = state.webWrapperPreview
                 GlassCard(onClick = { showWebWrapperDialog = true }, glowAccent = p.success, contentPadding = PaddingValues(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -386,9 +425,9 @@ fun BuildCenterScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Code, contentDescription = null, tint = p.success)
                             Column {
-                                Text("Web-to-APK Wrapper Ready", style = MaterialTheme.typography.titleSmall, color = p.text)
+                                Text("Web-to-APK Compiler Ready", style = MaterialTheme.typography.titleSmall, color = p.text)
                                 Text(
-                                    "${wp.assetRefs.size} asset refs • ${wp.missingAssets.size} missing • ${wp.securityDefaults.size} hardened defaults",
+                                    "${wp.assetRefs.size} asset refs • ${wp.missingAssets.size} missing • Real DEX+ARSC APK",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.textSecondary
                                 )
@@ -417,13 +456,22 @@ fun BuildCenterScreen(
                             Column {
                                 Text("Native Android Compatibility Report", style = MaterialTheme.typography.titleSmall, color = p.text)
                                 Text(
-                                    "${rep.issues.size} diagnostic(s) • Missing CLI: ${rep.missingToolchainItems.size}",
+                                    "${rep.issues.size} diagnostic(s) • Build Kotlin/Compose APKs via GitHub CI",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.textSecondary
                                 )
                             }
                         }
                         StatusPill(if (rep.isLocallyCompilable) "CLI Ready" else "Compat Report", p.warning)
+                    }
+                    if (!rep.isLocallyCompilable && selectedProj != null) {
+                        Spacer(Modifier.height(10.dp))
+                        StudioSecondaryButton(
+                            text = "Setup GitHub Actions APK Build",
+                            icon = Icons.Rounded.CloudUpload,
+                            onClick = { onSetupAndroidCiWorkflow(selectedProj.id) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }
@@ -592,11 +640,114 @@ fun BuildCenterScreen(
             }
         }
 
+        // Latest Built Output Quick Actions (Install / Save / Share / Inspect)
+        val latestBuilt = state.buildHistory.firstOrNull {
+            it.success && it.outputPath != null && (selectedProj == null || it.projectId == selectedProj.id)
+        } ?: state.buildHistory.firstOrNull { it.success && it.outputPath != null }
+
+        if (latestBuilt != null && latestBuilt.outputPath != null) {
+            val builtFile = File(latestBuilt.outputPath)
+            if (builtFile.exists()) {
+                val isApk = builtFile.extension.equals("apk", ignoreCase = true)
+                item {
+                    GlassCard(glowAccent = p.success, contentPadding = PaddingValues(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.Android, contentDescription = null, tint = p.success)
+                                Column {
+                                    Text(
+                                        if (isApk) "Signed APK Ready" else "Verified Bundle Ready",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = p.text
+                                    )
+                                    Text(
+                                        "${builtFile.name} • ${formatBytes(builtFile.length())} • ${latestBuilt.signingAlias.ifBlank { "SHA-256 Verified" }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = p.cyan
+                                    )
+                                }
+                            }
+                            StatusPill(if (isApk) ".APK" else ".ZIP", p.success)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (isApk) {
+                                SoftChip(
+                                    label = "Install APK",
+                                    selected = true,
+                                    icon = Icons.Rounded.InstallMobile,
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(apkRepo.createInstallHandoffIntent(builtFile))
+                                        }.onFailure { err ->
+                                            onShowMessage("System installer failed: ${err.message}")
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("build_install_apk_button")
+                                )
+                            }
+                            SoftChip(
+                                label = if (isApk) "Save APK" else "Save ZIP",
+                                selected = false,
+                                icon = Icons.Rounded.Download,
+                                onClick = {
+                                    pendingSaveFile = builtFile
+                                    if (isApk) saveApkLauncher.launch(builtFile.name) else saveZipLauncher.launch(builtFile.name)
+                                },
+                                modifier = Modifier.testTag("build_save_artifact_button")
+                            )
+                            SoftChip(
+                                label = "Share",
+                                selected = false,
+                                icon = Icons.Rounded.Share,
+                                onClick = {
+                                    runCatching {
+                                        val intent = if (isApk) {
+                                            apkRepo.createShareApkIntent(builtFile)
+                                        } else {
+                                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", builtFile)
+                                            Intent(Intent.ACTION_SEND).apply {
+                                                type = "application/zip"
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, "Share ${builtFile.name}"))
+                                    }.onFailure { err ->
+                                        onShowMessage("Share unavailable: ${err.message}")
+                                    }
+                                }
+                            )
+                            if (isApk) {
+                                SoftChip(
+                                    label = "Inspect APK",
+                                    selected = false,
+                                    icon = Icons.Rounded.VerifiedUser,
+                                    onClick = { onInspectApkFile(builtFile) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Build History & Reports
         item {
             Text("Build History & Reports (${state.buildHistory.size})", style = MaterialTheme.typography.titleLarge, color = p.text)
         }
         items(state.buildHistory, key = { it.id }) { rec ->
+            val recFile = rec.outputPath?.let { File(it) }?.takeIf { it.exists() }
+            val isRecApk = recFile?.extension.equals("apk", ignoreCase = true)
             GlassCard(
                 onClick = { reportDialogRecord = rec },
                 glowAccent = if (rec.success) p.success else p.error,
@@ -618,7 +769,11 @@ fun BuildCenterScreen(
                     StatusPill(rec.stage.label, if (rec.success) p.success else p.error)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Artifact: ${rec.artifactKind} • Report #${rec.reportId}", style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                Text(
+                    "Artifact: ${rec.artifactKind}${recFile?.let { " • ${formatBytes(it.length())}" } ?: ""} • Report #${rec.reportId}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.cyan
+                )
                 rec.errorCode?.let { err ->
                     Text("Error $err (${rec.failedStage ?: ""})", style = MaterialTheme.typography.labelSmall, color = p.error)
                 }
@@ -626,20 +781,54 @@ fun BuildCenterScreen(
                     Text("SHA-256: ${sha.take(36)}...", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
                 }
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioSecondaryButton(
-                        text = "Report / Export",
-                        onClick = { reportDialogRecord = rec },
-                        modifier = Modifier.weight(1f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isRecApk && recFile != null) {
+                        SoftChip(
+                            label = "Install APK",
+                            selected = true,
+                            icon = Icons.Rounded.InstallMobile,
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(apkRepo.createInstallHandoffIntent(recFile))
+                                }.onFailure { err -> onShowMessage("Installer unavailable: ${err.message}") }
+                            }
+                        )
+                        SoftChip(
+                            label = "Save APK",
+                            selected = false,
+                            icon = Icons.Rounded.Download,
+                            onClick = {
+                                pendingSaveFile = recFile
+                                saveApkLauncher.launch(recFile.name)
+                            }
+                        )
+                        SoftChip(
+                            label = "Inspect",
+                            selected = false,
+                            icon = Icons.Rounded.VerifiedUser,
+                            onClick = { onInspectApkFile(recFile) }
+                        )
+                    }
+                    SoftChip(
+                        label = "Report",
+                        selected = false,
+                        icon = Icons.Rounded.Description,
+                        onClick = { reportDialogRecord = rec }
                     )
-                    StudioSecondaryButton(
-                        text = "Retry",
+                    SoftChip(
+                        label = "Rebuild",
+                        selected = false,
+                        icon = Icons.Rounded.Refresh,
                         onClick = {
                             onSelectProject(rec.projectId)
                             onSelectProfile(rec.profile)
                             triggerBuildFlow()
-                        },
-                        modifier = Modifier.weight(1f)
+                        }
                     )
                 }
             }

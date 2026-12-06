@@ -165,11 +165,11 @@ fun GlassCard(
         )
     } else Modifier
 
-    val shadowMod = if (p.isDark && !motion.lowPerformanceMode) {
+    val shadowMod = if (p.isDark && glowAccent != null && !motion.lowPerformanceMode) {
         Modifier.shadow(
-            elevation = 8.dp,
+            elevation = 6.dp,
             shape = shape,
-            ambientColor = glowAccent ?: p.primary,
+            ambientColor = glowAccent,
             spotColor = p.neuShadowDark
         )
     } else Modifier

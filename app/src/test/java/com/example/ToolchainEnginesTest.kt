@@ -7,8 +7,10 @@ import com.example.data.ApkToolRepository
 import com.example.data.DexToolkitEngine
 import com.example.data.KotlinSourceAnalyzerEngine
 import com.example.data.UtilityToolsEngine
+import com.example.data.WebToApkWrapperEngine
 import com.example.data.ZipAlignEngine
 import com.example.model.AppSettingsState
+import com.example.model.BuildConfigSpec
 import com.example.ui.theme.ThemeBrightnessMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,6 +124,12 @@ class ToolchainEnginesTest {
 
                 assertTrue("Expected APK Sig Block 42 magic", signed.readBytes().decodeToString().contains("APK Sig Block 42"))
             }
+
+            val keysDir = File(dir, "keys")
+            val (firstKp, firstFp) = ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(keysDir)
+            val (secondKp, secondFp) = ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(keysDir)
+            assertTrue("Persistent debug key pair should be reused", firstKp.public.encoded.contentEquals(secondKp.public.encoded))
+            assertEquals(firstFp, secondFp)
         } finally {
             dir.deleteRecursively()
         }
@@ -167,6 +175,135 @@ class ToolchainEnginesTest {
             File(resDrawable, "Bad-Icon.png").writeBytes(byteArrayOf(1, 2, 3))
             val lintIssues = Aapt2ResourceEngine.lintResourcesInDirectory(dir)
             assertEquals(1, lintIssues.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fullWebApkPassesRealAndroidSdkToolsVerification() {
+        var cursor: File? = File(".").canonicalFile
+        var assetsDir: File? = null
+        while (cursor != null) {
+            val candidate = File(cursor, "app/src/main/assets/webwrapper")
+            if (candidate.isDirectory) {
+                assetsDir = candidate
+                break
+            }
+            cursor = cursor.parentFile
+        }
+        assertNotNull("Expected app/src/main/assets/webwrapper directory", assetsDir)
+        val dexBytes = File(assetsDir, "classes.dex").readBytes()
+        val iconBytes = File(assetsDir, "ic_launcher.png").readBytes()
+        assertTrue(DexToolkitEngine.inspectDexBytes(dexBytes).isValid)
+
+        val dir = createTempDirectory("tk_real_apk_verify").toFile()
+        try {
+            val cfg = BuildConfigSpec(
+                appName = "My Web Store",
+                packageId = "com.tkofficial.mywebstore",
+                versionName = "2.1.0",
+                versionCode = 21,
+                minSdk = 24,
+                targetSdk = 36,
+                orientation = "portrait"
+            )
+            val manifestXml = WebToApkWrapperEngine.generateApkManifestXml(
+                cfg,
+                listOf("android.permission.INTERNET")
+            )
+            val axmlBytes = Aapt2ResourceEngine.compileXmlToBinaryAxml(manifestXml)
+            val decoded = Aapt2ResourceEngine.decodeBinaryManifest(axmlBytes)
+            assertNotNull(decoded)
+            assertEquals("com.tkofficial.mywebstore", decoded?.packageName)
+            assertEquals(21L, decoded?.versionCode)
+            assertEquals("2.1.0", decoded?.versionName)
+            assertEquals(24, decoded?.minSdk)
+            assertEquals(36, decoded?.targetSdk)
+            assertTrue(decoded?.activities?.contains("com.tkofficial.webwrapper.WebWrapperActivity") == true)
+
+            val arscBytes = Aapt2ResourceEngine.buildMinimalResourcesArsc(cfg.packageId, cfg.appName)
+            val wrapperCfgBytes = WebToApkWrapperEngine.generateWrapperConfigJson(
+                cfg,
+                listOf("android.permission.INTERNET"),
+                "index.html"
+            ).toByteArray(StandardCharsets.UTF_8)
+
+            val unsignedApk = File(dir, "unsigned.apk")
+            ZipOutputStream(FileOutputStream(unsignedApk)).use { zos ->
+                zos.putNextEntry(ZipEntry("AndroidManifest.xml").apply { method = ZipEntry.DEFLATED })
+                zos.write(axmlBytes)
+                zos.closeEntry()
+
+                // resources.arsc MUST be STORED (uncompressed) for Android 11+ (targetSdk >= 30)
+                zos.putNextEntry(ZipEntry("resources.arsc").apply {
+                    method = ZipEntry.STORED
+                    size = arscBytes.size.toLong()
+                    compressedSize = arscBytes.size.toLong()
+                    crc = CRC32().apply { update(arscBytes) }.value
+                })
+                zos.write(arscBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("res/mipmap-xxxhdpi-v4/ic_launcher.png").apply {
+                    method = ZipEntry.STORED
+                    size = iconBytes.size.toLong()
+                    compressedSize = iconBytes.size.toLong()
+                    crc = CRC32().apply { update(iconBytes) }.value
+                })
+                zos.write(iconBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("classes.dex").apply { method = ZipEntry.DEFLATED })
+                zos.write(dexBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("assets/tk_wrapper_config.json").apply { method = ZipEntry.DEFLATED })
+                zos.write(wrapperCfgBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("assets/index.html").apply { method = ZipEntry.DEFLATED })
+                zos.write("<!doctype html><html><body><h1>Hello TK</h1></body></html>".toByteArray(StandardCharsets.UTF_8))
+                zos.closeEntry()
+            }
+
+            val kp = ApkSignerEngine.generateQuickDevKeyPair("EC")
+            val signedApk = File(dir, "signed.apk")
+            val signSummary = ApkSignerEngine.signApk(unsignedApk, signedApk, kp.private, kp.public).getOrThrow()
+            assertTrue("Signed APK should be zipaligned", signSummary.isZipAligned)
+
+            val sdkBuildTools = File("/opt/android/sdk/build-tools/36.0.0")
+            if (sdkBuildTools.isDirectory) {
+                fun execTool(vararg cmd: String): Pair<Int, String> {
+                    val proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+                    val out = proc.inputStream.bufferedReader().readText()
+                    val code = proc.waitFor()
+                    return code to out
+                }
+
+                val (aaptCode, aaptOut) = execTool(
+                    File(sdkBuildTools, "aapt2").absolutePath,
+                    "dump", "badging", signedApk.absolutePath
+                )
+                assertEquals("aapt2 dump badging failed:\n$aaptOut", 0, aaptCode)
+                assertTrue("Expected package in aapt2 output:\n$aaptOut", aaptOut.contains("name='com.tkofficial.mywebstore'"))
+                assertTrue("Expected label in aapt2 output:\n$aaptOut", aaptOut.contains("application-label:'My Web Store'"))
+                assertTrue("Expected launchable activity in aapt2 output:\n$aaptOut", aaptOut.contains("com.tkofficial.webwrapper.WebWrapperActivity"))
+
+                val (alignCode, alignOut) = execTool(
+                    File(sdkBuildTools, "zipalign").absolutePath,
+                    "-c", "-v", "4", signedApk.absolutePath
+                )
+                assertEquals("zipalign -c -v 4 failed:\n$alignOut", 0, alignCode)
+
+                val (sigCode, sigOut) = execTool(
+                    File(sdkBuildTools, "apksigner").absolutePath,
+                    "verify", "--min-sdk-version", "21", "--verbose", signedApk.absolutePath
+                )
+                assertEquals("apksigner verify failed:\n$sigOut", 0, sigCode)
+                assertTrue("Expected v1 verified:\n$sigOut", sigOut.contains("Verified using v1 scheme (JAR signing): true"))
+                assertTrue("Expected v2 verified:\n$sigOut", sigOut.contains("Verified using v2 scheme (APK Signature Scheme v2): true"))
+            }
         } finally {
             dir.deleteRecursively()
         }

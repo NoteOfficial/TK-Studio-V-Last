@@ -4,11 +4,13 @@ TK Studio strictly reports real runtime capabilities without fake tool binaries 
 
 ---
 
-## 1. On-Device Pure-Kotlin Toolchain (`10/10`) vs. Native Gradle Boundary
-- **Active Pure-Kotlin Engines (`10/10`)**:
-  - TK Studio executes 10 pure-Kotlin / ART engines natively offline inside Android's Play-compliant sandbox: Java/ART VM, Chromium `WebView`, Streaming `java.util.zip` Packager, `KeyPair`/Crypto Vault, `KotlinSourceAnalyzerEngine` (lexer/syntax/symbols), `Aapt2ResourceEngine` (AXML compile/decode, `resources.arsc`, `res/` linter), `DexToolkitEngine` (DEX 035/039 inspect & Adler32/SHA-1 validator), `ZipAlignEngine` (4-byte `STORED` & 4KB `.so` page alignment), `ApkSignerEngine` (JAR v1 CMS + APK Signature Scheme v2), and `AndroidSdkRegistryEngine` (API 24–36 permission & Play policy catalog).
-- **Remaining Native Boundary**:
-  - Arbitrary multi-module Gradle / AGP / Jetpack Compose desktop bytecode compilation (`gradle assembleDebug`) cannot run inside an unprivileged Android app sandbox and is packaged/validated for host Gradle or **GitHub Actions CI (`/.github/workflows/android-ci.yml`)**.
+## 1. On-Device Real APK Compilation vs. Native Gradle Boundary
+- **On-Device Installable APK Compilation (`WEB_APP`, `WEB_TO_APK`, `HTML BLANK`)**:
+  - TK Studio compiles real, ZipAligned, v1+v2 signed `.apk` binaries offline on-device by linking binary `AndroidManifest.xml` (AXML), `resources.arsc` (`RES_TABLE_TYPE`), pre-compiled `WebWrapperActivity` bytecode (`assets/webwrapper/classes.dex`), project/default launcher icon (`res/mipmap-xxxhdpi-v4/ic_launcher.png`), and all project web assets, verified against Android SDK 36.0.0 `aapt2`, `zipalign`, and `apksigner`.
+- **Active Pure-Kotlin Engines (`10/10`) & Compact App Size (~20.6 MB)**:
+  - TK Studio runs 10 pure-Kotlin / ART engines natively inside Android's Play-compliant sandbox without duplicating the ~1 GB desktop Android SDK, Kotlin/Gradle daemon, or Chromium engine (which Android OS already provides), keeping TK Studio fast (~20.6 MB) and Play Policy compliant.
+- **Remaining Native Kotlin/Compose Boundary**:
+  - Arbitrary multi-module Gradle / AGP / Jetpack Compose Kotlin compilation cannot execute inside an unprivileged Android app sandbox and uses TK Studio's verified **1-tap GitHub Actions CI (`/.github/workflows/android-ci.yml`)** to produce native APKs.
 
 ## 2. Live Preview Scope
 - **Web Projects (`HTML`/`CSS`/`JS`/`Web-to-APK`)**: Live preview renders real HTML/CSS/JS inside an origin-confined `WebView` (`https://tkpreview.local/`) reading unsaved open tabs and confined workspace files. Projects requiring external Node/Vite/Webpack bundling report that limitation explicitly (`WebToApkWrapperEngine`).

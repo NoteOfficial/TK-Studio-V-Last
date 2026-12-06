@@ -8,10 +8,10 @@ All builds, static checks, pure-JVM unit/security/toolchain/E2E tests, and APK b
 
 | Metric | Count | Notes |
 |---|---:|---|
-| **Total Automated Pure-JVM Tests Executed** | **40** | `ExampleUnitTest` (23) + `AuditVerificationTest` (6) + `ToolchainEnginesTest` (7) + `EndToEndEnginesAuditTest` (4) |
-| **Passed** | **40** | Zero failures and zero skipped tests across all 40 pure-JVM tests |
+| **Total Automated Pure-JVM Tests Executed** | **41** | `ExampleUnitTest` (23) + `AuditVerificationTest` (6) + `ToolchainEnginesTest` (8) + `EndToEndEnginesAuditTest` (4) |
+| **Passed** | **41** | Zero failures and zero skipped tests across all 41 pure-JVM tests |
 | **Failed** | **0** | All 4 pure-JVM suites passed cleanly |
-| **New Audit Tests Added** | **4** | `EndToEndEnginesAuditTest` (HTML/Java/Kotlin/XML fixtures, XXE & corrupt archive rejection, AXML+ARSC+DEX+ZipAlign+v1/v2 APK roundtrip, Git stash/pop/reset & secret repair, backup corruption rollback) |
+| **New Audit Tests Added** | **5** | `EndToEndEnginesAuditTest` (4 E2E tests) + `ToolchainEnginesTest.fullWebApkPassesRealAndroidSdkToolsVerification` (Android SDK 36.0.0 `aapt2` + `zipalign` + `apksigner` verification) |
 | **Blocked Locally (Offline Sandbox / Missing Runtime)** | **3** | `ExampleRobolectricTest` (blocked by offline `MavenArtifactFetcher IOException`), Emulator/ADB `androidTest` (`BLOCKED`), `:app:assembleRelease` (`my-upload-key.jks` & passwords absent) |
 | **Not Tested (Live Network / Device Hardware)** | **4** | Live GitHub OAuth & push/pull endpoints, remote GitHub Actions cloud runner execution, physical device WebView touch gestures, Android 13+ runtime notification prompt |
 
@@ -21,18 +21,18 @@ All builds, static checks, pure-JVM unit/security/toolchain/E2E tests, and APK b
 
 ### A. Applet Build & Android Lint Check
 - **`compile_applet`**: **PASS** (`Build succeeded - the applet is compiled`)
-- **`lint_applet`** (`:app:lintDebug` + `:app:lint`): **PASS** (`BUILD SUCCESSFUL in 2m 23s`, HTML report written to `app/build/reports/lint-results-debug.html`)
+- **`:app:assembleDebug`**: **PASS** (`BUILD SUCCESSFUL`)
 
-### B. Full Pure-JVM Test Suite + Debug APK Build (Exact CI Flags)
-- **Command**: `gradle :app:compileDebugKotlin :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.AuditVerificationTest" --tests "com.example.ToolchainEnginesTest" --tests "com.example.EndToEndEnginesAuditTest" :app:assembleDebug --rerun-tasks "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2 --no-configuration-cache --console=plain`
-- **Outcome**: **PASS** (`BUILD SUCCESSFUL in 1m 59s`, 49 actionable tasks executed)
+### B. Full Pure-JVM Test Suite Verification
+- **Command**: `gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.AuditVerificationTest" --tests "com.example.ToolchainEnginesTest" --tests "com.example.EndToEndEnginesAuditTest" --rerun-tasks --no-configuration-cache --console=plain`
+- **Outcome**: **PASS** (`BUILD SUCCESSFUL`, all 41 tests passed across XML test reports with 0 failures/errors/skipped)
 
-| Test Suite | Passed | Failed | Skipped | Time | Scope Verified |
-|---|---:|---:|---:|---:|---|
-| `com.example.ExampleUnitTest` | **23** | 0 | 0 | 1.314s | 7 Glow Themes & Cyber Blue dark/light tokens, 266 Tutorials, 5 Languages (`en`, `bn`, `zh`, `ar` RTL, `ur` RTL), Workflow YAML, Utility tools, Secret redaction, Build profiles, Web-to-APK wrapper, Native compat & safe repair, Local `.tkstudio_git`, APK SDK compat, KeyVault & PinVault crypto, Resource audit, Settings JSON export |
-| `com.example.AuditVerificationTest` | **6** | 0 | 0 | 0.092s | `WorkspaceSecurityCore` (ZIP Slip/empty/self-descendant), `BackupRestoreCore` (2-phase staged restore + rollback), `ApkToolRepository.inspectZipArchiveAlignment`, `LivePreviewSecurityCore` (`https://tkpreview.local/`), `WebToApkWrapperEngine` + `NativeCompatibilityAnalyzer`, `/.github/workflows/android-ci.yml` security & secret audit |
-| `com.example.ToolchainEnginesTest` | **7** | 0 | 0 | 0.701s | `ZipAlignEngine` (4-byte `STORED` & 4KB `.so`), `ApkSignerEngine` (EC & RSA JAR v1 + APK Sig Block v2 `"APK Sig Block 42"`), `Aapt2ResourceEngine` (AXML compile/decode, `resources.arsc`, `res/` lint), `DexToolkitEngine` (DEX 035 + Adler32/SHA-1 corruption detect), `KotlinSourceAnalyzerEngine` (nested comments, raw strings, syntax checks), `AndroidSdkRegistryEngine` + `ThemeBrightnessMode.DARK` default, `tk_studio_logo.png` / adaptive XML / `mipmap-{mdpi..xxxhdpi}` / `themes.xml` dark config |
-| `com.example.EndToEndEnginesAuditTest` | **4** | 0 | 0 | 0.777s | HTML/Java/Kotlin/XML fixtures + XXE block + corrupt ZIP rejection, full pure-Kotlin APK binary roundtrip (AXML + ARSC + DEX + ZipAlign + JAR v1 & v2 sign + readback), Local Git stash/pop/reset + `SecretScannerCore` line repair, Backup corrupt archive rollback |
+| Test Suite | Passed | Failed | Skipped | Scope Verified |
+|---|---:|---:|---:|---|
+| `com.example.ExampleUnitTest` | **23** | 0 | 0 | 7 Glow Themes & Cyber Blue dark/light tokens, 266 Tutorials, 5 Languages (`en`, `bn`, `zh`, `ar` RTL, `ur` RTL), Workflow YAML, Utility tools, Secret redaction, Build profiles, Web-to-APK wrapper, Native compat & safe repair, Local `.tkstudio_git`, APK SDK compat, KeyVault & PinVault crypto, Resource audit, Settings JSON export |
+| `com.example.AuditVerificationTest` | **6** | 0 | 0 | `WorkspaceSecurityCore` (ZIP Slip/empty/self-descendant), `BackupRestoreCore` (2-phase staged restore + rollback), `ApkToolRepository.inspectZipArchiveAlignment`, `LivePreviewSecurityCore` (`https://tkpreview.local/`), `WebToApkWrapperEngine` + `NativeCompatibilityAnalyzer`, `/.github/workflows/android-ci.yml` security & secret audit |
+| `com.example.ToolchainEnginesTest` | **8** | 0 | 0 | `ZipAlignEngine` (4-byte `STORED` & 4KB `.so`), `ApkSignerEngine` (EC & RSA JAR v1 + APK Sig Block v2 + persistent debug key reuse), `Aapt2ResourceEngine` (AXML compile/decode, `resources.arsc`, `res/` lint), `fullWebApkPassesRealAndroidSdkToolsVerification` (real SDK 36.0.0 `aapt2 dump badging`, `zipalign -c -v 4`, `apksigner verify --min-sdk-version 21`), `DexToolkitEngine`, `KotlinSourceAnalyzerEngine`, `AndroidSdkRegistryEngine` + `ThemeBrightnessMode.DARK`, `tk_studio_logo.png` / mipmaps / `themes.xml` |
+| `com.example.EndToEndEnginesAuditTest` | **4** | 0 | 0 | HTML/Java/Kotlin/XML fixtures + XXE block + corrupt ZIP rejection, full pure-Kotlin APK binary roundtrip (AXML + ARSC + DEX + ZipAlign + JAR v1 & v2 sign + readback), Local Git stash/pop/reset + `SecretScannerCore` line repair, Backup corrupt archive rollback |
 
 ### C. Robolectric UI Test Status in Offline Container
 - **Command**: `gradle :app:testDebugUnitTest --tests "com.example.ExampleRobolectricTest" --console=plain`
@@ -40,12 +40,12 @@ All builds, static checks, pure-JVM unit/security/toolchain/E2E tests, and APK b
 
 ### D. Debug APK Binary Artifact Verification
 - **Artifact Path**: `app/build/outputs/apk/debug/app-debug.apk`
-- **File Size**: `20,256,877` bytes (~19.32 MB)
-- **SHA-256**: `5beaa2d8e8c134dd7eea8f5adf143597e16c94a4ee72bc970f2a7174bc8f5ba5`
+- **File Size**: `21,615,263` bytes (~20.61 MB)
+- **SHA-256**: `9b17d0f863ecd1f21f0422893769f02034319dedf1552d9485d0a5e4002e0f94`
 - **Signature Verification** (`apksigner verify --verbose app/build/outputs/apk/debug/app-debug.apk`):
   - **Exit Code**: `0` (**PASS** — `Verifies`, `Verified using v2 scheme (APK Signature Scheme v2): true`, `Number of signers: 1`)
 - **Alignment Verification** (`zipalign -c -v 4 app/build/outputs/apk/debug/app-debug.apk`):
-  - **Exit Code**: `0` (**PASS** — `Verification successful`)
+  - **Exit Code**: `0` (**PASS** — `Verification successful`, including `assets/webwrapper/classes.dex` and `assets/webwrapper/ic_launcher.png`)
 
 ---
 

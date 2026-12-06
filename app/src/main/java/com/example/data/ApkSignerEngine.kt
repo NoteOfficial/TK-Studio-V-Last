@@ -216,6 +216,39 @@ object ApkSignerEngine {
         }
     }
 
+    /**
+     * Loads or generates a persistent device-local EC-P256 debug keypair so on-device
+     * Auto Builds produce consistently signed, Android-installable APKs without blocking.
+     */
+    fun loadOrCreatePersistentDebugKeyPair(keysDir: File): Pair<KeyPair, String> {
+        keysDir.mkdirs()
+        val debugFile = File(keysDir, "tk_local_debug_ec.json")
+        if (debugFile.isFile) {
+            val loaded = runCatching {
+                val raw = debugFile.readText(StandardCharsets.UTF_8)
+                val privB64 = Regex(""""priv"\s*:\s*"([^"]+)"""").find(raw)?.groupValues?.get(1)
+                val pubB64 = Regex(""""pub"\s*:\s*"([^"]+)"""").find(raw)?.groupValues?.get(1)
+                if (!privB64.isNullOrBlank() && !pubB64.isNullOrBlank()) {
+                    val kf = KeyFactory.getInstance("EC")
+                    val priv = kf.generatePrivate(PKCS8EncodedKeySpec(KeyVaultCrypto.decodeBase64(privB64)))
+                    val pub = kf.generatePublic(X509EncodedKeySpec(KeyVaultCrypto.decodeBase64(pubB64)))
+                    val fp = MessageDigest.getInstance("SHA-256").digest(pub.encoded)
+                        .joinToString(":") { "%02X".format(it) }
+                    KeyPair(pub, priv) to fp
+                } else null
+            }.getOrNull()
+            if (loaded != null) return loaded
+        }
+
+        val kp = generateQuickDevKeyPair("EC")
+        val privB64 = KeyVaultCrypto.encodeBase64(kp.private.encoded)
+        val pubB64 = KeyVaultCrypto.encodeBase64(kp.public.encoded)
+        val fp = MessageDigest.getInstance("SHA-256").digest(kp.public.encoded)
+            .joinToString(":") { "%02X".format(it) }
+        debugFile.writeText("""{"alg":"EC","priv":"$privB64","pub":"$pubB64","fp":"$fp"}""", StandardCharsets.UTF_8)
+        return kp to fp
+    }
+
     // --- APK v2 Signing Block ---
     internal fun appendApkSignatureSchemeV2Block(
         zipBytes: ByteArray,

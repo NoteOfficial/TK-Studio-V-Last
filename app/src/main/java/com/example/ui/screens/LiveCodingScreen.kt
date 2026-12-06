@@ -57,7 +57,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -683,12 +682,12 @@ private fun CodeEditorPane(
         var fieldValue by remember(tab.absolutePath) {
             mutableStateOf(TextFieldValue(tab.content, TextRange(tab.content.length)))
         }
-        LaunchedEffect(tab.content) {
-            if (fieldValue.text != tab.content) {
-                val safeEnd = fieldValue.selection.end.coerceIn(0, tab.content.length)
-                val safeStart = fieldValue.selection.start.coerceIn(0, safeEnd)
-                fieldValue = TextFieldValue(tab.content, TextRange(safeStart, safeEnd))
-            }
+        var lastEmittedText by remember(tab.absolutePath) { mutableStateOf(tab.content) }
+        if (tab.content != lastEmittedText && tab.content != fieldValue.text) {
+            val safeEnd = fieldValue.selection.end.coerceIn(0, tab.content.length)
+            val safeStart = fieldValue.selection.start.coerceIn(0, safeEnd)
+            fieldValue = TextFieldValue(tab.content, TextRange(safeStart, safeEnd))
+            lastEmittedText = tab.content
         }
 
         val lineCount = remember(tab.content) { countNewlinesInRange(tab.content, tab.content.length) + 1 }
@@ -766,7 +765,10 @@ private fun CodeEditorPane(
                     } else incoming
                     val textChanged = nextVal.text != fieldValue.text
                     fieldValue = nextVal
-                    if (textChanged) onTextChange(nextVal.text)
+                    if (textChanged) {
+                        lastEmittedText = nextVal.text
+                        onTextChange(nextVal.text)
+                    }
                 },
                 textStyle = TextStyle(
                     fontFamily = JetBrainsMonoFontFamily,
@@ -795,11 +797,6 @@ private fun countNewlinesInRange(text: String, endExclusive: Int): Int {
 }
 
 private class SyntaxHighlightTransformation(private val palette: StudioPalette) : VisualTransformation {
-    private val keywords = Regex("\\b(const|let|var|function|return|if|else|for|while|class|import|package|fun|val|override|true|false|null|export|default)\\b")
-    private val tags = Regex("</?[A-Za-z0-9\\-]+|>")
-    private val strings = Regex("\"[^\"]*\"|'[^']*'|`[^`]*`")
-    private val comments = Regex("//.*|/\\*[\\s\\S]*?\\*/|<!--.*?-->")
-
     private var cachedRaw: String? = null
     private var cachedResult: TransformedText? = null
 
@@ -808,7 +805,7 @@ private class SyntaxHighlightTransformation(private val palette: StudioPalette) 
         if (raw == cachedRaw) {
             cachedResult?.let { return it }
         }
-        if (raw.length > 35_000) {
+        if (raw.length > 15_000) {
             val plain = TransformedText(text, OffsetMapping.Identity)
             cachedRaw = raw
             cachedResult = plain
@@ -816,16 +813,16 @@ private class SyntaxHighlightTransformation(private val palette: StudioPalette) 
         }
         val highlighted = buildAnnotatedString {
             append(raw)
-            keywords.findAll(raw).forEach { m ->
+            KEYWORDS_REGEX.findAll(raw).forEach { m ->
                 addStyle(SpanStyle(color = palette.violet, fontWeight = FontWeight.SemiBold), m.range.first, m.range.last + 1)
             }
-            tags.findAll(raw).forEach { m ->
+            TAGS_REGEX.findAll(raw).forEach { m ->
                 addStyle(SpanStyle(color = palette.cyan), m.range.first, m.range.last + 1)
             }
-            strings.findAll(raw).forEach { m ->
+            STRINGS_REGEX.findAll(raw).forEach { m ->
                 addStyle(SpanStyle(color = palette.success), m.range.first, m.range.last + 1)
             }
-            comments.findAll(raw).forEach { m ->
+            COMMENTS_REGEX.findAll(raw).forEach { m ->
                 addStyle(SpanStyle(color = palette.textSecondary.copy(alpha = 0.7f)), m.range.first, m.range.last + 1)
             }
         }
@@ -833,6 +830,13 @@ private class SyntaxHighlightTransformation(private val palette: StudioPalette) 
         cachedRaw = raw
         cachedResult = out
         return out
+    }
+
+    private companion object {
+        val KEYWORDS_REGEX = Regex("\\b(const|let|var|function|return|if|else|for|while|class|import|package|fun|val|override|true|false|null|export|default)\\b")
+        val TAGS_REGEX = Regex("</?[A-Za-z0-9\\-]+|>")
+        val STRINGS_REGEX = Regex("\"[^\"]*\"|'[^']*'|`[^`]*`")
+        val COMMENTS_REGEX = Regex("//.*|/\\*[\\s\\S]*?\\*/|<!--.*?-->")
     }
 }
 
@@ -919,8 +923,8 @@ private fun PreviewPane(
                 }
             }
         }
-        val entryContent = tabsMap[entryAbs] ?: remember(entryFileObj, revision) {
-            runCatching { entryFileObj.readText() }.getOrElse {
+        val entryContent = remember(revision, entryAbs, entryFileObj) {
+            tabsMap[entryAbs] ?: runCatching { entryFileObj.readText() }.getOrElse {
                 "<html><body><h3>No entry HTML found ($entryFile)</h3></body></html>"
             }
         }
@@ -1041,7 +1045,7 @@ private fun PreviewPane(
                 },
                 update = { webView ->
                     webViewRef = webView
-                    val tagKey = "$revision:${entryContent.hashCode()}:$safeMode:$enableJs:${projectRoot.absolutePath}"
+                    val tagKey = "$revision:$safeMode:$enableJs:$entryAbs"
                     if (webView.tag != tagKey) {
                         webView.tag = tagKey
                         webView.settings.javaScriptEnabled = enableJs

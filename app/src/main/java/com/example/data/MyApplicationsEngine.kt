@@ -114,6 +114,10 @@ object MyApplicationsEngine {
         if (signingAlias.isBlank() && recordedFingerprint.isBlank()) {
             return SigningContinuityState.UNSIGNED to "Built without a vault signing key; assign a release key before distributing upgrades."
         }
+        if (signingAlias == "TK Studio Debug Key") {
+            return SigningContinuityState.UNSIGNED to
+                "Signed with persistent TK Studio Debug Key (${recordedFingerprint.take(14)}...) for on-device install. Assign a Release Vault Key before public release."
+        }
         val activeKey = keysByAlias[signingAlias]
             ?: keysByAlias.values.firstOrNull { it.sha256Fingerprint == recordedFingerprint }
         return when {

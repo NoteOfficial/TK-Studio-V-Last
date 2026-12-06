@@ -396,7 +396,7 @@ fun HomeScreen(
                     zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
                 },
                 QuickActionSpec("Live Coding", "Split WebView", Icons.Rounded.Code, onClick = onNavigateLiveCoding),
-                QuickActionSpec("Quick Build", "Package & Hash", Icons.Rounded.PlayArrow) {
+                QuickActionSpec("Quick Build", "Build & Sign APK", Icons.Rounded.PlayArrow) {
                     if (state.projects.isEmpty()) {
                         preselectedType = ProjectType.WEB_APP
                         showNewProjectDialog = true

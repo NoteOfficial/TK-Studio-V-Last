@@ -1211,7 +1211,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             val proposal = buildEngine.buildAutoProposal(proj, cfg, tools)
             val dir = File(proj.directoryPath)
-            val webPrev = if (proj.type == ProjectType.WEB_APP || proj.type == ProjectType.WEB_TO_APK) {
+            val webPrev = if (proj.type == ProjectType.WEB_APP ||
+                proj.type == ProjectType.WEB_TO_APK ||
+                (proj.type == ProjectType.BLANK && proposal.canCompileBinaryApkLocally)
+            ) {
                 withContext(Dispatchers.IO) {
                     WebToApkWrapperEngine.inspectAndGeneratePreview(dir, proj, proposal.proposedConfig)
                 }
@@ -1382,6 +1385,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
                 val statusTag = when {
+                    record.success && record.artifactKind == "SIGNED_APK" -> "APK Built"
                     record.success && record.artifactKind == "WEB_TO_APK_WRAPPER_BUNDLE" -> "Web Wrapper Ready"
                     record.success -> "Source Verified"
                     else -> record.stage.label
@@ -1404,10 +1408,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         recoveryDrafts = dao.getAllRecoveryRecords()
                     )
                 }
-                val statusMsg = if (record.success) {
-                    "Verified ${record.artifactKind} (${record.durationMs}ms)"
-                } else {
-                    "Build ${record.stage.label}: ${record.errorCode ?: "Check logs"}"
+                val statusMsg = when {
+                    record.success && record.artifactKind == "SIGNED_APK" ->
+                        "Built Signed APK: ${File(record.outputPath.orEmpty()).name} (${record.durationMs}ms)"
+                    record.success -> "Verified ${record.artifactKind} (${record.durationMs}ms)"
+                    else -> "Build ${record.stage.label}: ${record.errorCode ?: "Check logs"}"
                 }
                 showMessage(statusMsg, isError = !record.success)
                 if (settings.value.notifyBuildComplete) {
@@ -1467,6 +1472,42 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         showMessage("Build cancelled")
+    }
+
+    fun saveArtifactToUri(sourceFile: File, destUri: Uri) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    require(sourceFile.exists() && sourceFile.isFile) { "Artifact file missing: ${sourceFile.name}" }
+                    getApplication<Application>().contentResolver.openOutputStream(destUri)?.use { out ->
+                        sourceFile.inputStream().use { input -> input.copyTo(out) }
+                    } ?: throw IllegalStateException("Cannot write to selected destination.")
+                }
+            }
+            res.onSuccess { showMessage("Saved ${sourceFile.name} to device storage") }
+                .onFailure { showMessage("Save failed: ${it.message}", isError = true) }
+        }
+    }
+
+    fun setupAndroidCiWorkflow(projectId: String) {
+        val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
+        viewModelScope.launch {
+            val branch = settings.value.githubBranch.ifBlank { "main" }
+            val yaml = withContext(Dispatchers.IO) {
+                WorkflowBuilderEngine.generateYaml(WorkflowBuilderEngine.WorkflowTemplate.ANDROID_GRADLE, branch)
+            }
+            WorkflowBuilderEngine.writeWorkflowSafely(
+                File(proj.directoryPath),
+                WorkflowBuilderEngine.WorkflowTemplate.ANDROID_GRADLE.fileName,
+                yaml
+            ).onSuccess {
+                refreshLocalGit(proj)
+                refreshProjectsOnly()
+                showMessage("Created .github/workflows/android-ci.yml for '${proj.name}'")
+            }.onFailure { err ->
+                showMessage("Workflow setup failed: ${err.message}", isError = true)
+            }
+        }
     }
 
     private suspend fun computeAndUpdateIncrementalCache(proj: ProjectMetadata): String = withContext(Dispatchers.IO) {
