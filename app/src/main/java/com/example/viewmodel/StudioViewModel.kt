@@ -1211,15 +1211,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             val proposal = buildEngine.buildAutoProposal(proj, cfg, tools)
             val dir = File(proj.directoryPath)
+            val hasHtml = withContext(Dispatchers.IO) {
+                WebToApkWrapperEngine.resolveHtmlEntryFile(dir, proj.entryFile) != null
+            }
             val webPrev = if (proj.type == ProjectType.WEB_APP ||
                 proj.type == ProjectType.WEB_TO_APK ||
-                (proj.type == ProjectType.BLANK && proposal.canCompileBinaryApkLocally)
+                (proj.type != ProjectType.ANDROID_KOTLIN && hasHtml)
             ) {
                 withContext(Dispatchers.IO) {
                     WebToApkWrapperEngine.inspectAndGeneratePreview(dir, proj, proposal.proposedConfig)
                 }
             } else null
-            val nativeRep = if (proj.type == ProjectType.ANDROID_KOTLIN) {
+            val nativeRep = if (webPrev == null) {
                 withContext(Dispatchers.IO) {
                     NativeCompatibilityAnalyzer.analyze(dir, proj, tools)
                 }
@@ -1486,6 +1489,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             res.onSuccess { showMessage("Saved ${sourceFile.name} to device storage") }
                 .onFailure { showMessage("Save failed: ${it.message}", isError = true) }
+        }
+    }
+
+    fun downloadApkToDownloads(
+        sourceFile: File,
+        onNeedsSafFallback: (() -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            apkRepo.downloadArtifactToPublicDownloads(sourceFile)
+                .onSuccess { (savedLabel, _) ->
+                    showMessage("Downloaded to $savedLabel")
+                    if (settings.value.notifyBuildComplete) {
+                        notificationManager.postTaskNotification(
+                            id = 1002,
+                            title = "APK Downloaded",
+                            message = "Saved ${sourceFile.name} to $savedLabel",
+                            deepLinkRoute = "build"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    if (err.message == "SAF_REQUIRED" && onNeedsSafFallback != null) {
+                        onNeedsSafFallback()
+                    } else {
+                        showMessage("Download failed: ${err.message}", isError = true)
+                    }
+                }
         }
     }
 

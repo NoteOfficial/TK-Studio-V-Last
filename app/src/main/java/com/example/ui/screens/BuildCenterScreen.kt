@@ -92,6 +92,7 @@ fun BuildCenterScreen(
     onCancelBuild: () -> Unit,
     onExportReport: (BuildRecord, BuildReportFormat) -> Unit,
     onSaveArtifactToUri: (File, Uri) -> Unit,
+    onDownloadArtifactToDownloads: (File, () -> Unit) -> Unit,
     onInspectApkFile: (File) -> Unit,
     onOpenToolchain: () -> Unit,
     onShowMessage: (String) -> Unit,
@@ -454,17 +455,20 @@ fun BuildCenterScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.Shield, contentDescription = null, tint = if (rep.isLocallyCompilable) p.success else p.warning)
                             Column {
-                                Text("Native Android Compatibility Report", style = MaterialTheme.typography.titleSmall, color = p.text)
+                                Text("Native Android & UI AST Compiler", style = MaterialTheme.typography.titleSmall, color = p.text)
                                 Text(
-                                    "${rep.issues.size} diagnostic(s) • Build Kotlin/Compose APKs via GitHub CI",
+                                    "${rep.issues.size} diagnostic(s) • On-device NativeApp DEX APK ready (CI optional for Gradle)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.textSecondary
                                 )
                             }
                         }
-                        StatusPill(if (rep.isLocallyCompilable) "CLI Ready" else "Compat Report", p.warning)
+                        StatusPill(
+                            text = if (rep.isLocallyCompilable) "APK Ready" else "Compat Report",
+                            color = if (rep.isLocallyCompilable) p.success else p.warning
+                        )
                     }
-                    if (!rep.isLocallyCompilable && selectedProj != null) {
+                    if (rep.hasGradleFiles && selectedProj != null) {
                         Spacer(Modifier.height(10.dp))
                         StudioSecondaryButton(
                             text = "Setup GitHub Actions APK Build",
@@ -694,9 +698,21 @@ fun BuildCenterScreen(
                                     },
                                     modifier = Modifier.testTag("build_install_apk_button")
                                 )
+                                SoftChip(
+                                    label = "Download APK",
+                                    selected = true,
+                                    icon = Icons.Rounded.Download,
+                                    onClick = {
+                                        onDownloadArtifactToDownloads(builtFile) {
+                                            pendingSaveFile = builtFile
+                                            saveApkLauncher.launch(builtFile.name)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("build_download_apk_button")
+                                )
                             }
                             SoftChip(
-                                label = if (isApk) "Save APK" else "Save ZIP",
+                                label = if (isApk) "Save As..." else "Save ZIP",
                                 selected = false,
                                 icon = Icons.Rounded.Download,
                                 onClick = {
@@ -799,7 +815,18 @@ fun BuildCenterScreen(
                             }
                         )
                         SoftChip(
-                            label = "Save APK",
+                            label = "Download APK",
+                            selected = false,
+                            icon = Icons.Rounded.Download,
+                            onClick = {
+                                onDownloadArtifactToDownloads(recFile) {
+                                    pendingSaveFile = recFile
+                                    saveApkLauncher.launch(recFile.name)
+                                }
+                            }
+                        )
+                        SoftChip(
+                            label = "Save As...",
                             selected = false,
                             icon = Icons.Rounded.Download,
                             onClick = {

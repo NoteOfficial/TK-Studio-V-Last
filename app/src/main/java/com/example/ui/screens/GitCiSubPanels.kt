@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Commit
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -525,6 +526,7 @@ fun LazyListScope.githubRemoteCiTabItems(
     onFetchRunLogs: (Long) -> Unit,
     onDownloadArtifact: (CiArtifactInfo) -> Unit,
     onInspectArtifactApk: (File) -> Unit,
+    onDownloadLocalArtifact: (File) -> Unit,
     onDeleteArtifact: (DownloadedArtifactRecord) -> Unit,
     onRequestReleaseDialog: () -> Unit
 ) {
@@ -778,6 +780,7 @@ fun LazyListScope.githubRemoteCiTabItems(
             DownloadedArtifactCard(
                 record = rec,
                 onInspectApk = onInspectArtifactApk,
+                onDownloadLocal = onDownloadLocalArtifact,
                 onDelete = { onDeleteArtifact(rec) }
             )
         }
@@ -788,6 +791,7 @@ fun LazyListScope.githubRemoteCiTabItems(
 private fun DownloadedArtifactCard(
     record: DownloadedArtifactRecord,
     onInspectApk: (File) -> Unit,
+    onDownloadLocal: (File) -> Unit,
     onDelete: () -> Unit
 ) {
     val p = StudioTheme.palette
@@ -797,8 +801,32 @@ private fun DownloadedArtifactCard(
         Text("${formatBytes(record.sizeBytes)} • SHA-256: ${record.sha256.take(16)}...", style = MaterialTheme.typography.labelSmall, color = p.cyan)
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            val targetFile = File(record.extractedApkPath ?: record.localPath)
+            if (targetFile.exists()) {
+                if (targetFile.extension.equals("apk", ignoreCase = true)) {
+                    StudioPrimaryButton(
+                        text = "Install APK",
+                        icon = Icons.Rounded.InstallMobile,
+                        onClick = {
+                            runCatching {
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", targetFile)
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri, "application/vnd.android.package-archive")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            }
+                        }
+                    )
+                }
+                StudioSecondaryButton(
+                    text = if (targetFile.extension.equals("apk", ignoreCase = true)) "Download APK" else "Save to Downloads",
+                    icon = Icons.Rounded.Download,
+                    onClick = { onDownloadLocal(targetFile) }
+                )
+            }
             record.extractedApkPath?.let { apkPath ->
-                StudioPrimaryButton(
+                StudioSecondaryButton(
                     text = "Inspect APK",
                     icon = Icons.Rounded.VerifiedUser,
                     onClick = { onInspectApk(File(apkPath)) }

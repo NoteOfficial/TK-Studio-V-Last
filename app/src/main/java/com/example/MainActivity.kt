@@ -496,6 +496,7 @@ fun TKStudioAppRoot(
                                         onAlignPrimaryApk = viewModel::alignPrimaryApk,
                                         onSignPrimaryApk = viewModel::signPrimaryApk,
                                         onSaveApkToUri = viewModel::saveArtifactToUri,
+                                        onDownloadApkToDownloads = viewModel::downloadApkToDownloads,
                                         onNavigateSigningWizard = { navController.navigate(StudioRoutes.ROUTE_SIGNING_WIZARD) },
                                         onNavigateBuildCenter = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) },
                                         onShowMessage = viewModel::showMessage
@@ -543,6 +544,7 @@ fun TKStudioAppRoot(
                                             navigateTab(StudioRoutes.ROUTE_APK_TOOL)
                                         },
                                         onSaveArtifactToUri = viewModel::saveArtifactToUri,
+                                        onDownloadArtifactToDownloads = viewModel::downloadApkToDownloads,
                                         onBackupProject = { proj ->
                                             viewModel.createBackupSnapshot(proj, "Pre-Upgrade Backup", null)
                                         },
@@ -598,6 +600,7 @@ fun TKStudioAppRoot(
                                         onCancelBuild = viewModel::cancelBuild,
                                         onExportReport = viewModel::exportBuildReport,
                                         onSaveArtifactToUri = viewModel::saveArtifactToUri,
+                                        onDownloadArtifactToDownloads = viewModel::downloadApkToDownloads,
                                         onInspectApkFile = { file ->
                                             viewModel.inspectApkFile(file, isSecondary = false)
                                             navigateTab(StudioRoutes.ROUTE_APK_TOOL)
@@ -658,6 +661,8 @@ fun TKStudioAppRoot(
                                             viewModel.inspectApkFile(apkFile, isSecondary = false)
                                             navigateTab(StudioRoutes.ROUTE_APK_TOOL)
                                         },
+                                        onSaveArtifactToUri = viewModel::saveArtifactToUri,
+                                        onDownloadArtifactToDownloads = viewModel::downloadApkToDownloads,
                                         onDeleteArtifact = viewModel::deleteDownloadedArtifact,
                                         onPublishRelease = viewModel::publishGitHubRelease,
                                         onTriggerWorkflow = viewModel::triggerWorkflow,

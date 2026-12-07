@@ -175,6 +175,26 @@ class ToolchainRepository(private val context: Context) {
                 license = "Android AOSP Metadata",
                 compat = "${AndroidSdkRegistryEngine.listFrameworkCoreClassesCount()} SDK & Policy Specs Active",
                 details = "Embedded API 24–36 permission catalog, Play Policy compliance flags, deprecation scanner, and ART framework class probe."
+            ),
+            BuiltInEngineSpec(
+                id = "nativeruntime_dex",
+                title = "NativeApp Runtime DEX (On-Device Runner)",
+                category = "Runtime DEX",
+                version = "Bundled DEX 035 • API 24+",
+                path = "assets/nativeruntime/classes.dex",
+                license = "TK Studio Runtime / Apache-2.0",
+                compat = "Pre-compiled NativeAppActivity DEX Active",
+                details = "Bundled pure Android-SDK UI runtime executing compiled Kotlin/Compose/XML UI AST APKs offline on any Android phone."
+            ),
+            BuiltInEngineSpec(
+                id = "kotlin_ui_ast",
+                title = "Kotlin & Compose UI AST Compiler",
+                category = "APK Compiler",
+                version = "Built-in AST -> NativeUI Compiler",
+                path = "com.example.data.KotlinUiAstCompilerEngine",
+                license = "Built-in Pure-Kotlin / Apache-2.0",
+                compat = "Compose/XML/Kotlin AST & Manifest Compiler Active",
+                details = "Extracts Compose Text, Button, Input, Switch, XML layouts, strings, and permissions directly into installable APKs."
             )
         )
 
@@ -372,6 +392,58 @@ class ToolchainRepository(private val context: Context) {
                     "PASS: API 24–${AndroidSdkRegistryEngine.TARGET_COMPILE_SDK} registry (${probed.size} ART classes + policy rules verified)"
                 } else {
                     "FAIL: Android SDK Registry check failed"
+                }
+            }
+            "nativeruntime_dex" -> {
+                val dexBytes = runCatching {
+                    context.assets.open("nativeruntime/classes.dex").use { it.readBytes() }
+                }.getOrNull()
+                if (dexBytes == null) {
+                    "FAIL: assets/nativeruntime/classes.dex missing"
+                } else {
+                    val info = DexToolkitEngine.inspectDexBytes(dexBytes)
+                    if (info.isValid && info.checksumValid && info.sha1Valid) {
+                        "PASS: NativeApp DEX ${info.dexVersion} verified (${info.classCount} classes, ${dexBytes.size} bytes)"
+                    } else {
+                        "FAIL: ${info.summaryNote}"
+                    }
+                }
+            }
+            "kotlin_ui_ast" -> {
+                val tmp = File(customToolsDir, "ast_probe_${System.currentTimeMillis()}").apply { mkdirs() }
+                try {
+                    File(tmp, "MainActivity.kt").writeText("""
+                        package com.tkofficial.probe
+                        import androidx.compose.material3.*
+                        @Composable
+                        fun ProbeScreen() {
+                            Text("Hello APK")
+                            OutlinedTextField(value = "", onValueChange = {}, label = { Text("Name") })
+                            Button(onClick = {}) { Text("Run") }
+                        }
+                    """.trimIndent())
+                    val proj = com.example.model.ProjectMetadata(
+                        id = "probe",
+                        name = "ProbeApp",
+                        directoryPath = tmp.absolutePath,
+                        type = com.example.model.ProjectType.ANDROID_KOTLIN,
+                        createdAt = 0L,
+                        updatedAt = 0L,
+                        sizeBytes = 0L,
+                        fileCount = 1,
+                        entryFile = "MainActivity.kt",
+                        packageId = "com.tkofficial.probe"
+                    )
+                    val res = KotlinUiAstCompilerEngine.compileProject(tmp, proj, com.example.model.BuildConfigSpec(appName = "ProbeApp", packageId = "com.tkofficial.probe"))
+                    val axml = Aapt2ResourceEngine.compileXmlToBinaryAxml(res.generatedApkManifestXml)
+                    val decoded = Aapt2ResourceEngine.decodeBinaryManifest(axml)
+                    if (res.nodes.size >= 3 && decoded?.activities?.contains("com.tkofficial.nativeruntime.NativeAppActivity") == true) {
+                        "PASS: Compiled ${res.nodes.size} UI AST node(s) + AXML (${axml.size}B) for NativeAppActivity"
+                    } else {
+                        "FAIL: AST compilation check returned ${res.nodes.size} node(s)"
+                    }
+                } finally {
+                    tmp.deleteRecursively()
                 }
             }
             else -> {

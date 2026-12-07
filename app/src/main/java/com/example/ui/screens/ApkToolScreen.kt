@@ -76,6 +76,7 @@ fun ApkToolScreen(
     onAlignPrimaryApk: () -> Unit,
     onSignPrimaryApk: (SigningKeyInfo?, String) -> Unit,
     onSaveApkToUri: (File, Uri) -> Unit,
+    onDownloadApkToDownloads: (File, () -> Unit) -> Unit,
     onNavigateSigningWizard: () -> Unit,
     onNavigateBuildCenter: () -> Unit,
     onShowMessage: (String, Boolean) -> Unit,
@@ -187,7 +188,20 @@ fun ApkToolScreen(
                         )
                         SoftChip(label = "Extract", selected = false, icon = Icons.Rounded.Unarchive, onClick = onExtractPrimaryApk)
                         SoftChip(
-                            label = "Save APK",
+                            label = "Download APK",
+                            selected = true,
+                            icon = Icons.Rounded.Download,
+                            onClick = {
+                                val src = File(report.filePath)
+                                onDownloadApkToDownloads(src) {
+                                    pendingSaveFile = src
+                                    saveApkLauncher.launch(src.name)
+                                }
+                            },
+                            modifier = Modifier.testTag("apk_download_button")
+                        )
+                        SoftChip(
+                            label = "Save As...",
                             selected = false,
                             icon = Icons.Rounded.Download,
                             onClick = {

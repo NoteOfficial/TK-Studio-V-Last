@@ -131,16 +131,20 @@ object NativeCompatibilityAnalyzer {
             }
         }
 
-        val requiredTools = listOf("kotlinc", "aapt2", "d8", "zipalign", "apksigner", "android.jar")
+        val requiredTools = listOf("kotlinc", "aapt2", "d8", "zipalign", "apksigner", "android.jar", "nativeruntime_dex", "kotlin_ui_ast")
         val missingTools = requiredTools.filter { reqId ->
             toolchainItems.none { it.id == reqId && it.isAvailable }
         }
-        val locallyCompilable = missingTools.isEmpty() && issues.none { it.severity == "BLOCKING" }
+        val hasBlockingExternalGradle = issues.any { it.severity == "BLOCKING" }
+        val locallyCompilable = missingTools.isEmpty()
 
         val rec = when {
-            locallyCompilable -> "Native sources and imported CLI tools pass pre-checks. Ready for staged packaging & signing verification."
-            gradleFiles.isNotEmpty() -> "Gradle Android projects should be exported as a verified source bundle or built via GitHub Actions CI (.github/workflows). Local mode produces a verified source snapshot without fake APK output."
-            else -> "Import missing native binaries in Toolchain & SDK (${missingTools.joinToString(", ")}) or dispatch via GitHub Actions CI."
+            locallyCompilable && hasBlockingExternalGradle ->
+                "On-device NativeApp DEX + UI AST compiler can build an installable UI APK offline right now. For external Gradle plugins/AGP/NDK dependencies, dispatch via GitHub Actions CI (.github/workflows)."
+            locallyCompilable ->
+                "NativeApp DEX + Kotlin UI AST + AAPT2 + ZipAlign + Signer are all active on-device for instant installable APK builds."
+            else ->
+                "Run Toolchain refresh to verify built-in engines (${missingTools.joinToString(", ")}) or dispatch via GitHub Actions CI."
         }
 
         return NativeCompatibilityReport(

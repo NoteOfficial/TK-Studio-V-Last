@@ -16,13 +16,40 @@ object WebToApkWrapperEngine {
         RegexOption.IGNORE_CASE
     )
 
+    fun resolveHtmlEntryFile(projectDir: File, preferredEntry: String = "index.html"): File? {
+        val candidates = listOf(
+            File(projectDir, preferredEntry.ifBlank { "index.html" }),
+            File(projectDir, "index.html"),
+            File(projectDir, "www/index.html"),
+            File(projectDir, "dist/index.html"),
+            File(projectDir, "public/index.html"),
+            File(projectDir, "src/index.html"),
+            File(projectDir, "build/index.html")
+        )
+        candidates.firstOrNull { f ->
+            f.isFile && (f.extension.equals("html", true) || f.extension.equals("htm", true))
+        }?.let { return it }
+
+        return projectDir.walkTopDown()
+            .filter {
+                it.isFile &&
+                    !it.absolutePath.contains("${File.separator}.tkstudio_git") &&
+                    !it.absolutePath.contains("${File.separator}builds") &&
+                    !it.absolutePath.contains("${File.separator}node_modules") &&
+                    (it.extension.equals("html", true) || it.extension.equals("htm", true))
+            }
+            .sortedBy { it.relativeTo(projectDir).path.count { ch -> ch == '/' || ch == File.separatorChar } }
+            .firstOrNull()
+    }
+
     fun inspectAndGeneratePreview(
         projectDir: File,
         project: ProjectMetadata,
         config: BuildConfigSpec,
         approvedPermissions: List<String> = emptyList()
     ): WebWrapperPreview {
-        val entryFile = File(projectDir, project.entryFile.ifBlank { "index.html" })
+        val resolvedEntry = resolveHtmlEntryFile(projectDir, project.entryFile)
+        val entryFile = resolvedEntry ?: File(projectDir, project.entryFile.ifBlank { "index.html" })
         val htmlText = if (entryFile.exists()) runCatching { entryFile.readText() }.getOrDefault("") else ""
 
         val assetRefs = mutableListOf<String>()
@@ -63,7 +90,9 @@ object WebToApkWrapperEngine {
         }
 
         val effectivePermissions = (approvedPermissions.ifEmpty { suggestedPerms.toList() }).distinct().sorted()
-        val entryRel = project.entryFile.ifBlank { "index.html" }
+        val entryRel = runCatching {
+            entryFile.relativeTo(projectDir).path.replace(File.separatorChar, '/')
+        }.getOrDefault(project.entryFile.ifBlank { "index.html" })
         val generatedKotlin = generateWrapperMainActivityKotlin(config, entryRel)
         val generatedManifest = generateWrapperManifestXml(config, effectivePermissions)
         val configJson = generateWrapperConfigJson(config, effectivePermissions, entryRel)

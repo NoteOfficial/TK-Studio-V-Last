@@ -458,6 +458,53 @@ class ApkToolRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Directly downloads/saves a built APK or archive into public `Downloads/TK Studio/` using
+     * Android's zero-permission MediaStore Downloads API on Android 10+ (API 29+).
+     * On API 24–28 where scoped MediaStore.Downloads is unavailable, returns a clear
+     * SafFallbackRequired failure so the UI launches Android's SAF CreateDocument picker cleanly.
+     */
+    suspend fun downloadArtifactToPublicDownloads(sourceFile: File): Result<Pair<String, Uri?>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                require(sourceFile.exists() && sourceFile.isFile) {
+                    "Artifact not found: ${sourceFile.name}"
+                }
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    throw IllegalStateException("SAF_REQUIRED")
+                }
+                val isApk = sourceFile.extension.equals("apk", ignoreCase = true)
+                val mimeType = if (isApk) "application/vnd.android.package-archive" else "application/zip"
+                val uniqueName = sourceFile.name
+                val resolver = context.contentResolver
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, uniqueName)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    put(
+                        android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                        android.os.Environment.DIRECTORY_DOWNLOADS + "/TK Studio"
+                    )
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val collection = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                val itemUri = resolver.insert(collection, values)
+                    ?: throw IllegalStateException("MediaStore could not create Downloads/TK Studio/$uniqueName")
+                try {
+                    resolver.openOutputStream(itemUri)?.use { out ->
+                        FileInputStream(sourceFile).use { input -> input.copyTo(out) }
+                    } ?: throw IllegalStateException("Could not open Downloads output stream")
+                    val doneValues = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                    }
+                    resolver.update(itemUri, doneValues, null, null)
+                } catch (e: Throwable) {
+                    runCatching { resolver.delete(itemUri, null, null) }
+                    throw e
+                }
+                "Downloads/TK Studio/$uniqueName" to itemUri
+            }
+        }
+
     private data class DigestTriplet(val sha256: String, val sha1: String, val md5: String)
 
     private fun computeFileHashes(file: File): DigestTriplet {

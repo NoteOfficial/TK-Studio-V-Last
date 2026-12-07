@@ -81,16 +81,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.KotlinUiAstCompilerEngine
 import com.example.model.AppSettingsState
+import com.example.model.BuildConfigSpec
 import com.example.model.LiveCodingLayoutMode
 import com.example.model.OpenEditorTab
 import com.example.model.PreviewViewport
+import com.example.model.ProjectMetadata
 import com.example.model.ProjectType
 import com.example.model.WorkspaceNode
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftChip
 import com.example.ui.components.SoftSlider
+import com.example.ui.components.SoftSwitch
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioDialog
 import com.example.ui.components.StudioPrimaryButton
@@ -882,26 +886,126 @@ private fun PreviewPane(
         Spacer(Modifier.height(8.dp))
 
         if (projectType == ProjectType.ANDROID_KOTLIN) {
+            val rootDir = remember(projectDirPath) { File(projectDirPath) }
+            val compilePreview = remember(revision, projectDirPath, openTabs.size) {
+                val syntheticMeta = ProjectMetadata(
+                    id = "preview",
+                    name = rootDir.name.ifBlank { "Native App" },
+                    directoryPath = rootDir.absolutePath,
+                    type = ProjectType.ANDROID_KOTLIN,
+                    createdAt = 0L,
+                    updatedAt = 0L,
+                    sizeBytes = 0L,
+                    fileCount = 0,
+                    entryFile = entryFile
+                )
+                KotlinUiAstCompilerEngine.compileProject(rootDir, syntheticMeta, BuildConfigSpec())
+            }
+            var previewBanner by remember(revision, projectDirPath) {
+                mutableStateOf("Interactive NativeApp UI AST Preview • Tap widgets below")
+            }
+            var switchStates by remember(revision, projectDirPath) {
+                mutableStateOf<Map<Int, Boolean>>(emptyMap())
+            }
+            var inputStates by remember(revision, projectDirPath) {
+                mutableStateOf<Map<Int, String>>(emptyMap())
+            }
+
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StatusPill("Native Kotlin/Compose Project", p.warning)
-                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusPill(
+                        text = "Native UI AST • ${compilePreview.nodes.size} widgets",
+                        color = if (compilePreview.syntaxErrors.isEmpty()) p.success else p.warning
+                    )
+                    Text(
+                        "${compilePreview.declaredSymbols.size} symbols",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = p.cyan
+                    )
+                }
+
+                if (compilePreview.syntaxErrors.isNotEmpty()) {
+                    Text(
+                        "Syntax Note: ${compilePreview.syntaxErrors.first()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = p.warning
+                    )
+                }
+
                 Text(
-                    "On-device WebView renders HTML/CSS/JS bundles. Native Jetpack Compose UI requires Android host compilation (AAPT2 + Kotlinc/D8) via GitHub CI or Build Center.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = p.textSecondary
+                    previewBanner,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.cyan
                 )
-                Spacer(Modifier.height(12.dp))
-                StudioPrimaryButton(
-                    text = "Open Build Center",
+
+                compilePreview.nodes.forEachIndexed { idx, node ->
+                    when (node.kind) {
+                        "section" -> Text(
+                            node.text,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = p.cyan
+                        )
+                        "heading" -> Text(
+                            node.text,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = p.text
+                        )
+                        "text" -> Text(
+                            node.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.textSecondary
+                        )
+                        "input" -> OutlinedTextField(
+                            value = inputStates[idx] ?: "",
+                            onValueChange = { v -> inputStates = inputStates + (idx to v) },
+                            label = { Text(node.text) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        "switch" -> Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(node.text, style = MaterialTheme.typography.bodySmall, color = p.text)
+                            SoftSwitch(
+                                checked = switchStates[idx] ?: false,
+                                onCheckedChange = { checked ->
+                                    switchStates = switchStates + (idx to checked)
+                                    previewBanner = "${node.text}: ${if (checked) "ON" else "OFF"}"
+                                    onConsoleLog("INFO", previewBanner, "NativeAST")
+                                }
+                            )
+                        }
+                        "button" -> StudioPrimaryButton(
+                            text = node.text,
+                            onClick = {
+                                val msg = node.detail.ifBlank { "${node.text} executed on NativeApp runtime" }
+                                previewBanner = msg
+                                onConsoleLog("INFO", "Preview Action: $msg", "NativeAST")
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                StudioSecondaryButton(
+                    text = "Build Installable APK",
                     icon = Icons.Rounded.Build,
-                    onClick = onNavigateBuildCenter
+                    onClick = onNavigateBuildCenter,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
             return@GlassCard

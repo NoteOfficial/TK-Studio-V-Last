@@ -169,7 +169,7 @@ fun NativeCompatDialog(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             StatusPill(
-                text = if (report.isLocallyCompilable) "CLI Tools Present" else "Verified Source / CI Mode Only",
+                text = if (report.isLocallyCompilable) "On-Device APK Ready" else "GitHub CI Recommended",
                 color = if (report.isLocallyCompilable) p.success else p.warning
             )
             Text(report.recommendation, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)

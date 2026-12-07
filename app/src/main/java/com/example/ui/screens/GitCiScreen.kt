@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -81,6 +84,8 @@ fun GitCiScreen(
     onFetchRunLogs: (Long) -> Unit,
     onDownloadArtifact: (CiArtifactInfo) -> Unit,
     onInspectArtifactApk: (File) -> Unit,
+    onSaveArtifactToUri: (File, Uri) -> Unit,
+    onDownloadArtifactToDownloads: (File, () -> Unit) -> Unit,
     onDeleteArtifact: (DownloadedArtifactRecord) -> Unit,
     onPublishRelease: (String, String, String, Boolean, String?) -> Unit,
     onTriggerWorkflow: (Long) -> Unit,
@@ -90,6 +95,22 @@ fun GitCiScreen(
 ) {
     val p = StudioTheme.palette
     BackHandler { onBack() }
+
+    var pendingSaveFile by remember { mutableStateOf<File?>(null) }
+    val saveApkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { destUri ->
+        val src = pendingSaveFile
+        pendingSaveFile = null
+        if (destUri != null && src != null) onSaveArtifactToUri(src, destUri)
+    }
+    val saveZipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { destUri ->
+        val src = pendingSaveFile
+        pendingSaveFile = null
+        if (destUri != null && src != null) onSaveArtifactToUri(src, destUri)
+    }
 
     var activeTab by remember { mutableIntStateOf(0) }
     var selectedProjId by remember(state.projects) { mutableStateOf(state.projects.firstOrNull()?.id) }
@@ -216,6 +237,16 @@ fun GitCiScreen(
                 onFetchRunLogs = onFetchRunLogs,
                 onDownloadArtifact = onDownloadArtifact,
                 onInspectArtifactApk = onInspectArtifactApk,
+                onDownloadLocalArtifact = { file ->
+                    onDownloadArtifactToDownloads(file) {
+                        pendingSaveFile = file
+                        if (file.extension.equals("apk", ignoreCase = true)) {
+                            saveApkLauncher.launch(file.name)
+                        } else {
+                            saveZipLauncher.launch(file.name)
+                        }
+                    }
+                },
                 onDeleteArtifact = onDeleteArtifact,
                 onRequestReleaseDialog = { showReleaseDialog = true }
             )

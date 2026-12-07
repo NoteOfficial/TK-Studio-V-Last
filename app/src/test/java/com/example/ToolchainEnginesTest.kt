@@ -6,11 +6,14 @@ import com.example.data.ApkSignerEngine
 import com.example.data.ApkToolRepository
 import com.example.data.DexToolkitEngine
 import com.example.data.KotlinSourceAnalyzerEngine
+import com.example.data.KotlinUiAstCompilerEngine
 import com.example.data.UtilityToolsEngine
 import com.example.data.WebToApkWrapperEngine
 import com.example.data.ZipAlignEngine
 import com.example.model.AppSettingsState
 import com.example.model.BuildConfigSpec
+import com.example.model.ProjectMetadata
+import com.example.model.ProjectType
 import com.example.ui.theme.ThemeBrightnessMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -422,5 +425,157 @@ class ToolchainEnginesTest {
         val themesXml = File(res, "values/themes.xml").readText()
         assertTrue(themesXml.contains("android:Theme.DeviceDefault.NoActionBar"))
         assertFalse(themesXml.contains("DeviceDefault.Light"))
+    }
+
+    @Test
+    fun nativeUiAstCompilerAndNativeRuntimeDexBuildRealApk() {
+        var cursor: File? = File(".").canonicalFile
+        var assetsRoot: File? = null
+        while (cursor != null) {
+            val candidate = File(cursor, "app/src/main/assets")
+            if (candidate.isDirectory) {
+                assetsRoot = candidate
+                break
+            }
+            cursor = cursor.parentFile
+        }
+        assertNotNull("Expected app/src/main/assets directory", assetsRoot)
+        val nativeDexBytes = File(assetsRoot, "nativeruntime/classes.dex").readBytes()
+        val iconBytes = File(assetsRoot, "webwrapper/ic_launcher.png").readBytes()
+        val dexInfo = DexToolkitEngine.inspectDexBytes(nativeDexBytes)
+        assertTrue("Expected valid NativeApp DEX", dexInfo.isValid)
+        assertTrue("Expected NativeApp methods in DEX", dexInfo.methodCount > 5)
+
+        val dir = createTempDirectory("tk_native_ast_apk").toFile()
+        try {
+            // 1. Kotlin/Compose + Manifest project compiles into interactive UI AST + real APK
+            val ktDir = File(dir, "kotlin_proj").apply { mkdirs() }
+            File(ktDir, "AndroidManifest.xml").writeText(
+                """
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.tkofficial.vipdemo">
+                    <uses-permission android:name="android.permission.CAMERA"/>
+                </manifest>
+                """.trimIndent()
+            )
+            File(ktDir, "MainActivity.kt").writeText(
+                """
+                package com.tkofficial.vipdemo
+                import android.widget.Toast
+                fun HomeScreen() {
+                    Text("VIP Store Dashboard")
+                    OutlinedTextField(value = "", onValueChange = {}, label = { Text("Search SKU") })
+                    Switch(checked = true, onCheckedChange = {})
+                    Button(onClick = { Toast.makeText(ctx, "Order Placed", Toast.LENGTH_SHORT).show() }) {
+                        Text("Place Order")
+                    }
+                }
+                """.trimIndent()
+            )
+            val ktMeta = ProjectMetadata(
+                id = "nat1",
+                name = "VipDemo",
+                directoryPath = ktDir.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 256L,
+                fileCount = 2,
+                entryFile = "MainActivity.kt",
+                packageId = "com.tkofficial.vipdemo"
+            )
+            val cfg = BuildConfigSpec(
+                appName = "Vip Store App",
+                packageId = "com.tkofficial.vipdemo",
+                versionName = "1.2.0",
+                versionCode = 12
+            )
+            val compileRes = KotlinUiAstCompilerEngine.compileProject(ktDir, ktMeta, cfg)
+            assertTrue(compileRes.syntaxErrors.isEmpty())
+            assertTrue(compileRes.declaredSymbols.contains("HomeScreen"))
+            assertTrue(compileRes.nodes.any { it.kind == "button" && it.text == "Place Order" })
+            assertTrue(compileRes.nodes.any { it.kind == "input" })
+            assertTrue(compileRes.nodes.any { it.kind == "switch" })
+            assertTrue(compileRes.suggestedPermissions.contains("android.permission.CAMERA"))
+
+            val axmlBytes = Aapt2ResourceEngine.compileXmlToBinaryAxml(compileRes.generatedApkManifestXml)
+            val arscBytes = Aapt2ResourceEngine.buildMinimalResourcesArsc(compileRes.effectivePackageId, compileRes.effectiveAppName)
+            val uiJsonBytes = compileRes.configJson.toByteArray(StandardCharsets.UTF_8)
+
+            val unsignedApk = File(dir, "native_unsigned.apk")
+            ZipOutputStream(FileOutputStream(unsignedApk)).use { zos ->
+                zos.putNextEntry(ZipEntry("AndroidManifest.xml").apply { method = ZipEntry.DEFLATED })
+                zos.write(axmlBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("resources.arsc").apply {
+                    method = ZipEntry.STORED
+                    size = arscBytes.size.toLong()
+                    compressedSize = arscBytes.size.toLong()
+                    crc = CRC32().apply { update(arscBytes) }.value
+                })
+                zos.write(arscBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("res/mipmap-xxxhdpi-v4/ic_launcher.png").apply {
+                    method = ZipEntry.STORED
+                    size = iconBytes.size.toLong()
+                    compressedSize = iconBytes.size.toLong()
+                    crc = CRC32().apply { update(iconBytes) }.value
+                })
+                zos.write(iconBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("classes.dex").apply { method = ZipEntry.DEFLATED })
+                zos.write(nativeDexBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("assets/tk_native_ui.json").apply { method = ZipEntry.DEFLATED })
+                zos.write(uiJsonBytes)
+                zos.closeEntry()
+            }
+
+            val kp = ApkSignerEngine.generateQuickDevKeyPair("EC")
+            val signedApk = File(dir, "native_signed.apk")
+            val signSummary = ApkSignerEngine.signApk(unsignedApk, signedApk, kp.private, kp.public).getOrThrow()
+            assertTrue(signSummary.isZipAligned)
+
+            val sdkBuildTools = File("/opt/android/sdk/build-tools/36.0.0")
+            if (sdkBuildTools.isDirectory) {
+                fun execTool(vararg cmd: String): Pair<Int, String> {
+                    val proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+                    val out = proc.inputStream.bufferedReader().readText()
+                    val code = proc.waitFor()
+                    return code to out
+                }
+                val (aaptCode, aaptOut) = execTool(
+                    File(sdkBuildTools, "aapt2").absolutePath,
+                    "dump", "badging", signedApk.absolutePath
+                )
+                assertEquals("aapt2 dump badging failed:\n$aaptOut", 0, aaptCode)
+                assertTrue("Expected package in aapt2 output:\n$aaptOut", aaptOut.contains("name='com.tkofficial.vipdemo'"))
+                assertTrue("Expected NativeAppActivity in aapt2 output:\n$aaptOut", aaptOut.contains("com.tkofficial.nativeruntime.NativeAppActivity"))
+
+                val (sigCode, sigOut) = execTool(
+                    File(sdkBuildTools, "apksigner").absolutePath,
+                    "verify", "--min-sdk-version", "21", "--verbose", signedApk.absolutePath
+                )
+                assertEquals("apksigner verify failed:\n$sigOut", 0, sigCode)
+            }
+
+            // 2. Blank workspace fallback also builds real UI AST nodes & finds nested HTML when present
+            val blankDir = File(dir, "blank_proj").apply { mkdirs() }
+            File(blankDir, "README.md").writeText("Store workspace documentation")
+            val blankMeta = ktMeta.copy(id = "blank1", name = "TKS_tore_app", directoryPath = blankDir.absolutePath, type = ProjectType.BLANK, entryFile = "README.md")
+            val blankCompile = KotlinUiAstCompilerEngine.compileProject(blankDir, blankMeta, cfg.copy(packageId = "com.tkofficial.blankapp"))
+            assertTrue("Expected structured fallback UI nodes for blank workspace", blankCompile.nodes.any { it.kind == "button" })
+
+            val nestedHtmlDir = File(dir, "nested_html/subsite").apply { mkdirs() }
+            File(nestedHtmlDir, "home.html").writeText("<html><body><h1>Nested</h1></body></html>")
+            val resolvedHtml = WebToApkWrapperEngine.resolveHtmlEntryFile(File(dir, "nested_html"), "main.txt")
+            assertNotNull("Expected recursive nested HTML entry resolution", resolvedHtml)
+            assertEquals("subsite/home.html", resolvedHtml!!.relativeTo(File(dir, "nested_html")).path.replace(File.separatorChar, '/'))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

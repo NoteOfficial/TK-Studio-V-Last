@@ -688,22 +688,43 @@ class ProjectWorkspaceRepository(private val context: Context) {
     }
 
     private fun detectProjectType(dir: File): ProjectType {
+        val files = dir.walkTopDown()
+            .filter { it.isFile && !it.absolutePath.contains("${File.separator}.tkstudio_git") && !it.absolutePath.contains("${File.separator}node_modules") }
+            .toList()
+        val hasAppConfig = files.any { it.name.equals("app.config.json", true) }
+        val hasHtml = files.any { it.extension.equals("html", true) || it.extension.equals("htm", true) }
+        val hasNative = files.any {
+            it.name == "AndroidManifest.xml" ||
+                it.extension.equals("kt", true) ||
+                it.extension.equals("java", true) ||
+                it.name.endsWith(".gradle", true) ||
+                it.name.endsWith(".gradle.kts", true)
+        }
         return when {
-            File(dir, "www/index.html").exists() && File(dir, "app.config.json").exists() -> ProjectType.WEB_TO_APK
-            File(dir, "AndroidManifest.xml").exists() || dir.walkTopDown().any { it.extension == "kt" } -> ProjectType.ANDROID_KOTLIN
-            File(dir, "index.html").exists() || dir.walkTopDown().any { it.extension == "html" } -> ProjectType.WEB_APP
+            hasAppConfig && hasHtml -> ProjectType.WEB_TO_APK
+            hasNative -> ProjectType.ANDROID_KOTLIN
+            hasHtml -> ProjectType.WEB_APP
             else -> ProjectType.BLANK
         }
     }
 
     private fun findPrimaryEntryFile(dir: File, type: ProjectType): String {
         val preferred = when (type) {
-            ProjectType.WEB_TO_APK -> "www/index.html"
-            ProjectType.WEB_APP -> "index.html"
-            ProjectType.ANDROID_KOTLIN -> "MainActivity.kt"
+            ProjectType.WEB_TO_APK -> WebToApkWrapperEngine.resolveHtmlEntryFile(dir, "www/index.html")
+                ?.relativeTo(dir)?.path?.replace(File.separatorChar, '/') ?: "www/index.html"
+            ProjectType.WEB_APP -> WebToApkWrapperEngine.resolveHtmlEntryFile(dir, "index.html")
+                ?.relativeTo(dir)?.path?.replace(File.separatorChar, '/') ?: "index.html"
+            ProjectType.ANDROID_KOTLIN -> "app/src/main/java/MainActivity.kt"
             ProjectType.BLANK -> "README.md"
         }
         if (File(dir, preferred).exists()) return preferred
+        if (type == ProjectType.ANDROID_KOTLIN) {
+            val ktOrJava = dir.walkTopDown()
+                .filter { it.isFile && !it.absolutePath.contains("${File.separator}.tkstudio_git") && (it.extension.equals("kt", true) || it.extension.equals("java", true)) }
+                .sortedBy { if (it.name.contains("Main", true)) 0 else 1 }
+                .firstOrNull()
+            if (ktOrJava != null) return ktOrJava.relativeTo(dir).path.replace(File.separatorChar, '/')
+        }
         return dir.walkTopDown()
             .firstOrNull { it.isFile && !it.absolutePath.contains("${File.separator}.tkstudio_git") }
             ?.relativeTo(dir)?.path?.replace(File.separatorChar, '/') ?: preferred

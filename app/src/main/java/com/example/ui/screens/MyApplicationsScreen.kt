@@ -77,6 +77,7 @@ fun MyApplicationsScreen(
     onPrepareRebuild: (MyApplicationRecord) -> Unit,
     onCompareApkFile: (File) -> Unit,
     onSaveArtifactToUri: (File, Uri) -> Unit,
+    onDownloadArtifactToDownloads: (File, () -> Unit) -> Unit,
     onBackupProject: (ProjectMetadata) -> Unit,
     onOpenBuildHistory: () -> Unit,
     onNavigateBuildCenter: () -> Unit,
@@ -304,8 +305,21 @@ fun MyApplicationsScreen(
                                     }
                                 )
                             }
+                            if (isApkArtifact) {
+                                SoftChip(
+                                    label = "Download APK",
+                                    selected = true,
+                                    icon = Icons.Rounded.Download,
+                                    onClick = {
+                                        onDownloadArtifactToDownloads(artifactFile) {
+                                            pendingSaveFile = artifactFile
+                                            saveApkLauncher.launch(artifactFile.name)
+                                        }
+                                    }
+                                )
+                            }
                             SoftChip(
-                                label = if (isApkArtifact) "Save APK" else "Save ZIP",
+                                label = if (isApkArtifact) "Save As..." else "Save ZIP",
                                 selected = false,
                                 icon = Icons.Rounded.Download,
                                 onClick = {
