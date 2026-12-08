@@ -161,21 +161,15 @@ fun SecurityDiagnosticsScreen(
             }
         }
 
-        // Secret Scan False-Positive Notice + Redaction Preview
+        // Redaction Preview
         item {
             val sampleRedacted = remember {
                 StudioEventLogger.redact("Authorization: Bearer ghp_exampleToken1234567890abcd password=demoPass")
             }
             GlassCard(contentPadding = PaddingValues(14.dp)) {
-                Text("Secret Scanner & Log Redaction Policy", style = MaterialTheme.typography.titleSmall, color = p.cyan)
+                Text("Log Redaction Active", style = MaterialTheme.typography.titleSmall, color = p.cyan)
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    "Regex secret scanning checks source files, .env files, and .github/workflows/*.yml. Pattern matches may include false positives (example placeholders or test strings); review diffs before applying repairs.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = p.textSecondary
-                )
-                Spacer(Modifier.height(6.dp))
-                Text("Redaction Sample: $sampleRedacted", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.success)
+                Text("Sample: $sampleRedacted", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.success)
             }
         }
 

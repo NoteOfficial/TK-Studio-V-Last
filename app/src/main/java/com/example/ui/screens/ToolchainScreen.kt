@@ -70,7 +70,7 @@ fun ToolchainScreen(
                     StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack)
                     Column {
                         Text("Toolchain & Environment", style = MaterialTheme.typography.headlineSmall, color = p.text)
-                        Text("Honest SDK inventory, ABI, licenses & self-tests", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text("SDK Runtime, ABI & Self-Tests", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                 }
                 StudioIconButton(icon = Icons.Rounded.Refresh, contentDescription = "Rescan toolchain", onClick = onRefresh)
@@ -156,13 +156,9 @@ fun ToolchainScreen(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Engine:  ${tool.path}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
-                Text("ABI:     ${tool.abi} • Sandbox: ${if (tool.executable) "Play-Safe Active" else "Restricted"}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
-                Text("License: ${tool.licenseInfo}", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
-                Text("Compat:  ${tool.compatibilityNote}", style = MaterialTheme.typography.labelSmall, color = if (tool.isAvailable) p.success else p.warning)
-                Text("Hash:    ${tool.sha256.take(28)}...", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
-                Spacer(Modifier.height(4.dp))
-                Text(tool.details, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text("Engine: ${tool.path}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
+                Text("ABI: ${tool.abi} • ${tool.licenseInfo}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
+                Text("SHA-256: ${tool.sha256.take(24)}...", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
                 if (tool.missingGuidance.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text("Setup: ${tool.missingGuidance}", style = MaterialTheme.typography.bodySmall, color = p.warning)

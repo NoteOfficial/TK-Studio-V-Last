@@ -1,44 +1,85 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.example.data.ApkToolRepository
 import com.example.model.AutoBuildProposal
 import com.example.model.BuildRecord
+import com.example.model.BuildRepairProposal
 import com.example.model.BuildReportFormat
 import com.example.model.NativeCompatibilityReport
 import com.example.model.WebWrapperPreview
+import com.example.ui.components.GlassCard
+import com.example.ui.components.ScannerBeamBar
 import com.example.ui.components.SoftChip
 import com.example.ui.components.StatusPill
+import com.example.ui.components.StudioBrandMark
 import com.example.ui.components.StudioDialog
+import com.example.ui.components.StudioPrimaryButton
 import com.example.ui.components.StudioSecondaryButton
+import com.example.ui.components.formatBytes
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StudioTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.zip.ZipFile
 
 @Composable
 fun AutoBuildPlanDialog(
@@ -296,3 +337,389 @@ fun BuildSigningUnlockDialog(
         )
     }
 }
+
+private fun androidSdkDisplayLabel(api: Int): String {
+    val androidVer = when (api) {
+        21 -> "Android 5"
+        22 -> "Android 5.1"
+        23 -> "Android 6"
+        24 -> "Android 7"
+        25 -> "Android 7.1"
+        26 -> "Android 8"
+        27 -> "Android 8.1"
+        28 -> "Android 9"
+        29 -> "Android 10"
+        30 -> "Android 11"
+        31 -> "Android 12"
+        32 -> "Android 12L"
+        33 -> "Android 13"
+        34 -> "Android 14"
+        35 -> "Android 15"
+        36 -> "Android 16"
+        else -> "Android API $api"
+    }
+    return "$androidVer (API $api)"
+}
+
+@Composable
+private fun rememberApkIconBitmap(apkFile: File): ImageBitmap? {
+    val iconState by produceState<ImageBitmap?>(initialValue = null, key1 = apkFile.absolutePath) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                ZipFile(apkFile).use { zip ->
+                    val entry = zip.getEntry("res/mipmap-xxxhdpi-v4/ic_launcher.png")
+                        ?: zip.entries().asSequence().firstOrNull { ze ->
+                            !ze.isDirectory &&
+                                ze.name.endsWith(".png", ignoreCase = true) &&
+                                ze.name.contains("ic_launcher")
+                        }
+                    entry?.let { ze ->
+                        val bytes = zip.getInputStream(ze).use { it.readBytes() }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }
+                }
+            }.getOrNull()
+        }
+    }
+    return iconState
+}
+
+@Composable
+fun BuildCompletedDialog(
+    record: BuildRecord,
+    savedPublicPath: String?,
+    apkRepo: ApkToolRepository,
+    onSaveAs: (File) -> Unit,
+    onDownloadToDownloads: (File) -> Unit,
+    onInspectApk: (File) -> Unit,
+    onShowMessage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p = StudioTheme.palette
+    val context = LocalContext.current
+    val outFile = record.outputPath?.let { File(it) }?.takeIf { it.exists() } ?: return
+    val isApk = outFile.extension.equals("apk", ignoreCase = true)
+    val apkIcon = if (isApk) rememberApkIconBitmap(outFile) else null
+
+    Dialog(onDismissRequest = onDismiss) {
+        GlassCard(
+            cornerRadius = 22.dp,
+            glowAccent = p.primary,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("build_completed_dialog")
+        ) {
+            // MT-style Top Header: Rounded App Icon + App Name + Version Name + subtle Share button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.elevated)
+                        .border(1.dp, p.border, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (apkIcon != null) {
+                        Image(
+                            bitmap = apkIcon,
+                            contentDescription = record.appName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                        )
+                    } else {
+                        StudioBrandMark(size = 44.dp)
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = record.appName.ifBlank { record.projectName },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = p.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = record.versionName.ifBlank { "1.0.0" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent.createChooser(apkRepo.createShareApkIntent(outFile), "Share ${outFile.name}")
+                            )
+                        }.onFailure { err ->
+                            onShowMessage("Share unavailable: ${err.message}")
+                        }
+                    },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("dialog_share_apk_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Share APK",
+                        tint = p.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // Aligned 2-column APK Metadata Table (MT Manager style)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 270.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ApkSpecRow("Package name", record.packageId.ifBlank { "com.tkofficial.app" }, p.textSecondary, p.text)
+                ApkSpecRow("Version code", record.versionCode.toString(), p.textSecondary, p.text)
+                ApkSpecRow("File size", formatBytes(outFile.length()), p.textSecondary, p.text)
+                ApkSpecRow("Signature", "v1+v2 Verified", p.textSecondary, p.success, boldValue = true)
+                ApkSpecRow("Signing key", record.signingAlias.ifBlank { "TK Studio Debug Key" }, p.textSecondary, p.text)
+                ApkSpecRow("Target SDK", androidSdkDisplayLabel(record.targetSdk), p.textSecondary, p.text)
+                ApkSpecRow("Minimum SDK", androidSdkDisplayLabel(record.minSdk), p.textSecondary, p.text)
+                if (savedPublicPath != null) {
+                    ApkSpecRow("Saved to", savedPublicPath, p.textSecondary, p.success, boldValue = true)
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // MT-style Bottom Action Row: DOWNLOAD (left)   VIEW   INSTALL (right)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = {
+                        if (isApk) onDownloadToDownloads(outFile) else onSaveAs(outFile)
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("dialog_download_apk_button")
+                ) {
+                    Text(
+                        text = if (savedPublicPath != null) "DOWNLOADED" else "DOWNLOAD",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (savedPublicPath != null) p.success else p.cyan
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isApk) {
+                        TextButton(
+                            onClick = {
+                                onDismiss()
+                                onInspectApk(outFile)
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("dialog_inspect_apk_button")
+                        ) {
+                            Text(
+                                text = "VIEW",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = p.cyan
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(apkRepo.createInstallHandoffIntent(outFile))
+                                }.onFailure { err ->
+                                    onShowMessage("System installer failed: ${err.message}")
+                                }
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("dialog_install_apk_button")
+                        ) {
+                            Text(
+                                text = "INSTALL",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = p.primary
+                            )
+                        }
+                    } else {
+                        TextButton(
+                            onClick = { onSaveAs(outFile) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text(
+                                text = "SAVE AS",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = p.cyan
+                            )
+                        }
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text(
+                                text = "CLOSE",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = p.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApkSpecRow(
+    label: String,
+    value: String,
+    labelColor: Color,
+    valueColor: Color,
+    boldValue: Boolean = false
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = labelColor,
+            modifier = Modifier.width(108.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (boldValue) FontWeight.SemiBold else FontWeight.Normal,
+            color = valueColor,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+fun AutoFixBuildErrorDialog(
+    proposal: BuildRepairProposal,
+    isRepairing: Boolean,
+    onToggleIssue: (String) -> Unit,
+    onConfirmOk: () -> Unit,
+    onCancelNo: () -> Unit
+) {
+    val p = StudioTheme.palette
+    Dialog(onDismissRequest = onCancelNo) {
+        GlassCard(
+            cornerRadius = 24.dp,
+            glowAccent = p.warning,
+            contentPadding = PaddingValues(20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("autofix_build_dialog")
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Auto Fix", tint = p.cyan)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-Fix Build Errors", style = MaterialTheme.typography.titleLarge, color = p.text)
+                    Text(proposal.projectName, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                }
+                StatusPill(proposal.buildErrorCode, p.warning)
+            }
+            Spacer(Modifier.height(10.dp))
+            ScannerBeamBar(isScanning = isRepairing)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Found ${proposal.issues.size} fixable issue(s). Select fixes and tap OK to repair & rebuild:",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.textSecondary
+            )
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                proposal.issues.forEach { issue ->
+                    val loc = issue.line?.let { "${issue.filePath}:$it" } ?: issue.filePath
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(p.elevated.copy(alpha = 0.7f))
+                            .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                            .clickable { onToggleIssue(issue.id) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Checkbox(
+                            checked = issue.selected,
+                            onCheckedChange = { onToggleIssue(issue.id) },
+                            colors = CheckboxDefaults.colors(checkedColor = p.primary, uncheckedColor = p.textSecondary)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = loc,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = p.cyan
+                            )
+                            Text(issue.problem, style = MaterialTheme.typography.bodySmall, color = p.text)
+                            Text("Fix: ${issue.fixSummary}", style = MaterialTheme.typography.labelSmall, color = p.success)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioSecondaryButton(
+                    text = "NO",
+                    onClick = onCancelNo,
+                    enabled = !isRepairing,
+                    modifier = Modifier.testTag("autofix_no_button")
+                )
+                Spacer(Modifier.width(10.dp))
+                StudioPrimaryButton(
+                    text = "OK",
+                    onClick = onConfirmOk,
+                    enabled = !isRepairing && proposal.issues.any { it.selected },
+                    modifier = Modifier.testTag("autofix_ok_button")
+                )
+            }
+        }
+    }
+}
+

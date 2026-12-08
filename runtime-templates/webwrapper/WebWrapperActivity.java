@@ -1,16 +1,22 @@
 package com.tkofficial.webwrapper;
 
 import android.annotation.SuppressLint;
+import android.app.ActionBar;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.DownloadListener;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
@@ -57,10 +63,16 @@ public class WebWrapperActivity extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        ActionBar ab = getActionBar();
+        if (ab != null) {
+            ab.hide();
+        }
 
         boolean jsEnabled = true;
         boolean domStorageEnabled = true;
+        boolean statusBarDarkText = false;
         String orientation = "unspecified";
         allowedHosts.add(APP_ASSETS_HOST);
 
@@ -72,6 +84,7 @@ public class WebWrapperActivity extends Activity {
                 entryFile = cleanRelativePath(cfg.optString("entryFile", entryFile));
                 if (entryFile.isEmpty()) entryFile = "index.html";
                 orientation = cfg.optString("orientation", "unspecified").toLowerCase(Locale.US);
+                statusBarDarkText = cfg.optBoolean("statusBarDarkText", false);
                 JSONObject wv = cfg.optJSONObject("webView");
                 if (wv != null) {
                     jsEnabled = wv.optBoolean("javaScriptEnabled", true);
@@ -95,11 +108,16 @@ public class WebWrapperActivity extends Activity {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         }
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#0B0F1A"));
+        final int bgColor = statusBarDarkText ? Color.parseColor("#FFFFFF") : Color.parseColor("#0B0F1A");
+        configureSystemBars(bgColor, statusBarDarkText);
+
+        final FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(bgColor);
+        root.setFitsSystemWindows(false);
 
         webView = new WebView(this);
-        offlineOverlay = buildErrorView();
+        webView.setBackgroundColor(bgColor);
+        offlineOverlay = buildErrorView(bgColor, statusBarDarkText);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(jsEnabled);
@@ -212,9 +230,61 @@ public class WebWrapperActivity extends Activity {
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ));
+
+        // Ensure built Web apps never collide with system status bar, display cutout, or gesture bar (API 24-36+)
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int left = 0;
+                int top = 0;
+                int right = 0;
+                int bottom = 0;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Insets sys = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    left = sys.left;
+                    top = sys.top;
+                    right = sys.right;
+                    bottom = sys.bottom;
+                } else {
+                    left = insets.getSystemWindowInsetLeft();
+                    top = insets.getSystemWindowInsetTop();
+                    right = insets.getSystemWindowInsetRight();
+                    bottom = insets.getSystemWindowInsetBottom();
+                }
+                v.setPadding(left, top, right, bottom);
+                return insets;
+            }
+        });
+
         setContentView(root);
+        root.requestApplyInsets();
 
         webView.loadUrl("https://" + APP_ASSETS_HOST + APP_ASSETS_PREFIX + entryFile);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureSystemBars(int bgColor, boolean lightStatusIcons) {
+        Window window = getWindow();
+        if (window == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+            if (Build.VERSION.SDK_INT < 35) {
+                window.setStatusBarColor(bgColor);
+                window.setNavigationBarColor(bgColor);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController ctrl = window.getInsetsController();
+            if (ctrl != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(lightStatusIcons ? mask : 0, mask);
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && lightStatusIcons) {
+            View decor = window.getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
     }
 
     @Override
@@ -258,17 +328,17 @@ public class WebWrapperActivity extends Activity {
         super.onDestroy();
     }
 
-    private LinearLayout buildErrorView() {
+    private LinearLayout buildErrorView(int bgColor, boolean lightTheme) {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER);
-        layout.setBackgroundColor(Color.parseColor("#0B0F1A"));
+        layout.setBackgroundColor(bgColor);
         layout.setPadding(64, 96, 64, 64);
         layout.setVisibility(View.GONE);
 
         TextView title = new TextView(this);
         title.setText(appName + " — Unable to load page");
-        title.setTextColor(Color.WHITE);
+        title.setTextColor(lightTheme ? Color.parseColor("#101828") : Color.WHITE);
         title.setTextSize(18f);
         title.setGravity(Gravity.CENTER);
         layout.addView(title);

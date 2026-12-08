@@ -134,7 +134,7 @@ fun BackupRevisionScreen(
                 Text("Full Studio Bundle (All Projects + Settings)", style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Packages all ${state.projects.size} workspace(s) and sanitized studio_settings.json. Signing private keys and GitHub OAuth/PAT secrets are excluded.",
+                    "Packages ${state.projects.size} project(s) & settings (private keys and tokens excluded).",
                     style = MaterialTheme.typography.bodySmall,
                     color = p.textSecondary
                 )

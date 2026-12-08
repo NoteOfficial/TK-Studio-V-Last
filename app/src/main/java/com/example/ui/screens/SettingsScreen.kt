@@ -878,14 +878,8 @@ private fun SettingsSubpage(
             "Language" -> item {
                 val audit = remember { LocalizationEngine.auditCompleteness() }
                 GlassCard {
-                    Text("Interface Language (5 Locales • RTL Mirroring)", style = MaterialTheme.typography.titleSmall, color = p.text)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "UI controls, status labels, numbers/dates, and 23 tutorial series headings adapt cleanly. Technical identifiers, code, hashes & paths always preserve LTR order.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = p.textSecondary
-                    )
-                    Spacer(Modifier.height(10.dp))
+                    Text("Interface Language", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         StudioLanguage.entries.forEach { lang ->
                             val rep = audit[lang]
@@ -954,7 +948,7 @@ private fun SettingsSubpage(
                     }
                     Spacer(Modifier.height(10.dp))
                     Text("Developer: TK OFFICIAL", style = MaterialTheme.typography.bodyMedium, color = p.text)
-                    Text("Offline-first Android mobile workspace for coding, live preview, APK inspection, key vault signing, local Git, and GitHub CI.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text("Offline Android IDE, APK Tool & Git/CI Studio.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     Spacer(Modifier.height(10.dp))
                     StudioSecondaryButton(
                         text = "tkofficial68@gmail.com",
@@ -983,13 +977,6 @@ private fun SettingsSubpage(
                         icon = Icons.AutoMirrored.Rounded.MenuBook,
                         onClick = onOpenTutorials,
                         modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text("Open-Source Notices", style = MaterialTheme.typography.titleSmall, color = p.text)
-                    Text(
-                        "Built with Kotlin, Jetpack Compose, Material 3, AndroidX Navigation, DataStore, Room, and standard JVM/Android crypto libraries.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = p.textSecondary
                     )
                 }
             }

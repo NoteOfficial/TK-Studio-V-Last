@@ -94,6 +94,7 @@ fun ProjectScreen(
     onToggleArchive: (String) -> Unit,
     onBackupProject: (ProjectMetadata) -> Unit,
     onDeleteProject: (String) -> Unit,
+    onBuildProject: (ProjectMetadata) -> Unit = {},
     onOpenFileInLiveCoding: (String, WorkspaceNode) -> Unit,
     onSetExplorerSearch: (String) -> Unit,
     onSetExplorerSort: (ExplorerSortMode) -> Unit,
@@ -272,6 +273,7 @@ fun ProjectScreen(
                         ProjectTileCard(
                             project = proj,
                             onOpen = { onOpenExplorer(proj, "") },
+                            onBuild = { onBuildProject(proj) },
                             onToggleFavorite = { onToggleFavorite(proj.id) },
                             onRename = { renameTarget = proj },
                             onDuplicate = { onDuplicateProject(proj.id) },
@@ -293,6 +295,7 @@ fun ProjectScreen(
                 ProjectTileCard(
                     project = proj,
                     onOpen = { onOpenExplorer(proj, "") },
+                    onBuild = { onBuildProject(proj) },
                     onToggleFavorite = { onToggleFavorite(proj.id) },
                     onRename = { renameTarget = proj },
                     onDuplicate = { onDuplicateProject(proj.id) },
@@ -364,6 +367,7 @@ fun ProjectScreen(
 private fun ProjectTileCard(
     project: ProjectMetadata,
     onOpen: () -> Unit,
+    onBuild: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
@@ -398,7 +402,7 @@ private fun ProjectTileCard(
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     StatusPill(project.type.badge, p.primary)
-                    StatusPill(project.lastBuildStatus, if (project.lastBuildStatus == "Verified") p.success else p.cyan)
+                    StatusPill(project.lastBuildStatus, if (project.lastBuildStatus == "Verified" || project.lastBuildStatus == "APK Built") p.success else p.cyan)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -414,6 +418,7 @@ private fun ProjectTileCard(
                         Icon(Icons.Rounded.MoreVert, contentDescription = "Project menu", tint = p.textSecondary)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text("Build APK") }, onClick = { menuOpen = false; onBuild() })
                         DropdownMenuItem(text = { Text("Open Explorer") }, onClick = { menuOpen = false; onOpen() })
                         DropdownMenuItem(text = { Text("Rename") }, onClick = { menuOpen = false; onRename() })
                         DropdownMenuItem(text = { Text("Duplicate") }, onClick = { menuOpen = false; onDuplicate() })
@@ -430,11 +435,24 @@ private fun ProjectTileCard(
         }
         Spacer(Modifier.height(8.dp))
         val dateStr = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(project.updatedAt))
-        Text(
-            text = "${project.fileCount} files • ${formatBytes(project.sizeBytes)} • $dateStr",
-            style = MaterialTheme.typography.bodySmall,
-            color = p.textSecondary
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "${project.fileCount} files • ${formatBytes(project.sizeBytes)} • $dateStr",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.textSecondary,
+                modifier = Modifier.weight(1f)
+            )
+            SoftChip(
+                label = "Build APK",
+                selected = true,
+                onClick = onBuild,
+                modifier = Modifier.testTag("project_build_apk_${project.id}")
+            )
+        }
     }
 }
 

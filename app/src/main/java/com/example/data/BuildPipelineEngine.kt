@@ -81,6 +81,22 @@ object BuildVerificationUtils {
         val currentHashes: Map<String, String>
     )
 
+    fun isIgnoredSourcePath(relPath: String): Boolean {
+        val segments = relPath.replace('\\', '/').split('/')
+        val dirSegments = if (segments.size > 1) segments.dropLast(1) else emptyList()
+        val ignoredDirs = setOf(
+            ".tkstudio_git",
+            ".tkstudio_repair_backups",
+            "builds",
+            ".gradle",
+            ".idea",
+            "node_modules",
+            "build",
+            ".cxx"
+        )
+        return dirSegments.any { it in ignoredDirs }
+    }
+
     fun evaluateIncrementalCache(
         sourceDir: File,
         previousFileHashes: Map<String, String>,
@@ -89,11 +105,10 @@ object BuildVerificationUtils {
     ): CacheEvalResult {
         val currentHashes = linkedMapOf<String, String>()
         sourceDir.walkTopDown()
-            .filter {
-                it.isFile &&
-                    !it.absolutePath.contains("${File.separator}.tkstudio_git") &&
-                    !it.absolutePath.contains("${File.separator}.tkstudio_repair_backups") &&
-                    !it.absolutePath.contains("${File.separator}builds")
+            .filter { file ->
+                if (!file.isFile) return@filter false
+                val rel = file.relativeTo(sourceDir).path.replace(File.separatorChar, '/')
+                !isIgnoredSourcePath(rel)
             }
             .sortedBy { it.relativeTo(sourceDir).path }
             .forEach { file ->
@@ -278,7 +293,9 @@ class BuildPipelineEngine(private val context: Context) {
                 versionName = o.optString("versionName", "1.0.0"),
                 versionCode = o.optInt("versionCode", 1),
                 signingAlias = o.optString("signingAlias", ""),
-                signingFingerprint = o.optString("signingFingerprint", "")
+                signingFingerprint = o.optString("signingFingerprint", ""),
+                minSdk = o.optInt("minSdk", 24),
+                targetSdk = o.optInt("targetSdk", 36)
             )
         }
     }
@@ -288,7 +305,11 @@ class BuildPipelineEngine(private val context: Context) {
         toolchainItems: List<ToolchainItem> = emptyList()
     ): List<Pair<String, Boolean>> = withContext(Dispatchers.IO) {
         val dir = File(project.directoryPath)
-        val files = dir.walkTopDown().filter { it.isFile && !it.absolutePath.contains(".tkstudio_git") }.toList()
+        val files = dir.walkTopDown().filter { file ->
+            if (!file.isFile) return@filter false
+            val rel = file.relativeTo(dir).path.replace(File.separatorChar, '/')
+            !BuildVerificationUtils.isIgnoredSourcePath(rel)
+        }.toList()
         val hasEntry = File(dir, project.entryFile).exists() || files.isNotEmpty()
         val freeBytes = context.filesDir.usableSpace
         val freeMb = freeBytes / (1024 * 1024)
@@ -386,11 +407,10 @@ class BuildPipelineEngine(private val context: Context) {
             val outZip = File(buildsDir, "${safeBase}_source_${System.currentTimeMillis()}.zip")
             ZipOutputStream(BufferedOutputStream(FileOutputStream(outZip))).use { zos ->
                 rootDir.walkTopDown()
-                    .filter {
-                        it.isFile &&
-                            !it.absolutePath.contains("${File.separator}.tkstudio_git") &&
-                            !it.absolutePath.contains("${File.separator}.tkstudio_repair_backups") &&
-                            !it.absolutePath.contains("${File.separator}builds")
+                    .filter { file ->
+                        if (!file.isFile) return@filter false
+                        val rel = file.relativeTo(rootDir).path.replace(File.separatorChar, '/')
+                        !BuildVerificationUtils.isIgnoredSourcePath(rel)
                     }
                     .forEach { file ->
                         val rel = file.relativeTo(rootDir).path.replace(File.separatorChar, '/')
@@ -482,7 +502,7 @@ class BuildPipelineEngine(private val context: Context) {
                     steps.add(rec)
                     onStepUpdate(steps.toList())
                     log("[$number/18 ${stage.label}] $title -> $detail (${dur}ms)")
-                    if (profile.lowMemoryMode) delay(40) else delay(20)
+                    coroutineContext.ensureActive()
                     return result
                 } catch (ce: CancellationException) {
                     val dur = System.currentTimeMillis() - stepStart
@@ -550,11 +570,10 @@ class BuildPipelineEngine(private val context: Context) {
                 // Step 4: Project Type & Entry-Point Detection
                 val sourceFiles = runStep(4, "Project & Entry-Point Indexing", BuildStage.SCANNING, 0.22f) {
                     val files = dir.walkTopDown()
-                        .filter {
-                            it.isFile &&
-                                !it.absolutePath.contains("${File.separator}.tkstudio_git") &&
-                                !it.absolutePath.contains("${File.separator}.tkstudio_repair_backups") &&
-                                !it.absolutePath.contains("${File.separator}builds")
+                        .filter { file ->
+                            if (!file.isFile) return@filter false
+                            val rel = file.relativeTo(dir).path.replace(File.separatorChar, '/')
+                            !BuildVerificationUtils.isIgnoredSourcePath(rel)
                         }
                         .sortedBy { it.relativeTo(dir).path }
                         .toList()
@@ -707,18 +726,31 @@ class BuildPipelineEngine(private val context: Context) {
                             resIssues.first()
                         )
                     }
+                    val xmlWarnings = mutableListOf<String>()
                     sourceFiles.forEach { f ->
                         val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
                         if (f.extension.equals("xml", true)) {
-                            validateXmlWithLine(rel, f.readText())
+                            if (profile.strictValidation || rel.endsWith("AndroidManifest.xml", ignoreCase = true)) {
+                                validateXmlWithLine(rel, f.readText())
+                            } else {
+                                runCatching { validateXmlWithLine(rel, f.readText()) }.onFailure { err ->
+                                    xmlWarnings.add("$rel: ${err.message}")
+                                    log("[WARN] Non-fatal XML note: ${err.message}")
+                                }
+                            }
                         }
                     }
-                    "All XML and Android resource identifiers passed AAPT2 validation" to Unit
+                    if (xmlWarnings.isNotEmpty()) {
+                        "WARN: XML lint passed with ${xmlWarnings.size} non-fatal note(s)" to Unit
+                    } else {
+                        "All XML and Android resource identifiers passed AAPT2 validation" to Unit
+                    }
                 }
 
                 // Step 13: JSON / HTML / Kotlin Syntax Validation
                 runStep(13, "Source Syntax & Kotlin/JSON/HTML Check", BuildStage.COMPILING, 0.76f) {
                     var checked = 0
+                    val warnings = mutableListOf<String>()
                     sourceFiles.forEach { f ->
                         val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
                         when (f.extension.lowercase()) {
@@ -726,18 +758,32 @@ class BuildPipelineEngine(private val context: Context) {
                                 val analysis = KotlinSourceAnalyzerEngine.analyzeSource(rel, f.readText())
                                 val firstErr = analysis.diagnostics.firstOrNull { it.severity == "ERROR" }
                                 if (firstErr != null) {
-                                    throw BuildFailureException(
-                                        "ERR_KOTLIN_SYNTAX",
-                                        "Source Syntax Check",
-                                        "$rel:${firstErr.line}",
-                                        "${firstErr.message} (line ${firstErr.line}, col ${firstErr.column})"
-                                    )
+                                    if (profile.strictValidation) {
+                                        throw BuildFailureException(
+                                            "ERR_KOTLIN_SYNTAX",
+                                            "Source Syntax Check",
+                                            "$rel:${firstErr.line}",
+                                            "${firstErr.message} (line ${firstErr.line}, col ${firstErr.column})"
+                                        )
+                                    } else {
+                                        val note = "$rel:${firstErr.line}: ${firstErr.message}"
+                                        warnings.add(note)
+                                        log("[WARN] Kotlin/Java diagnostic ($note); continuing with NativeApp UI AST build")
+                                    }
                                 }
                                 checked++
                             }
                             "json" -> {
-                                runCatching { JSONObject(f.readText()) }.onFailure { err ->
-                                    throw BuildFailureException("ERR_JSON_SYNTAX", "Source Syntax Check", rel, "Invalid JSON in $rel: ${err.message}")
+                                val parsed = runCatching {
+                                    org.json.JSONTokener(f.readText()).nextValue()
+                                }
+                                parsed.onFailure { err ->
+                                    if (profile.strictValidation) {
+                                        throw BuildFailureException("ERR_JSON_SYNTAX", "Source Syntax Check", rel, "Invalid JSON in $rel: ${err.message}")
+                                    } else {
+                                        warnings.add("$rel: ${err.message}")
+                                        log("[WARN] Non-strict JSON note in $rel: ${err.message}")
+                                    }
                                 }
                                 checked++
                             }
@@ -750,7 +796,11 @@ class BuildPipelineEngine(private val context: Context) {
                             }
                         }
                     }
-                    "Validated syntax across $checked structured source file(s)" to Unit
+                    if (warnings.isNotEmpty()) {
+                        "WARN: Checked $checked file(s) with ${warnings.size} non-fatal note(s)" to Unit
+                    } else {
+                        "Validated syntax across $checked structured source file(s)" to Unit
+                    }
                 }
 
                 // Step 14: Stage Binary APK Components (AXML + ARSC + DEX + Icon + Runtime JSON)
@@ -869,7 +919,7 @@ class BuildPipelineEngine(private val context: Context) {
 
                         val filteredFiles = sourceFiles.filterNot { f ->
                             val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
-                            rel.startsWith("node_modules/") ||
+                            BuildVerificationUtils.isIgnoredSourcePath(rel) ||
                                 rel == "tk_wrapper_config.json" ||
                                 rel == "tk_native_ui.json"
                         }
@@ -1017,7 +1067,9 @@ class BuildPipelineEngine(private val context: Context) {
                     versionName = effectiveVerName,
                     versionCode = effectiveVerCode,
                     signingAlias = usedSigningAlias,
-                    signingFingerprint = usedSigningFingerprint
+                    signingFingerprint = usedSigningFingerprint,
+                    minSdk = config.minSdk,
+                    targetSdk = config.targetSdk
                 )
                 appendHistory(record)
                 record
@@ -1285,6 +1337,8 @@ class BuildPipelineEngine(private val context: Context) {
             put("versionCode", record.versionCode)
             put("signingAlias", record.signingAlias)
             put("signingFingerprint", record.signingFingerprint)
+            put("minSdk", record.minSdk)
+            put("targetSdk", record.targetSdk)
             put("steps", stepsArr)
             put("logs", JSONArray(record.logLines))
         }

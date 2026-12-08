@@ -1,13 +1,19 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -50,8 +56,6 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -95,10 +99,13 @@ import com.example.ui.components.StudioBackground
 import com.example.ui.components.StudioBrandMark
 import com.example.ui.components.StudioDialog
 import com.example.ui.components.StudioPrimaryButton
+import com.example.ui.components.TopSoftGlassNotificationOverlay
 import com.example.ui.screens.ApkToolScreen
 import com.example.ui.screens.AssetStudioScreen
+import com.example.ui.screens.AutoFixBuildErrorDialog
 import com.example.ui.screens.BackupRevisionScreen
 import com.example.ui.screens.BuildCenterScreen
+import com.example.ui.screens.BuildCompletedDialog
 import com.example.ui.screens.GitCiScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveCodingScreen
@@ -199,12 +206,34 @@ fun TKStudioAppRoot(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
     var settingsInitialCategory by remember { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var showExitConfirm by remember { mutableStateOf(false) }
+    var pendingSaveApkFile by remember { mutableStateOf<java.io.File?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* handled gracefully by StudioNotificationManager checks */ }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val saveBuiltApkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        val file = pendingSaveApkFile
+        if (uri != null && file != null) {
+            viewModel.saveArtifactToUri(file, uri)
+        }
+        pendingSaveApkFile = null
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -240,11 +269,7 @@ fun TKStudioAppRoot(
         )
     }
 
-    LaunchedEffect(uiState.snackbarMessage) {
-        val msg = uiState.snackbarMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        viewModel.clearSnackbar()
-    }
+    // Top Soft Glass overlay renders directly via uiState.topBanner
 
     val lang = remember(settings.languageCode) { StudioLanguage.fromCode(settings.languageCode) }
     val strings = remember(settings.languageCode) { LocalizationEngine.stringsFor(settings.languageCode) }
@@ -370,7 +395,6 @@ fun TKStudioAppRoot(
                         Scaffold(
                             containerColor = Color.Transparent,
                             contentWindowInsets = WindowInsets.safeDrawing,
-                            snackbarHost = { SnackbarHost(snackbarHostState) },
                             bottomBar = {
                                 if (!useRail && isTopTab && !uiState.isFullscreenPreview) {
                                     StudioBottomNavigationBar(
@@ -419,7 +443,10 @@ fun TKStudioAppRoot(
                                         onNavigateSettings = { openSettings(null) },
                                         onRestoreDraft = viewModel::restoreRecoveryDraft,
                                         onDismissDraft = viewModel::dismissRecoveryDraft,
-                                        onQuickBuild = { viewModel.startBuild() }
+                                        onQuickBuild = { viewModel.startBuild() },
+                                        apkRepo = viewModel.apkRepo,
+                                        onDownloadApk = viewModel::downloadApkToDownloads,
+                                        onSaveApkToUri = viewModel::saveArtifactToUri
                                     )
                                 }
 
@@ -444,6 +471,10 @@ fun TKStudioAppRoot(
                                             viewModel.createBackupSnapshot(proj, "Manual Backup", null)
                                         },
                                         onDeleteProject = viewModel::deleteProject,
+                                        onBuildProject = { proj ->
+                                            viewModel.selectBuildProject(proj.id)
+                                            navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER)
+                                        },
                                         onOpenFileInLiveCoding = { projId, node ->
                                             viewModel.selectLiveCodingProject(projId)
                                             viewModel.openFileInLiveCoding(projId, node)
@@ -808,6 +839,49 @@ fun TKStudioAppRoot(
                         }
                     }
                 }
+
+                uiState.completedBuildRecord?.let { builtRec ->
+                    BuildCompletedDialog(
+                        record = builtRec,
+                        savedPublicPath = uiState.completedBuildSavedPath,
+                        apkRepo = viewModel.apkRepo,
+                        onSaveAs = { file ->
+                            pendingSaveApkFile = file
+                            saveBuiltApkLauncher.launch(file.name)
+                        },
+                        onDownloadToDownloads = { file ->
+                            viewModel.downloadApkToDownloads(file) {
+                                pendingSaveApkFile = file
+                                saveBuiltApkLauncher.launch(file.name)
+                            }
+                        },
+                        onInspectApk = { file ->
+                            viewModel.inspectApkFile(file, isSecondary = false)
+                            navigateTab(StudioRoutes.ROUTE_APK_TOOL)
+                        },
+                        onShowMessage = { msg -> viewModel.showMessage(msg) },
+                        onDismiss = viewModel::dismissCompletedBuildDialog
+                    )
+                }
+
+                uiState.autoRepairProposal?.let { repairProp ->
+                    AutoFixBuildErrorDialog(
+                        proposal = repairProp,
+                        isRepairing = uiState.isRunningAutoRepair,
+                        onToggleIssue = viewModel::toggleRepairIssueSelection,
+                        onConfirmOk = viewModel::confirmAndRunAutoRepair,
+                        onCancelNo = viewModel::dismissAutoRepairProposal
+                    )
+                }
+
+                TopSoftGlassNotificationOverlay(
+                    banner = uiState.topBanner,
+                    onDismiss = viewModel::dismissTopBanner,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 8.dp)
+                )
 
                 if (showExitConfirm) {
                     StudioDialog(

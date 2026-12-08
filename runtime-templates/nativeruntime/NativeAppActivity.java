@@ -1,16 +1,23 @@
 package com.tkofficial.nativeruntime;
 
+import android.app.ActionBar;
 import android.app.Activity;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.EditText;
@@ -53,7 +60,12 @@ public class NativeAppActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        ActionBar ab = getActionBar();
+        if (ab != null) {
+            ab.hide();
+        }
 
         JSONObject config = loadConfigJson();
         appName = config.optString("appName", appName);
@@ -69,30 +81,33 @@ public class NativeAppActivity extends Activity {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         }
 
-        int bgColor = darkTheme ? Color.parseColor("#080A12") : Color.parseColor("#F5F7FC");
-        int surfaceColor = darkTheme ? Color.parseColor("#131A2A") : Color.WHITE;
-        int borderColor = darkTheme ? Color.parseColor("#2A3552") : Color.parseColor("#D5DDF0");
-        int textColor = darkTheme ? Color.parseColor("#F4F7FF") : Color.parseColor("#101828");
-        int mutedColor = darkTheme ? Color.parseColor("#9BA8C7") : Color.parseColor("#475467");
-        int accentColor = parseSafeColor(accentHex, Color.parseColor("#4169FF"));
-        int cyanColor = Color.parseColor("#31D7F5");
+        final int bgColor = darkTheme ? Color.parseColor("#080A12") : Color.parseColor("#F5F7FC");
+        final int surfaceColor = darkTheme ? Color.parseColor("#131A2A") : Color.WHITE;
+        final int borderColor = darkTheme ? Color.parseColor("#2A3552") : Color.parseColor("#D5DDF0");
+        final int textColor = darkTheme ? Color.parseColor("#F4F7FF") : Color.parseColor("#101828");
+        final int mutedColor = darkTheme ? Color.parseColor("#9BA8C7") : Color.parseColor("#475467");
+        final int accentColor = parseSafeColor(accentHex, Color.parseColor("#4169FF"));
+        final int cyanColor = Color.parseColor("#31D7F5");
 
-        LinearLayout root = new LinearLayout(this);
+        configureSystemBars(surfaceColor, bgColor, !darkTheme);
+
+        final LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(bgColor);
+        root.setFitsSystemWindows(false);
         root.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // Top App Bar
-        LinearLayout topBar = new LinearLayout(this);
+        // Top App Bar (inset-aware so it never clips under status bar / notch)
+        final LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackgroundColor(surfaceColor);
-        int p16 = dp(16);
-        int p12 = dp(12);
-        topBar.setPadding(p16, dp(14), p16, dp(14));
+        final int p16 = dp(16);
+        final int p12 = dp(12);
+        topBar.setPadding(p16, p12, p16, p12);
 
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
@@ -119,6 +134,7 @@ public class NativeAppActivity extends Activity {
         modeToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         modeToggleBtn.setBackground(makeRoundedBg(accentColor, borderColor, dp(10)));
         modeToggleBtn.setPadding(p12, dp(6), p12, dp(6));
+        modeToggleBtn.setMinHeight(dp(40));
         modeToggleBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -140,7 +156,7 @@ public class NativeAppActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ));
 
-        LinearLayout contentHost = new LinearLayout(this);
+        final LinearLayout contentHost = new LinearLayout(this);
         contentHost.setOrientation(LinearLayout.VERTICAL);
         contentHost.setPadding(p16, p16, p16, dp(24));
 
@@ -172,7 +188,60 @@ public class NativeAppActivity extends Activity {
 
         scroll.addView(contentHost);
         root.addView(scroll);
+
+        // Handle status bar, display cutout, and navigation bar insets safely on API 24-36+
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int left = 0;
+                int top = 0;
+                int right = 0;
+                int bottom = 0;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Insets sys = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    left = sys.left;
+                    top = sys.top;
+                    right = sys.right;
+                    bottom = sys.bottom;
+                } else {
+                    left = insets.getSystemWindowInsetLeft();
+                    top = insets.getSystemWindowInsetTop();
+                    right = insets.getSystemWindowInsetRight();
+                    bottom = insets.getSystemWindowInsetBottom();
+                }
+                topBar.setPadding(p16 + left, p12 + top, p16 + right, p12);
+                contentHost.setPadding(p16 + left, p16, p16 + right, dp(24) + bottom);
+                return insets;
+            }
+        });
+
         setContentView(root);
+        root.requestApplyInsets();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureSystemBars(int statusColor, int navColor, boolean lightIcons) {
+        Window window = getWindow();
+        if (window == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+            if (Build.VERSION.SDK_INT < 35) {
+                window.setStatusBarColor(statusColor);
+                window.setNavigationBarColor(navColor);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController ctrl = window.getInsetsController();
+            if (ctrl != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(lightIcons ? mask : 0, mask);
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && lightIcons) {
+            View decor = window.getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
     }
 
     private void renderNodes(

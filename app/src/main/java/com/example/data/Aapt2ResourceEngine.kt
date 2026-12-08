@@ -520,8 +520,17 @@ object Aapt2ResourceEngine {
         val nameRegex = Regex("^[a-z0-9_]+$")
         projectDir.walkTopDown().filter { it.isFile }.forEach { f ->
             val rel = f.relativeTo(projectDir).path.replace(File.separatorChar, '/')
+            if (rel.contains(".tkstudio_git/") ||
+                rel.startsWith("builds/") ||
+                rel.contains("/build/") ||
+                rel.startsWith("build/") ||
+                rel.contains("/.gradle/") ||
+                rel.startsWith(".gradle/")
+            ) {
+                return@forEach
+            }
             if (rel.contains("/res/") || rel.startsWith("res/")) {
-                val base = f.nameWithoutExtension
+                val base = f.nameWithoutExtension.removeSuffix(".9")
                 if (!f.extension.equals("xml", true) && !nameRegex.matches(base)) {
                     issues.add("Invalid resource name '$rel' (AAPT2 requires lowercase [a-z0-9_])")
                 }

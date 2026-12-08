@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -15,14 +16,20 @@ import com.example.model.BuildProfile
 import com.example.model.PreviewViewport
 import com.example.ui.theme.StudioThemeId
 import com.example.ui.theme.ThemeBrightnessMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private val Context.studioDataStore: DataStore<Preferences> by preferencesDataStore(name = "tk_studio_settings")
 
 class SettingsDataStore(private val context: Context) {
+
+    private val syncPrefs: SharedPreferences by lazy {
+        context.getSharedPreferences("tk_studio_settings_sync", Context.MODE_PRIVATE)
+    }
 
     private object Keys {
         val THEME_ID = stringPreferencesKey("theme_id")
@@ -157,7 +164,86 @@ class SettingsDataStore(private val context: Context) {
         textScale = (prefs[Keys.TEXT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.25f)
     )
 
-    val settingsFlow: Flow<AppSettingsState> = context.studioDataStore.data.map(::decodePrefs)
+    val settingsFlow: Flow<AppSettingsState> = context.studioDataStore.data.map { prefs ->
+        val decoded = decodePrefs(prefs)
+        if (!syncPrefs.contains("theme_id")) {
+            writeSyncMirror(decoded, commitSync = false)
+        }
+        decoded
+    }
+
+    fun readInitialSync(): AppSettingsState {
+        val sp = syncPrefs
+        return AppSettingsState(
+            themeId = sp.getString("theme_id", null)?.let { runCatching { StudioThemeId.valueOf(it) }.getOrNull() }
+                ?: StudioThemeId.CYBER_BLUE,
+            brightnessMode = sp.getString("brightness_mode", null)?.let { runCatching { ThemeBrightnessMode.valueOf(it) }.getOrNull() }
+                ?: ThemeBrightnessMode.DARK,
+            reduceMotion = sp.getBoolean("reduce_motion", false),
+            lowPerformanceMode = sp.getBoolean("low_perf_mode", false),
+            animSpeedMultiplier = sp.getFloat("anim_speed_multiplier", 1.0f).coerceIn(0.5f, 1.5f),
+            startupRoute = sp.getString("startup_route", "home") ?: "home",
+            openLastProjectOnStartup = sp.getBoolean("open_last_project_startup", true),
+            confirmOnExit = sp.getBoolean("confirm_on_exit", true),
+            defaultBuildProfile = sp.getString("default_build_profile", null)?.let { runCatching { BuildProfile.valueOf(it) }.getOrNull() }
+                ?: BuildProfile.AUTO,
+            defaultSplitRatio = sp.getFloat("default_split_ratio", 0.5f).coerceIn(0.25f, 0.75f),
+            defaultPreviewViewport = sp.getString("default_viewport", null)?.let { runCatching { PreviewViewport.valueOf(it) }.getOrNull() }
+                ?: PreviewViewport.MOBILE,
+            notifyBuildComplete = sp.getBoolean("notify_build", true),
+            notifySecurityAlerts = sp.getBoolean("notify_security", true),
+            notifyToolchainAlerts = sp.getBoolean("notify_toolchain", true),
+            notifyStorageAlerts = sp.getBoolean("notify_storage", true),
+            notifyBackupAlerts = sp.getBoolean("notify_backup", true),
+            highContrastBorders = sp.getBoolean("high_contrast", false),
+            largeTouchTargets = sp.getBoolean("large_targets", true),
+            languageCode = sp.getString("language_code", "en") ?: "en",
+            githubOwner = sp.getString("github_owner", "") ?: "",
+            githubRepo = sp.getString("github_repo", "") ?: "",
+            githubBranch = sp.getString("github_branch", "main") ?: "main",
+            hasGitHubToken = sp.getBoolean("has_github_token", false),
+            pinLockEnabled = sp.getBoolean("pin_lock_enabled", false),
+            autoLockSeconds = sp.getInt("auto_lock_seconds", 300),
+            glowIntensity = sp.getFloat("glow_intensity", 1.0f).coerceIn(0.4f, 1.5f),
+            glassOpacity = sp.getFloat("glass_opacity", 0.88f).coerceIn(0.55f, 1.0f),
+            compactMode = sp.getBoolean("compact_mode", false),
+            textScale = sp.getFloat("text_scale", 1.0f).coerceIn(0.85f, 1.25f)
+        )
+    }
+
+    private fun writeSyncMirror(next: AppSettingsState, commitSync: Boolean) {
+        val editor = syncPrefs.edit()
+            .putString("theme_id", next.themeId.name)
+            .putString("brightness_mode", next.brightnessMode.name)
+            .putBoolean("reduce_motion", next.reduceMotion)
+            .putBoolean("low_perf_mode", next.lowPerformanceMode)
+            .putFloat("anim_speed_multiplier", next.animSpeedMultiplier.coerceIn(0.5f, 1.5f))
+            .putString("startup_route", next.startupRoute)
+            .putBoolean("open_last_project_startup", next.openLastProjectOnStartup)
+            .putBoolean("confirm_on_exit", next.confirmOnExit)
+            .putString("default_build_profile", next.defaultBuildProfile.name)
+            .putFloat("default_split_ratio", next.defaultSplitRatio.coerceIn(0.25f, 0.75f))
+            .putString("default_viewport", next.defaultPreviewViewport.name)
+            .putBoolean("notify_build", next.notifyBuildComplete)
+            .putBoolean("notify_security", next.notifySecurityAlerts)
+            .putBoolean("notify_toolchain", next.notifyToolchainAlerts)
+            .putBoolean("notify_storage", next.notifyStorageAlerts)
+            .putBoolean("notify_backup", next.notifyBackupAlerts)
+            .putBoolean("high_contrast", next.highContrastBorders)
+            .putBoolean("large_targets", next.largeTouchTargets)
+            .putString("language_code", next.languageCode)
+            .putString("github_owner", next.githubOwner)
+            .putString("github_repo", next.githubRepo)
+            .putString("github_branch", next.githubBranch)
+            .putBoolean("has_github_token", next.hasGitHubToken)
+            .putBoolean("pin_lock_enabled", next.pinLockEnabled)
+            .putInt("auto_lock_seconds", next.autoLockSeconds)
+            .putFloat("glow_intensity", next.glowIntensity.coerceIn(0.4f, 1.5f))
+            .putFloat("glass_opacity", next.glassOpacity.coerceIn(0.55f, 1.0f))
+            .putBoolean("compact_mode", next.compactMode)
+            .putFloat("text_scale", next.textScale.coerceIn(0.85f, 1.25f))
+        if (commitSync) editor.commit() else editor.apply()
+    }
 
     /**
      * Migrates any legacy plaintext token from DataStore into the encrypted SecureCredentialStore and removes it.
@@ -176,9 +262,11 @@ class SettingsDataStore(private val context: Context) {
     }
 
     suspend fun update(transform: (AppSettingsState) -> AppSettingsState) {
+        var committedState: AppSettingsState? = null
         context.studioDataStore.edit { prefs ->
             val current = decodePrefs(prefs)
             val next = transform(current)
+            committedState = next
             prefs.remove(Keys.LEGACY_GITHUB_TOKEN)
             prefs[Keys.THEME_ID] = next.themeId.name
             prefs[Keys.BRIGHTNESS_MODE] = next.brightnessMode.name
@@ -241,6 +329,9 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.GLASS_OPACITY] = next.glassOpacity.coerceIn(0.55f, 1.0f)
             prefs[Keys.COMPACT_MODE] = next.compactMode
             prefs[Keys.TEXT_SCALE] = next.textScale.coerceIn(0.85f, 1.25f)
+        }
+        committedState?.let { next ->
+            withContext(Dispatchers.IO) { writeSyncMirror(next, commitSync = true) }
         }
     }
 

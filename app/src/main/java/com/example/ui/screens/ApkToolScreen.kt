@@ -307,7 +307,7 @@ fun ApkToolScreen(
             item {
                 EmptyStateView(
                     title = "No APK Loaded",
-                    description = "Tap 'Inspect This App' to analyze the live TK Studio APK package, or pick any .apk archive from your device.",
+                    description = "Tap 'Inspect This App' or pick an .apk archive.",
                     actionLabel = "Inspect This App",
                     onAction = onInspectSelfApk
                 )
@@ -392,7 +392,7 @@ fun ApkToolScreen(
             }
         ) {
             Text(
-                "Produces a 4-byte ZipAligned APK signed with JAR v1 (META-INF) and APK Signature Scheme v2.",
+                "ZipAligns and signs with v1 JAR + APK Signature Scheme v2.",
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )
@@ -489,12 +489,6 @@ private fun ApkOverviewTab(report: ApkInspectionReport) {
                 Text("• $note", style = MaterialTheme.typography.bodySmall, color = p.warning)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Engine Status: Built-in pure-Kotlin AXML manifest decoder, DEX 035/039 analyzer, 4-byte/4KB ZipAligner, cryptographic hashes, and APK Signature v1/v2 signer run offline on-device.",
-            style = MaterialTheme.typography.labelSmall,
-            color = p.textSecondary
-        )
     }
 }
 

@@ -467,41 +467,93 @@ class ApkToolRepository(private val context: Context) {
     suspend fun downloadArtifactToPublicDownloads(sourceFile: File): Result<Pair<String, Uri?>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                require(sourceFile.exists() && sourceFile.isFile) {
-                    "Artifact not found: ${sourceFile.name}"
+                require(sourceFile.exists() && sourceFile.isFile && sourceFile.length() > 0L) {
+                    "Artifact not found or empty: ${sourceFile.name}"
                 }
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                     throw IllegalStateException("SAF_REQUIRED")
                 }
                 val isApk = sourceFile.extension.equals("apk", ignoreCase = true)
                 val mimeType = if (isApk) "application/vnd.android.package-archive" else "application/zip"
-                val uniqueName = sourceFile.name
+                val relDir = android.os.Environment.DIRECTORY_DOWNLOADS + "/TK Studio"
                 val resolver = context.contentResolver
+                val collection = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+
+                // Clear any stale unfinished IS_PENDING=1 entry owned by TK Studio with same name
+                runCatching {
+                    val staleSelection = "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${android.provider.MediaStore.MediaColumns.IS_PENDING} = 1"
+                    resolver.delete(collection, staleSelection, arrayOf(sourceFile.name))
+                }
+
+                // Resolve clean filename so repeated downloads never collide on MediaStore strict names
+                val ext = sourceFile.extension.takeIf { it.isNotBlank() }?.let { ".$it" } ?: ""
+                val base = sourceFile.nameWithoutExtension
+                val existingConflict = runCatching {
+                    resolver.query(
+                        collection,
+                        arrayOf(android.provider.MediaStore.MediaColumns._ID),
+                        "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                        arrayOf(sourceFile.name, "%TK Studio%"),
+                        null
+                    )?.use { c -> c.count > 0 }
+                }.getOrDefault(false) ?: false
+
+                val targetName = if (!existingConflict) {
+                    sourceFile.name
+                } else {
+                    val stamp = java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(java.util.Date())
+                    "${base}_$stamp$ext"
+                }
+
                 val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, uniqueName)
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, targetName)
                     put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                    put(
-                        android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
-                        android.os.Environment.DIRECTORY_DOWNLOADS + "/TK Studio"
-                    )
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relDir)
                     put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
                 }
-                val collection = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
                 val itemUri = resolver.insert(collection, values)
-                    ?: throw IllegalStateException("MediaStore could not create Downloads/TK Studio/$uniqueName")
+                    ?: throw IllegalStateException("MediaStore could not create Downloads/TK Studio/$targetName")
+                var bytesCopied = 0L
                 try {
                     resolver.openOutputStream(itemUri)?.use { out ->
-                        FileInputStream(sourceFile).use { input -> input.copyTo(out) }
+                        FileInputStream(sourceFile).use { input ->
+                            bytesCopied = input.copyTo(out, bufferSize = 32 * 1024)
+                        }
+                        out.flush()
                     } ?: throw IllegalStateException("Could not open Downloads output stream")
+                    require(bytesCopied > 0L) { "Zero bytes written to Downloads." }
                     val doneValues = android.content.ContentValues().apply {
                         put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
                     }
                     resolver.update(itemUri, doneValues, null, null)
+
+                    // Trigger media scanner if physical _DATA column is exposed
+                    runCatching {
+                        resolver.query(
+                            itemUri,
+                            arrayOf(android.provider.MediaStore.MediaColumns.DATA),
+                            null,
+                            null,
+                            null
+                        )?.use { c ->
+                            if (c.moveToFirst()) {
+                                val dataPath = c.getString(0)
+                                if (!dataPath.isNullOrBlank()) {
+                                    android.media.MediaScannerConnection.scanFile(
+                                        context,
+                                        arrayOf(dataPath),
+                                        arrayOf(mimeType),
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                    }
                 } catch (e: Throwable) {
                     runCatching { resolver.delete(itemUri, null, null) }
                     throw e
                 }
-                "Downloads/TK Studio/$uniqueName" to itemUri
+                "Downloads/TK Studio/$targetName" to itemUri
             }
         }
 

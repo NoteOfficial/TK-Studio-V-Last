@@ -54,6 +54,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.ApkToolRepository
 import com.example.data.LocalizationEngine
 import com.example.data.TutorialsRepository
 import com.example.data.db.CrashRecoveryEntity
@@ -104,10 +110,22 @@ fun HomeScreen(
     onRestoreDraft: (CrashRecoveryEntity) -> Unit,
     onDismissDraft: (String) -> Unit,
     onQuickBuild: () -> Unit,
+    apkRepo: ApkToolRepository? = null,
+    onDownloadApk: (File, () -> Unit) -> Unit = { _, _ -> },
+    onSaveApkToUri: (File, Uri) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
+    val context = LocalContext.current
     val str = remember(settings.languageCode) { LocalizationEngine.stringsFor(settings.languageCode) }
+    var pendingSaveHomeApk by remember { mutableStateOf<File?>(null) }
+    val saveHomeApkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        val file = pendingSaveHomeApk
+        if (uri != null && file != null) onSaveApkToUri(file, uri)
+        pendingSaveHomeApk = null
+    }
 
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -195,9 +213,9 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         val envPillText = when {
-                            state.isInitializing -> "Checking Env..."
-                            state.envHealth == null -> "Env Unknown"
-                            else -> "Env Ready • $availableToolsCount/${state.toolchainItems.size} Tools"
+                            state.isInitializing -> "Checking..."
+                            state.envHealth == null -> "Env Check"
+                            else -> "Ready • $availableToolsCount/${state.toolchainItems.size} Tools"
                         }
                         val envPillColor = when {
                             state.isInitializing -> p.cyan
@@ -352,9 +370,9 @@ fun HomeScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (state.projects.isEmpty()) {
-                        "Your workspace is clean. Start a new Web App, Web-to-APK wrapper, or import an existing ZIP archive."
+                        "Create a new project or import a ZIP archive."
                     } else {
-                        "${state.projects.size} workspace project(s) • ${formatBytes(state.storageUsageBytes)} used"
+                        "${state.projects.size} project(s) • ${formatBytes(state.storageUsageBytes)} used"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = p.textSecondary
@@ -532,6 +550,8 @@ fun HomeScreen(
                 }
             } else {
                 val latest = state.buildHistory.first()
+                val latestFile = latest.outputPath?.let { File(it) }?.takeIf { it.exists() }
+                val isLatestApk = latest.success && latestFile?.extension.equals("apk", ignoreCase = true)
                 GlassCard(onClick = onNavigateBuildCenter, glowAccent = if (latest.success) p.success else p.error) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -541,7 +561,7 @@ fun HomeScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(latest.projectName, style = MaterialTheme.typography.titleMedium, color = p.text)
                             Text(
-                                "${latest.profile.label} • ${latest.durationMs} ms",
+                                "${latest.profile.label} • ${latest.durationMs} ms${latestFile?.let { " • ${formatBytes(it.length())}" } ?: ""}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
@@ -550,6 +570,50 @@ fun HomeScreen(
                             text = latest.stage.label,
                             color = if (latest.success) p.success else p.error
                         )
+                    }
+                    if (isLatestApk && latestFile != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (apkRepo != null) {
+                                SoftChip(
+                                    label = "Install APK",
+                                    selected = true,
+                                    icon = Icons.Rounded.InstallMobile,
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(apkRepo.createInstallHandoffIntent(latestFile))
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("home_install_apk_button")
+                                )
+                            }
+                            SoftChip(
+                                label = "Download APK",
+                                selected = true,
+                                icon = Icons.Rounded.Download,
+                                onClick = {
+                                    onDownloadApk(latestFile) {
+                                        pendingSaveHomeApk = latestFile
+                                        saveHomeApkLauncher.launch(latestFile.name)
+                                    }
+                                },
+                                modifier = Modifier.testTag("home_download_apk_button")
+                            )
+                            SoftChip(
+                                label = "Save As...",
+                                selected = false,
+                                icon = Icons.Rounded.Download,
+                                onClick = {
+                                    pendingSaveHomeApk = latestFile
+                                    saveHomeApkLauncher.launch(latestFile.name)
+                                }
+                            )
+                        }
                     }
                 }
             }

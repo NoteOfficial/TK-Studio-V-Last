@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.ApkToolRepository
 import com.example.data.AssetStudioEngine
 import com.example.data.BackupRepository
+import com.example.data.BuildAutoRepairEngine
 import com.example.data.BuildPipelineEngine
 import com.example.data.CodeMapReport
 import com.example.data.CodeMapScannerEngine
@@ -46,6 +47,7 @@ import com.example.model.BuildConfigSpec
 import com.example.model.BuildMode
 import com.example.model.BuildProfile
 import com.example.model.BuildRecord
+import com.example.model.BuildRepairProposal
 import com.example.model.BuildReportFormat
 import com.example.model.BuildStage
 import com.example.model.BuildStepRecord
@@ -75,6 +77,7 @@ import com.example.model.SigningKeyInfo
 import com.example.model.StudioEventLogger
 import com.example.model.ToolchainEnvironmentReport
 import com.example.model.ToolchainItem
+import com.example.model.TopBannerNotification
 import com.example.model.WebWrapperPreview
 import com.example.model.WorkflowDiffPreview
 import com.example.model.WorkspaceNode
@@ -96,8 +99,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 data class TaskNotification(
@@ -166,6 +171,10 @@ data class StudioUiState(
     val activeBuildSteps: List<BuildStepRecord> = emptyList(),
     val buildHistory: List<BuildRecord> = emptyList(),
     val lastExportedReportPath: String? = null,
+    val completedBuildRecord: BuildRecord? = null,
+    val completedBuildSavedPath: String? = null,
+    val autoRepairProposal: BuildRepairProposal? = null,
+    val isRunningAutoRepair: Boolean = false,
     val incrementalCacheCount: Int = 0,
     val lastCacheHitSummary: String = "",
 
@@ -226,6 +235,7 @@ data class StudioUiState(
     // Storage & Notifications
     val storageUsageBytes: Long = 0L,
     val notifications: List<TaskNotification> = emptyList(),
+    val topBanner: TopBannerNotification? = null,
     val snackbarMessage: String? = null
 )
 
@@ -252,7 +262,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val testQaEngine = TestQaEngine(application)
 
     val settings: StateFlow<AppSettingsState> = settingsStore.settingsFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsState())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, settingsStore.readInitialSync())
 
     private val _uiState = MutableStateFlow(StudioUiState())
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
@@ -262,8 +272,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var ciPollingJob: Job? = null
     private var editorSaveJob: Job? = null
     private var previewReloadJob: Job? = null
+    private var bannerDismissJob: Job? = null
     private var lastUndoPushMs: Long = 0L
     private var lastBackgroundTimestampMs: Long = 0L
+    private var lastBuildSigningPassword: String = ""
+    private val artifactHashCache = ConcurrentHashMap<String, String>()
 
     private val artifactsDir: File
         get() = File(getApplication<Application>().filesDir, "tkstudio/ci_artifacts").apply { mkdirs() }
@@ -300,7 +313,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     val buildsD = async { buildEngine.loadHistory() }
                     val keysD = async { signingRepo.loadKeys() }
                     val snapsD = async { backupRepo.loadSnapshots() }
-                    val storageD = async { workspaceRepo.getTotalStorageUsageBytes() }
                     val breakdownD = async { envHealthEngine.computeStorageBreakdown() }
                     val artsD = async { loadDownloadedArtifactsFromDisk() }
 
@@ -312,6 +324,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         enabled = currentSettings.pinLockEnabled,
                         autoLockSeconds = currentSettings.autoLockSeconds
                     )
+                    val breakdown = breakdownD.await()
                     StartupSnapshot(
                         tools = tools,
                         toolEnv = toolEnv,
@@ -326,8 +339,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         builds = buildsD.await(),
                         keys = keysD.await(),
                         snaps = snapsD.await(),
-                        storage = storageD.await(),
-                        breakdown = breakdownD.await(),
+                        storage = breakdown.projectsBytes,
+                        breakdown = breakdown,
                         downloadedArts = artsD.await()
                     )
                 }
@@ -373,12 +386,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     selectedBuildProfile = loaded.currentSettings.defaultBuildProfile
                 )
             }
-            _uiState.value.projects.firstOrNull()?.let {
+            val activeBuildId = _uiState.value.selectedBuildProjectId
+            val activeBuildProj = _uiState.value.projects.firstOrNull { it.id == activeBuildId }
+                ?: _uiState.value.projects.firstOrNull()
+            activeBuildProj?.let { proj ->
                 if (loaded.currentSettings.openLastProjectOnStartup && _uiState.value.liveProjectFiles.isEmpty()) {
-                    selectLiveCodingProject(it.id)
+                    selectLiveCodingProject(proj.id)
                 }
-                refreshBuildDiagnostics(it.id)
-                refreshLocalGit(it)
+                selectBuildProject(proj.id)
+                refreshLocalGit(proj)
             }
         }
     }
@@ -402,26 +418,57 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val downloadedArts: List<DownloadedArtifactRecord>
     )
 
-    fun clearSnackbar() {
-        _uiState.update { it.copy(snackbarMessage = null) }
+    fun dismissTopBanner() {
+        bannerDismissJob?.cancel()
+        _uiState.update { it.copy(topBanner = null, snackbarMessage = null) }
     }
 
-    fun showMessage(msg: String, isError: Boolean = false) {
+    fun clearSnackbar() = dismissTopBanner()
+
+    private fun showTopBanner(
+        title: String,
+        message: String,
+        isError: Boolean = false,
+        isProgress: Boolean = false,
+        autoDismissMs: Long = 3500L
+    ) {
+        val banner = TopBannerNotification(
+            id = UUID.randomUUID().toString().take(8),
+            title = title,
+            message = message,
+            isError = isError,
+            isProgress = isProgress
+        )
+        _uiState.update { it.copy(topBanner = banner, snackbarMessage = null) }
+        bannerDismissJob?.cancel()
+        if (!isProgress && autoDismissMs > 0L) {
+            bannerDismissJob = viewModelScope.launch {
+                delay(autoDismissMs)
+                _uiState.update { st ->
+                    if (st.topBanner?.id == banner.id) st.copy(topBanner = null) else st
+                }
+            }
+        }
+    }
+
+    fun showMessage(
+        msg: String,
+        isError: Boolean = false,
+        title: String = if (isError) "Action Failed" else "TK Studio"
+    ) {
         val safeMsg = StudioEventLogger.redact(msg)
         StudioEventLogger.log(if (isError) "WARN" else "INFO", "StudioUI", safeMsg)
         val note = TaskNotification(
             id = UUID.randomUUID().toString().take(8),
-            title = if (isError) "Task Issue" else "TK Studio",
+            title = title,
             detail = safeMsg,
             timestamp = System.currentTimeMillis(),
             isError = isError
         )
         _uiState.update {
-            it.copy(
-                snackbarMessage = safeMsg,
-                notifications = (listOf(note) + it.notifications).take(25)
-            )
+            it.copy(notifications = (listOf(note) + it.notifications).take(25))
         }
+        showTopBanner(title = title, message = safeMsg, isError = isError, isProgress = false)
     }
 
     // --- Settings & Theme (never resets editor/build state) ---
@@ -526,22 +573,31 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val created = workspaceRepo.createProject(name, type, packageId)
             val projects = workspaceRepo.loadProjects()
+            val breakdown = envHealthEngine.computeStorageBreakdown()
             _uiState.update {
                 it.copy(
                     projects = projects,
-                    storageUsageBytes = workspaceRepo.getTotalStorageUsageBytes(),
-                    storageBreakdown = envHealthEngine.computeStorageBreakdown(),
+                    storageUsageBytes = breakdown.projectsBytes,
+                    storageBreakdown = breakdown,
                     selectedBuildProjectId = created.id
                 )
             }
+            selectBuildProject(created.id)
             selectLiveCodingProject(created.id)
-            showMessage("Created '${created.name}'")
+            showMessage("Created '${created.name}'", title = "Project Ready")
         }
     }
 
     fun importZipProject(uri: Uri) {
         activeImportJob?.cancel()
         activeImportJob = viewModelScope.launch {
+            showTopBanner("Importing ZIP", "Scanning and extracting project archive...", isProgress = true)
+            notificationManager.postProgressNotification(
+                id = 1004,
+                title = "Importing Project ZIP",
+                message = "Extracting archive safely into workspace...",
+                deepLinkRoute = "project"
+            )
             _uiState.update {
                 it.copy(
                     isImportingProject = true,
@@ -559,19 +615,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             result.onSuccess { proj ->
                 val projects = workspaceRepo.loadProjects()
+                val breakdown = envHealthEngine.computeStorageBreakdown()
                 _uiState.update {
                     it.copy(
                         isImportingProject = false,
                         projects = projects,
-                        storageUsageBytes = workspaceRepo.getTotalStorageUsageBytes(),
-                        storageBreakdown = envHealthEngine.computeStorageBreakdown()
+                        storageUsageBytes = breakdown.projectsBytes,
+                        storageBreakdown = breakdown
                     )
                 }
+                selectBuildProject(proj.id)
                 selectLiveCodingProject(proj.id)
-                showMessage("Imported '${proj.name}' (${proj.fileCount} files)")
+                val doneMsg = "Imported '${proj.name}' (${proj.fileCount} files)"
+                showMessage(doneMsg, title = "Import Complete")
+                notificationManager.postTaskNotification(
+                    id = 1004,
+                    title = "Import Complete",
+                    message = doneMsg,
+                    deepLinkRoute = "project"
+                )
             }.onFailure { err ->
                 _uiState.update { it.copy(isImportingProject = false) }
-                showMessage("Import failed: ${err.message}", isError = true)
+                val failMsg = "Import failed: ${err.message}"
+                showMessage(failMsg, isError = true, title = "Import Failed")
+                notificationManager.postTaskNotification(
+                    id = 1004,
+                    title = "Import Failed",
+                    message = err.message ?: "ZIP import error",
+                    deepLinkRoute = "project"
+                )
             }
         }
     }
@@ -584,10 +656,31 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun exportProjectZip(project: ProjectMetadata, destUri: Uri) {
         viewModelScope.launch {
+            showTopBanner("Exporting ZIP", "Packing ${project.name}...", isProgress = true)
+            notificationManager.postProgressNotification(
+                id = 1005,
+                title = "Exporting ${project.name}",
+                message = "Compressing project archive...",
+                deepLinkRoute = "project"
+            )
             workspaceRepo.exportProjectZip(project, destUri).onSuccess { bytes ->
-                showMessage("Exported ${project.name} (${bytes / 1024} KB)")
+                val msg = "Exported ${project.name} (${bytes / 1024} KB)"
+                showMessage(msg, title = "Export Complete")
+                notificationManager.postTaskNotification(
+                    id = 1005,
+                    title = "ZIP Export Complete",
+                    message = msg,
+                    deepLinkRoute = "project"
+                )
             }.onFailure {
-                showMessage("Export failed: ${it.message}", isError = true)
+                val msg = "Export failed: ${it.message}"
+                showMessage(msg, isError = true, title = "Export Failed")
+                notificationManager.postTaskNotification(
+                    id = 1005,
+                    title = "ZIP Export Failed",
+                    message = it.message ?: "Export error",
+                    deepLinkRoute = "project"
+                )
             }
         }
     }
@@ -647,6 +740,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openProjectExplorer(project: ProjectMetadata, relativePath: String = "") {
+        if (_uiState.value.selectedBuildProjectId != project.id) {
+            selectBuildProject(project.id)
+        }
         viewModelScope.launch {
             val nodes = workspaceRepo.listDirectory(project, relativePath)
             _uiState.update {
@@ -789,6 +885,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Live Coding ---
     fun selectLiveCodingProject(projectId: String) {
+        if (_uiState.value.selectedBuildProjectId != projectId) {
+            selectBuildProject(projectId)
+        }
         viewModelScope.launch {
             flushPendingEditorSave(null)
             val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return@launch
@@ -1158,12 +1257,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // --- Build Center + Incremental Cache (#17, #18, #22) ---
+    fun dismissCompletedBuildDialog() {
+        _uiState.update { it.copy(completedBuildRecord = null, completedBuildSavedPath = null) }
+    }
+
     fun selectBuildProject(projectId: String) {
         val proj = _uiState.value.projects.firstOrNull { it.id == projectId }
         _uiState.update { st ->
+            val projectChanged = st.selectedBuildProjectId != projectId ||
+                st.buildConfigSpec.appName == "TK App" ||
+                st.buildConfigSpec.appName.isBlank()
             st.copy(
                 selectedBuildProjectId = projectId,
-                buildConfigSpec = if (proj != null) {
+                buildConfigSpec = if (proj != null && projectChanged) {
                     st.buildConfigSpec.copy(
                         appName = proj.name,
                         packageId = proj.packageId.ifBlank {
@@ -1270,6 +1376,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             showMessage("Create or select a project first.", isError = true)
             return
         }
+        lastBuildSigningPassword = signingPassword
         activeBuildJob?.cancel()
         activeBuildJob = viewModelScope.launch {
             val queueId = UUID.randomUUID().toString().take(8)
@@ -1282,6 +1389,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.value.buildConfigSpec
             }
             val selectedKey = _uiState.value.signingKeys.firstOrNull { it.alias == cfg.signingAlias }
+
+            showTopBanner("Build Started", "Building ${proj.name} (${profile.label})...", isProgress = true)
+            if (settings.value.notifyBuildComplete) {
+                notificationManager.postProgressNotification(
+                    id = 1001,
+                    title = "Building ${proj.name}",
+                    message = "Running 18-step APK build pipeline (${profile.label})...",
+                    deepLinkRoute = "build"
+                )
+            }
 
             dao.upsertBuildQueue(
                 BuildQueueEntity(
@@ -1310,6 +1427,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update {
                 it.copy(
                     isBuilding = true,
+                    autoRepairProposal = null,
                     activeBuildStage = BuildStage.PREPARING,
                     activeBuildProgress = 0.02f,
                     activeBuildStatusText = "Preparing 18-step pipeline ($cacheSummary)...",
@@ -1396,32 +1514,46 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 workspaceRepo.updateBuildStatus(proj.id, statusTag)
                 val history = buildEngine.loadHistory()
                 refreshProjectsOnly()
+                val repairProposal = if (!record.success) {
+                    withContext(Dispatchers.IO) {
+                        BuildAutoRepairEngine.diagnoseBuildFailure(proj, cfg, record, null)
+                    }.takeIf { it.issues.isNotEmpty() }
+                } else null
+                val breakdown = envHealthEngine.computeStorageBreakdown()
                 _uiState.update { st ->
                     val apps = MyApplicationsEngine.deriveApplications(st.projects, history, st.signingKeys, st.downloadedArtifacts)
                     st.copy(
                         isBuilding = false,
+                        selectedBuildProjectId = proj.id,
                         activeBuildStage = record.stage,
                         activeBuildLogs = record.logLines,
                         activeBuildSteps = record.steps,
                         buildHistory = history,
                         myApplications = apps,
+                        completedBuildRecord = if (record.success && record.outputPath != null) record else null,
+                        completedBuildSavedPath = null,
+                        autoRepairProposal = repairProposal,
                         incrementalCacheCount = dao.countCacheEntries(),
-                        storageUsageBytes = workspaceRepo.getTotalStorageUsageBytes(),
-                        storageBreakdown = envHealthEngine.computeStorageBreakdown(),
+                        storageUsageBytes = breakdown.projectsBytes,
+                        storageBreakdown = breakdown,
                         recoveryDrafts = dao.getAllRecoveryRecords()
                     )
                 }
                 val statusMsg = when {
                     record.success && record.artifactKind == "SIGNED_APK" ->
-                        "Built Signed APK: ${File(record.outputPath.orEmpty()).name} (${record.durationMs}ms)"
+                        "${File(record.outputPath.orEmpty()).name} (${record.durationMs}ms) — tap Download to save"
                     record.success -> "Verified ${record.artifactKind} (${record.durationMs}ms)"
                     else -> "Build ${record.stage.label}: ${record.errorCode ?: "Check logs"}"
                 }
-                showMessage(statusMsg, isError = !record.success)
+                showMessage(
+                    msg = statusMsg,
+                    isError = !record.success,
+                    title = if (record.success) "APK Build Ready" else "Build Failed"
+                )
                 if (settings.value.notifyBuildComplete) {
                     notificationManager.postTaskNotification(
                         id = 1001,
-                        title = if (record.success) "Build Complete: ${proj.name}" else "Build Failed: ${proj.name}",
+                        title = if (record.success) "APK Ready: ${proj.name}" else "Build Failed: ${proj.name}",
                         message = statusMsg,
                         deepLinkRoute = "build"
                     )
@@ -1440,16 +1572,88 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         updatedAt = System.currentTimeMillis()
                     )
                 )
+                val repairProposal = withContext(Dispatchers.IO) {
+                    BuildAutoRepairEngine.diagnoseBuildFailure(proj, cfg, null, errText)
+                }.takeIf { it.issues.isNotEmpty() }
                 _uiState.update {
                     it.copy(
                         isBuilding = false,
                         activeBuildStage = BuildStage.FAILED,
                         activeBuildStatusText = "Build failed: $errText",
                         activeBuildLogs = it.activeBuildLogs + "[FAILED] $errText",
+                        autoRepairProposal = repairProposal,
                         recoveryDrafts = dao.getAllRecoveryRecords()
                     )
                 }
-                showMessage("Build failed: $errText", isError = true)
+                showMessage("Build failed: $errText", isError = true, title = "Build Failed")
+                if (settings.value.notifyBuildComplete) {
+                    notificationManager.postTaskNotification(
+                        id = 1001,
+                        title = "Build Failed: ${proj.name}",
+                        message = errText,
+                        deepLinkRoute = "build"
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleRepairIssueSelection(issueId: String) {
+        _uiState.update { st ->
+            val prop = st.autoRepairProposal ?: return@update st
+            val nextIssues = prop.issues.map { iss ->
+                if (iss.id == issueId) iss.copy(selected = !iss.selected) else iss
+            }
+            st.copy(autoRepairProposal = prop.copy(issues = nextIssues))
+        }
+    }
+
+    fun dismissAutoRepairProposal() {
+        _uiState.update { it.copy(autoRepairProposal = null) }
+    }
+
+    fun confirmAndRunAutoRepair() {
+        val prop = _uiState.value.autoRepairProposal ?: return
+        val proj = _uiState.value.projects.firstOrNull { it.id == prop.projectId } ?: return
+        if (prop.issues.none { it.selected }) {
+            showMessage("Select at least one issue to repair.", isError = true, title = "Auto Repair")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningAutoRepair = true) }
+            showTopBanner("Auto Repair Started", "Fixing build issues in ${proj.name}...", isProgress = true)
+            notificationManager.postProgressNotification(
+                id = 1003,
+                title = "Auto Repair Running",
+                message = "Applying fixes to ${proj.name}...",
+                deepLinkRoute = "build"
+            )
+            val result = withContext(Dispatchers.IO) {
+                BuildAutoRepairEngine.applySelectedRepairs(proj, _uiState.value.buildConfigSpec, prop)
+            }
+            _uiState.update {
+                it.copy(
+                    isRunningAutoRepair = false,
+                    autoRepairProposal = null,
+                    buildConfigSpec = result.updatedConfig
+                )
+            }
+            refreshProjectsOnly()
+            reloadLiveTabsForProject(proj)
+            val summary = if (result.appliedCount > 0) {
+                "Fixed ${result.appliedCount} issue(s) across ${result.modifiedFiles.size} item(s). Rebuilding..."
+            } else {
+                "No automatic edits matched; check Build Log for details."
+            }
+            showMessage(summary, isError = result.appliedCount == 0, title = "Auto Repair Complete")
+            notificationManager.postTaskNotification(
+                id = 1003,
+                title = "Auto Repair Complete",
+                message = summary,
+                deepLinkRoute = "build"
+            )
+            if (result.appliedCount > 0) {
+                startBuild(lastBuildSigningPassword)
             }
         }
     }
@@ -1474,11 +1678,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 activeBuildStatusText = "Cancelled by user"
             )
         }
-        showMessage("Build cancelled")
+        showMessage("Build cancelled", title = "Build Cancelled")
+        if (settings.value.notifyBuildComplete) {
+            notificationManager.postTaskNotification(
+                id = 1001,
+                title = "Build Cancelled",
+                message = "APK build was cancelled.",
+                deepLinkRoute = "build"
+            )
+        }
     }
 
     fun saveArtifactToUri(sourceFile: File, destUri: Uri) {
         viewModelScope.launch {
+            showTopBanner("Saving APK", "Writing ${sourceFile.name}...", isProgress = true)
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     require(sourceFile.exists() && sourceFile.isFile) { "Artifact file missing: ${sourceFile.name}" }
@@ -1487,8 +1700,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     } ?: throw IllegalStateException("Cannot write to selected destination.")
                 }
             }
-            res.onSuccess { showMessage("Saved ${sourceFile.name} to device storage") }
-                .onFailure { showMessage("Save failed: ${it.message}", isError = true) }
+            res.onSuccess {
+                _uiState.update { st ->
+                    if (st.completedBuildRecord?.outputPath == sourceFile.absolutePath) {
+                        st.copy(completedBuildSavedPath = "Device Storage (${sourceFile.name})")
+                    } else st
+                }
+                showMessage("Saved ${sourceFile.name} to device storage", title = "Download Complete")
+                notificationManager.postTaskNotification(
+                    id = 1002,
+                    title = "APK Saved",
+                    message = "Saved ${sourceFile.name} to device storage.",
+                    deepLinkRoute = "build"
+                )
+            }.onFailure {
+                showMessage("Save failed: ${it.message}", isError = true, title = "Download Failed")
+            }
         }
     }
 
@@ -1497,9 +1724,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         onNeedsSafFallback: (() -> Unit)? = null
     ) {
         viewModelScope.launch {
+            showTopBanner("Downloading APK", "Saving ${sourceFile.name} to Downloads...", isProgress = true)
+            if (settings.value.notifyBuildComplete) {
+                notificationManager.postProgressNotification(
+                    id = 1002,
+                    title = "Downloading APK",
+                    message = "Saving ${sourceFile.name} to Downloads/TK Studio...",
+                    deepLinkRoute = "build"
+                )
+            }
             apkRepo.downloadArtifactToPublicDownloads(sourceFile)
                 .onSuccess { (savedLabel, _) ->
-                    showMessage("Downloaded to $savedLabel")
+                    _uiState.update { st ->
+                        if (st.completedBuildRecord?.outputPath == sourceFile.absolutePath) {
+                            st.copy(completedBuildSavedPath = savedLabel)
+                        } else st
+                    }
+                    showMessage("Saved to $savedLabel", title = "Download Complete")
                     if (settings.value.notifyBuildComplete) {
                         notificationManager.postTaskNotification(
                             id = 1002,
@@ -1511,9 +1752,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 .onFailure { err ->
                     if (err.message == "SAF_REQUIRED" && onNeedsSafFallback != null) {
+                        dismissTopBanner()
                         onNeedsSafFallback()
                     } else {
-                        showMessage("Download failed: ${err.message}", isError = true)
+                        val msg = "Download failed: ${err.message}"
+                        showMessage(msg, isError = true, title = "Download Failed")
+                        notificationManager.postTaskNotification(
+                            id = 1002,
+                            title = "Download Failed",
+                            message = err.message ?: "Unable to save file to Downloads",
+                            deepLinkRoute = "build"
+                        )
                     }
                 }
         }
@@ -1548,10 +1797,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val newEntries = mutableListOf<IncrementalCacheEntity>()
         val now = System.currentTimeMillis()
         root.walkTopDown()
-            .filter {
-                it.isFile &&
-                    !it.absolutePath.contains("${File.separator}.tkstudio_git") &&
-                    !it.absolutePath.contains("${File.separator}.tkstudio_repair_backups")
+            .filter { file ->
+                if (!file.isFile) return@filter false
+                val rel = file.relativeTo(root).path.replace(File.separatorChar, '/')
+                !BuildPipelineEngine.run { com.example.data.BuildVerificationUtils.isIgnoredSourcePath(rel) }
             }
             .forEach { file ->
                 val rel = file.relativeTo(root).path.replace(File.separatorChar, '/')
@@ -2070,6 +2319,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 showMessage("Authorize GitHub account first.", isError = true)
                 return@launch
             }
+            showTopBanner("Cloning Repository", "Cloning $owner/$repo@$branch...", isProgress = true)
+            notificationManager.postProgressNotification(
+                id = 2001,
+                title = "Cloning $owner/$repo",
+                message = "Downloading repository snapshot ($branch)...",
+                deepLinkRoute = "git"
+            )
             _uiState.update { it.copy(isPushingOrCloningGit = true, gitCiError = null) }
             val destDir = workspaceRepo.allocateProjectDir(repo)
             githubRepo.cloneRepoToDirectory(owner, repo, branch, token, destDir).onSuccess { fileCount ->
@@ -2086,14 +2342,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 refreshProjectsOnly()
+                selectBuildProject(meta.id)
                 selectLiveCodingProject(meta.id)
                 refreshLocalGit(meta)
                 _uiState.update { it.copy(isPushingOrCloningGit = false) }
-                showMessage("Cloned $owner/$repo ($fileCount files)")
+                val msg = "Cloned $owner/$repo ($fileCount files)"
+                showMessage(msg, title = "Clone Complete")
+                notificationManager.postTaskNotification(2001, "Clone Complete", msg, "git")
             }.onFailure { err ->
                 destDir.deleteRecursively()
                 _uiState.update { it.copy(isPushingOrCloningGit = false, gitCiError = err.message) }
-                showMessage("Clone failed: ${err.message}", isError = true)
+                showMessage("Clone failed: ${err.message}", isError = true, title = "Clone Failed")
+                notificationManager.postTaskNotification(2001, "Clone Failed", err.message ?: "Git clone error", "git")
             }
         }
     }
@@ -2110,6 +2370,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 showMessage("Authorize GitHub token first.", isError = true)
                 return@launch
             }
+            showTopBanner("Pulling Branch", "Syncing ${s.githubOwner}/${s.githubRepo}@${s.githubBranch}...", isProgress = true)
+            notificationManager.postProgressNotification(
+                id = 2004,
+                title = "Pulling ${s.githubOwner}/${s.githubRepo}",
+                message = "Syncing ${s.githubBranch} into ${project.name}...",
+                deepLinkRoute = "git"
+            )
             _uiState.update { it.copy(isPushingOrCloningGit = true, gitCiError = null) }
             backupRepo.createSnapshot(project, "Pre-pull (${s.githubBranch})", null).onSuccess {
                 _uiState.update { it.copy(backups = backupRepo.loadSnapshots()) }
@@ -2120,11 +2387,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     refreshLocalGit(project)
                     if (_uiState.value.liveProjectId == project.id) selectLiveCodingProject(project.id)
                     _uiState.update { it.copy(isPushingOrCloningGit = false) }
-                    showMessage("Pulled $count file(s) from ${s.githubOwner}/${s.githubRepo}@${s.githubBranch}")
+                    val msg = "Pulled $count file(s) from ${s.githubOwner}/${s.githubRepo}@${s.githubBranch}"
+                    showMessage(msg, title = "Pull Complete")
+                    notificationManager.postTaskNotification(2004, "Pull Complete", msg, "git")
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(isPushingOrCloningGit = false, gitCiError = err.message) }
-                    showMessage("Pull failed: ${err.message}", isError = true)
+                    showMessage("Pull failed: ${err.message}", isError = true, title = "Pull Failed")
+                    notificationManager.postTaskNotification(2004, "Pull Failed", err.message ?: "Git pull error", "git")
                 }
         }
     }
@@ -2144,6 +2414,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 showMessage("No local changed files to push via Contents API.")
                 return@launch
             }
+            showTopBanner("Pushing Changes", "Pushing ${paths.size} file(s) to ${config.owner}/${config.repo}...", isProgress = true)
+            notificationManager.postProgressNotification(
+                id = 2005,
+                title = "Pushing to GitHub",
+                message = "Uploading ${paths.size} file(s) to ${config.owner}/${config.repo}...",
+                deepLinkRoute = "git"
+            )
             _uiState.update { it.copy(isPushingOrCloningGit = true, gitCiError = null) }
             githubRepo.pushFilesViaContentsApi(config, token, File(project.directoryPath), paths, commitMessage)
                 .onSuccess { count ->
@@ -2158,12 +2435,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     refreshLocalGit(project)
                     _uiState.update { it.copy(isPushingOrCloningGit = false) }
-                    showMessage("Pushed $count file(s) to ${config.owner}/${config.repo}")
+                    val msg = "Pushed $count file(s) to ${config.owner}/${config.repo}"
+                    showMessage(msg, title = "Push Complete")
+                    notificationManager.postTaskNotification(2005, "Push Complete", msg, "git")
                     fetchGitHubRemote()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(isPushingOrCloningGit = false, gitCiError = err.message) }
-                    showMessage("Push failed: ${err.message}", isError = true)
+                    showMessage("Push failed: ${err.message}", isError = true, title = "Push Failed")
+                    notificationManager.postTaskNotification(2005, "Push Failed", err.message ?: "Git push error", "git")
                 }
         }
     }
@@ -2248,17 +2528,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val config = GitRepoConfig(s.githubOwner, s.githubRepo, s.githubBranch, token.isNotBlank())
             _uiState.update { it.copy(isDownloadingArtifact = true) }
             githubRepo.downloadArtifactZipAndVerify(config, token, artifact, artifactsDir).onSuccess { rec ->
-                val list = loadDownloadedArtifactsFromDisk()
+            val list = loadDownloadedArtifactsFromDisk()
+                val breakdown = envHealthEngine.computeStorageBreakdown()
                 _uiState.update {
                     it.copy(
                         downloadedArtifacts = list,
                         isDownloadingArtifact = false,
-                        storageBreakdown = envHealthEngine.computeStorageBreakdown(),
-                        storageUsageBytes = workspaceRepo.getTotalStorageUsageBytes()
+                        storageBreakdown = breakdown,
+                        storageUsageBytes = breakdown.projectsBytes
                     )
                 }
                 val apkNote = if (rec.extractedApkPath != null) " • APK ready to inspect" else ""
-                showMessage("Downloaded ${rec.name} (SHA-256 ${rec.sha256.take(10)}...)$apkNote")
+                showMessage("Downloaded ${rec.name} (SHA-256 ${rec.sha256.take(10)}...)$apkNote", title = "Artifact Ready")
                 if (settings.value.notifyBuildComplete) {
                     notificationManager.postTaskNotification(
                         id = 2003,
@@ -2269,7 +2550,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }.onFailure { err ->
                 _uiState.update { it.copy(isDownloadingArtifact = false) }
-                showMessage("Artifact download failed: ${err.message}", isError = true)
+                showMessage("Artifact download failed: ${err.message}", isError = true, title = "Download Failed")
             }
         }
     }
@@ -2280,11 +2561,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 File(record.localPath).delete()
                 record.extractedDirPath?.let { File(it).deleteRecursively() }
             }
+            val breakdown = envHealthEngine.computeStorageBreakdown()
             _uiState.update {
                 it.copy(
                     downloadedArtifacts = loadDownloadedArtifactsFromDisk(),
-                    storageBreakdown = envHealthEngine.computeStorageBreakdown(),
-                    storageUsageBytes = workspaceRepo.getTotalStorageUsageBytes()
+                    storageBreakdown = breakdown,
+                    storageUsageBytes = breakdown.projectsBytes
                 )
             }
             showMessage("Deleted local artifact '${record.name}'")
@@ -2350,7 +2632,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val apkInside = if (extractDir.exists()) {
                     extractDir.walkTopDown().firstOrNull { it.isFile && it.extension.equals("apk", ignoreCase = true) }
                 } else null
-                val sha = MessageDigest.getInstance("SHA-256").digest(zip.readBytes()).joinToString("") { "%02x".format(it) }
+                val cacheKey = "${zip.absolutePath}:${zip.lastModified()}:${zip.length()}"
+                val sha = artifactHashCache.getOrPut(cacheKey) {
+                    val md = MessageDigest.getInstance("SHA-256")
+                    val buf = ByteArray(16384)
+                    FileInputStream(zip).use { fis ->
+                        var r = fis.read(buf)
+                        while (r != -1) {
+                            md.update(buf, 0, r)
+                            r = fis.read(buf)
+                        }
+                    }
+                    md.digest().joinToString("") { "%02x".format(it) }
+                }
                 DownloadedArtifactRecord(
                     id = id,
                     name = name,
@@ -2367,17 +2661,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     // --- Security, App Lock PIN & Diagnostics ---
     fun runSecurityAudit() {
         viewModelScope.launch {
+            showTopBanner("Security Audit Started", "Scanning workspace & manifests...", isProgress = true)
+            notificationManager.postProgressNotification(
+                id = 3001,
+                title = "Security Audit Running",
+                message = "Scanning projects for secrets & manifest risks...",
+                deepLinkRoute = "security"
+            )
             _uiState.update { it.copy(isScanningSecurity = true) }
             val findings = securityEngine.runAudit(_uiState.value.projects, settings.value)
             val highCount = findings.count { it.severity == com.example.model.FindingSeverity.HIGH }
             _uiState.update { it.copy(securityFindings = findings, isScanningSecurity = false) }
-            if (highCount > 0 && settings.value.notifySecurityAlerts) {
+            val summary = if (highCount > 0) "$highCount high-risk finding(s) detected" else "Workspace security check clean"
+            showMessage(summary, isError = highCount > 0, title = "Security Audit Complete")
+            if (settings.value.notifySecurityAlerts) {
                 notificationManager.postTaskNotification(
                     id = 3001,
-                    title = "Security Audit: $highCount High-Risk Finding(s)",
-                    message = "Review potential secrets or workflow risks in Security Diagnostics.",
+                    title = if (highCount > 0) "Security Audit: $highCount High-Risk" else "Security Audit Passed",
+                    message = summary,
                     deepLinkRoute = "security",
-                    isSecurityAlert = true
+                    isSecurityAlert = highCount > 0
                 )
             }
         }
@@ -2476,21 +2779,38 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     // --- Backup & Revision ---
     fun createBackupSnapshot(project: ProjectMetadata, label: String, password: String?) {
         viewModelScope.launch {
+            showTopBanner("Backup Started", "Creating snapshot for ${project.name}...", isProgress = true)
+            if (settings.value.notifyBackupAlerts) {
+                notificationManager.postProgressNotification(
+                    id = 4001,
+                    title = "Creating Backup",
+                    message = "Snapshotting ${project.name}...",
+                    deepLinkRoute = "backup"
+                )
+            }
             _uiState.update { it.copy(isBackupBusy = true) }
             backupRepo.createSnapshot(project, label, password).onSuccess { snap ->
                 val list = backupRepo.loadSnapshots()
+                val breakdown = envHealthEngine.computeStorageBreakdown()
                 _uiState.update {
                     it.copy(
                         backups = list,
                         isBackupBusy = false,
-                        storageUsageBytes = workspaceRepo.getTotalStorageUsageBytes(),
-                        storageBreakdown = envHealthEngine.computeStorageBreakdown()
+                        storageUsageBytes = breakdown.projectsBytes,
+                        storageBreakdown = breakdown
                     )
                 }
-                showMessage("Created snapshot '${snap.name}'")
+                val msg = "Created snapshot '${snap.name}'"
+                showMessage(msg, title = "Backup Complete")
+                if (settings.value.notifyBackupAlerts) {
+                    notificationManager.postTaskNotification(4001, "Backup Complete", msg, "backup")
+                }
             }.onFailure {
                 _uiState.update { it.copy(isBackupBusy = false) }
-                showMessage("Backup failed: ${it.message}", isError = true)
+                showMessage("Backup failed: ${it.message}", isError = true, title = "Backup Failed")
+                if (settings.value.notifyBackupAlerts) {
+                    notificationManager.postTaskNotification(4001, "Backup Failed", it.message ?: "Snapshot failed", "backup")
+                }
             }
         }
     }
@@ -2532,11 +2852,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteBackup(snapshot: BackupSnapshot) {
         viewModelScope.launch {
             backupRepo.deleteSnapshot(snapshot)
+            val breakdown = envHealthEngine.computeStorageBreakdown()
             _uiState.update {
                 it.copy(
                     backups = backupRepo.loadSnapshots(),
-                    storageUsageBytes = workspaceRepo.getTotalStorageUsageBytes(),
-                    storageBreakdown = envHealthEngine.computeStorageBreakdown()
+                    storageUsageBytes = breakdown.projectsBytes,
+                    storageBreakdown = breakdown
                 )
             }
             showMessage("Snapshot deleted")
@@ -2610,13 +2931,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun cleanSafeCaches() {
         viewModelScope.launch {
             val freed = envHealthEngine.cleanSafeCaches()
+            val breakdown = envHealthEngine.computeStorageBreakdown()
             _uiState.update {
                 it.copy(
-                    storageUsageBytes = workspaceRepo.getTotalStorageUsageBytes(),
-                    storageBreakdown = envHealthEngine.computeStorageBreakdown()
+                    storageUsageBytes = breakdown.projectsBytes,
+                    storageBreakdown = breakdown
                 )
             }
-            showMessage("Cleaned ${freed / 1024} KB temporary cache (source/APKs/keys preserved)")
+            showMessage("Cleaned ${freed / 1024} KB temporary cache", title = "Cache Cleaned")
         }
     }
 
@@ -2712,22 +3034,39 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun createFullWorkspaceAndSettingsBackup(label: String, password: String?) {
         viewModelScope.launch {
+            showTopBanner("Studio Backup Started", "Archiving projects & settings...", isProgress = true)
+            if (settings.value.notifyBackupAlerts) {
+                notificationManager.postProgressNotification(
+                    id = 4002,
+                    title = "Creating Studio Backup",
+                    message = "Archiving all projects and settings...",
+                    deepLinkRoute = "backup"
+                )
+            }
             _uiState.update { it.copy(isBackupBusy = true) }
             val json = SettingsDataStore.exportSanitizedSettingsJson(settings.value)
             backupRepo.createStudioBundleSnapshot(_uiState.value.projects, json, label, password).onSuccess { snap ->
                 val list = backupRepo.loadSnapshots()
+                val breakdown = envHealthEngine.computeStorageBreakdown()
                 _uiState.update {
                     it.copy(
                         backups = list,
                         isBackupBusy = false,
-                        storageUsageBytes = workspaceRepo.getTotalStorageUsageBytes(),
-                        storageBreakdown = envHealthEngine.computeStorageBreakdown()
+                        storageUsageBytes = breakdown.projectsBytes,
+                        storageBreakdown = breakdown
                     )
                 }
-                showMessage("Created full studio bundle '${snap.name}' (excludes private signing keys)")
+                val msg = "Created bundle '${snap.name}'"
+                showMessage(msg, title = "Backup Complete")
+                if (settings.value.notifyBackupAlerts) {
+                    notificationManager.postTaskNotification(4002, "Studio Backup Complete", msg, "backup")
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(isBackupBusy = false) }
-                showMessage("Studio bundle failed: ${err.message}", isError = true)
+                showMessage("Studio bundle failed: ${err.message}", isError = true, title = "Backup Failed")
+                if (settings.value.notifyBackupAlerts) {
+                    notificationManager.postTaskNotification(4002, "Studio Backup Failed", err.message ?: "Bundle failed", "backup")
+                }
             }
         }
     }
@@ -2782,12 +3121,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private suspend fun refreshProjectsOnly() {
         val projects = workspaceRepo.loadProjects()
+        val breakdown = envHealthEngine.computeStorageBreakdown()
         _uiState.update {
             it.copy(
                 projects = projects,
                 myApplications = MyApplicationsEngine.deriveApplications(projects, it.buildHistory, it.signingKeys, it.downloadedArtifacts),
-                storageUsageBytes = workspaceRepo.getTotalStorageUsageBytes(),
-                storageBreakdown = envHealthEngine.computeStorageBreakdown()
+                storageUsageBytes = breakdown.projectsBytes,
+                storageBreakdown = breakdown
             )
         }
     }

@@ -4,6 +4,7 @@ import com.example.data.Aapt2ResourceEngine
 import com.example.data.AndroidSdkRegistryEngine
 import com.example.data.ApkSignerEngine
 import com.example.data.ApkToolRepository
+import com.example.data.BuildVerificationUtils
 import com.example.data.DexToolkitEngine
 import com.example.data.KotlinSourceAnalyzerEngine
 import com.example.data.KotlinUiAstCompilerEngine
@@ -173,6 +174,9 @@ class ToolchainEnginesTest {
 
             val resDrawable = File(dir, "app/src/main/res/drawable").apply { mkdirs() }
             File(resDrawable, "good_icon.png").writeBytes(byteArrayOf(1, 2, 3))
+            File(resDrawable, "card_bg.9.png").writeBytes(byteArrayOf(1, 2, 3))
+            File(dir, "app/build/res/drawable").apply { mkdirs() }
+            File(dir, "app/build/res/drawable/Ignored-Build-File.png").writeBytes(byteArrayOf(1, 2, 3))
             assertTrue(Aapt2ResourceEngine.lintResourcesInDirectory(dir).isEmpty())
 
             File(resDrawable, "Bad-Icon.png").writeBytes(byteArrayOf(1, 2, 3))
@@ -293,6 +297,13 @@ class ToolchainEnginesTest {
                 assertTrue("Expected label in aapt2 output:\n$aaptOut", aaptOut.contains("application-label:'My Web Store'"))
                 assertTrue("Expected launchable activity in aapt2 output:\n$aaptOut", aaptOut.contains("com.tkofficial.webwrapper.WebWrapperActivity"))
 
+                val (xmlCode, xmlTree) = execTool(
+                    File(sdkBuildTools, "aapt2").absolutePath,
+                    "dump", "xmltree", signedApk.absolutePath, "--file", "AndroidManifest.xml"
+                )
+                assertEquals("aapt2 dump xmltree failed:\n$xmlTree", 0, xmlCode)
+                assertTrue("Expected NoActionBar framework theme ref 0x01030129:\n$xmlTree", xmlTree.contains("0x01030129"))
+
                 val (alignCode, alignOut) = execTool(
                     File(sdkBuildTools, "zipalign").absolutePath,
                     "-c", "-v", "4", signedApk.absolutePath
@@ -340,6 +351,7 @@ class ToolchainEnginesTest {
             fun DemoCard() {
                 val raw = ${'"'}${'"'}${'"'}unclosed { brace in raw string${'"'}${'"'}${'"'}
                 val s = "escaped quote \" and brace } inside string"
+                val tpl = "Hello ${'$'}{raw.ifBlank { "Guest" }}!"
             }
         """.trimIndent()
 
@@ -574,6 +586,12 @@ class ToolchainEnginesTest {
             val resolvedHtml = WebToApkWrapperEngine.resolveHtmlEntryFile(File(dir, "nested_html"), "main.txt")
             assertNotNull("Expected recursive nested HTML entry resolution", resolvedHtml)
             assertEquals("subsite/home.html", resolvedHtml!!.relativeTo(File(dir, "nested_html")).path.replace(File.separatorChar, '/'))
+
+            // 3. Ignored build cache folders must exclude generated directories while keeping root/module Gradle scripts
+            assertTrue(BuildVerificationUtils.isIgnoredSourcePath("app/build/intermediates/classes.dex"))
+            assertTrue(BuildVerificationUtils.isIgnoredSourcePath(".gradle/8.9/gc.properties"))
+            assertFalse(BuildVerificationUtils.isIgnoredSourcePath("build.gradle.kts"))
+            assertFalse(BuildVerificationUtils.isIgnoredSourcePath("app/build.gradle.kts"))
         } finally {
             dir.deleteRecursively()
         }

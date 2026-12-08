@@ -1,8 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,10 +30,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Search
@@ -35,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.example.model.TopBannerNotification
 import com.example.model.TutorialLesson
 import com.example.model.WorkspaceNode
 import com.example.ui.theme.StudioTheme
@@ -961,6 +971,126 @@ fun TutorialStepCard(
                 onClick = { onOpenModule(lesson.targetRoute) },
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+    }
+}
+
+@Composable
+fun TopSoftGlassNotificationOverlay(
+    banner: TopBannerNotification?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val p = StudioTheme.palette
+    AnimatedVisibility(
+        visible = banner != null,
+        enter = slideInVertically(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            initialOffsetY = { -it - 32 }
+        ) + fadeIn(tween(200)),
+        exit = slideOutVertically(
+            animationSpec = tween(180),
+            targetOffsetY = { -it - 32 }
+        ) + fadeOut(tween(160)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        if (banner != null) {
+            val accent = when {
+                banner.isError -> p.error
+                banner.isProgress -> p.cyan
+                else -> p.success
+            }
+            val pillShape = remember { RoundedCornerShape(percent = 50) }
+            val bgBrush = remember(p.glassSurface, p.elevated, accent, p.isDark) {
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        p.glassSurface.copy(alpha = if (p.isDark) 0.90f else 0.94f),
+                        p.elevated.copy(alpha = if (p.isDark) 0.84f else 0.90f)
+                    )
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .shadow(
+                        elevation = 12.dp,
+                        shape = pillShape,
+                        ambientColor = accent.copy(alpha = 0.35f),
+                        spotColor = p.neuShadowDark
+                    )
+                    .clip(pillShape)
+                    .background(bgBrush, pillShape)
+                    .border(1.dp, accent.copy(alpha = 0.45f), pillShape)
+                    .testTag("top_soft_glass_notification")
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.16f))
+                            .border(1.dp, accent.copy(alpha = 0.38f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (banner.isProgress) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.2.dp,
+                                color = accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (banner.isError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+                                contentDescription = banner.title,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = banner.title,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = banner.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(36.dp)
+                            .testTag("top_notification_dismiss")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss notification",
+                            tint = p.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

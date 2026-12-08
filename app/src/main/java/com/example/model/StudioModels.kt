@@ -260,7 +260,35 @@ data class BuildRecord(
     val versionName: String = "1.0.0",
     val versionCode: Int = 1,
     val signingAlias: String = "",
-    val signingFingerprint: String = ""
+    val signingFingerprint: String = "",
+    val minSdk: Int = 24,
+    val targetSdk: Int = 36
+)
+
+data class TopBannerNotification(
+    val id: String,
+    val title: String,
+    val message: String,
+    val isError: Boolean = false,
+    val isProgress: Boolean = false
+)
+
+data class BuildRepairIssue(
+    val id: String,
+    val errorCode: String,
+    val filePath: String,
+    val line: Int?,
+    val problem: String,
+    val fixSummary: String,
+    val selected: Boolean = true
+)
+
+data class BuildRepairProposal(
+    val projectId: String,
+    val projectName: String,
+    val buildErrorCode: String,
+    val buildErrorMessage: String,
+    val issues: List<BuildRepairIssue>
 )
 
 data class WebWrapperPreview(

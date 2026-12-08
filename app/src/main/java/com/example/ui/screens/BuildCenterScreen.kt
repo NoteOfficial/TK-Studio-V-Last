@@ -249,7 +249,7 @@ fun BuildCenterScreen(
             Spacer(Modifier.height(4.dp))
             val prof = state.selectedBuildProfile
             Text(
-                "${prof.description} (Workers: ${prof.workers}, Cache: ${if (prof.cleanCacheFirst) "Clean" else if (prof.useIncrementalCache) "Incremental" else "Off"})",
+                "Workers: ${prof.workers} • Cache: ${if (prof.cleanCacheFirst) "Clean" else if (prof.useIncrementalCache) "Incremental" else "Off"}",
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )
@@ -457,7 +457,7 @@ fun BuildCenterScreen(
                             Column {
                                 Text("Native Android & UI AST Compiler", style = MaterialTheme.typography.titleSmall, color = p.text)
                                 Text(
-                                    "${rep.issues.size} diagnostic(s) • On-device NativeApp DEX APK ready (CI optional for Gradle)",
+                                    "${rep.issues.size} diagnostic(s) • Native DEX APK ready",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.textSecondary
                                 )
@@ -505,6 +505,128 @@ fun BuildCenterScreen(
                             tint = if (ok) p.success else p.warning
                         )
                         Text(label, style = MaterialTheme.typography.bodySmall, color = p.text)
+                    }
+                }
+            }
+        }
+
+        // Latest Built Output Quick Actions (Install / Download / Save / Share / Inspect) - pinned prominently above pipeline logs
+        val latestBuilt = state.buildHistory.firstOrNull {
+            it.success && it.outputPath != null && (selectedProj == null || it.projectId == selectedProj.id)
+        } ?: state.buildHistory.firstOrNull { it.success && it.outputPath != null }
+
+        if (latestBuilt != null && latestBuilt.outputPath != null && !state.isBuilding) {
+            val builtFile = File(latestBuilt.outputPath)
+            if (builtFile.exists()) {
+                val isApk = builtFile.extension.equals("apk", ignoreCase = true)
+                item {
+                    GlassCard(glowAccent = p.success, contentPadding = PaddingValues(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.Android, contentDescription = null, tint = p.success)
+                                Column {
+                                    Text(
+                                        if (isApk) "Signed APK Ready" else "Verified Bundle Ready",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = p.text
+                                    )
+                                    Text(
+                                        "${builtFile.name} • ${formatBytes(builtFile.length())} • ${latestBuilt.signingAlias.ifBlank { "SHA-256 Verified" }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = p.cyan
+                                    )
+                                }
+                            }
+                            StatusPill(if (isApk) ".APK" else ".ZIP", p.success)
+                        }
+                        if (isApk && state.completedBuildRecord?.id == latestBuilt.id && state.completedBuildSavedPath != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Saved to device storage: ${state.completedBuildSavedPath}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = p.success
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (isApk) {
+                                SoftChip(
+                                    label = "Install APK",
+                                    selected = true,
+                                    icon = Icons.Rounded.InstallMobile,
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(apkRepo.createInstallHandoffIntent(builtFile))
+                                        }.onFailure { err ->
+                                            onShowMessage("System installer failed: ${err.message}")
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("build_install_apk_button")
+                                )
+                                SoftChip(
+                                    label = "Download APK",
+                                    selected = true,
+                                    icon = Icons.Rounded.Download,
+                                    onClick = {
+                                        onDownloadArtifactToDownloads(builtFile) {
+                                            pendingSaveFile = builtFile
+                                            saveApkLauncher.launch(builtFile.name)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("build_download_apk_button")
+                                )
+                            }
+                            SoftChip(
+                                label = if (isApk) "Save As..." else "Save ZIP",
+                                selected = false,
+                                icon = Icons.Rounded.Download,
+                                onClick = {
+                                    pendingSaveFile = builtFile
+                                    if (isApk) saveApkLauncher.launch(builtFile.name) else saveZipLauncher.launch(builtFile.name)
+                                },
+                                modifier = Modifier.testTag("build_save_artifact_button")
+                            )
+                            SoftChip(
+                                label = "Share",
+                                selected = false,
+                                icon = Icons.Rounded.Share,
+                                onClick = {
+                                    runCatching {
+                                        val intent = if (isApk) {
+                                            apkRepo.createShareApkIntent(builtFile)
+                                        } else {
+                                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", builtFile)
+                                            Intent(Intent.ACTION_SEND).apply {
+                                                type = "application/zip"
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, "Share ${builtFile.name}"))
+                                    }.onFailure { err ->
+                                        onShowMessage("Share unavailable: ${err.message}")
+                                    }
+                                }
+                            )
+                            if (isApk) {
+                                SoftChip(
+                                    label = "Inspect APK",
+                                    selected = false,
+                                    icon = Icons.Rounded.VerifiedUser,
+                                    onClick = { onInspectApkFile(builtFile) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -639,119 +761,6 @@ fun BuildCenterScreen(
                     }
                     visibleLogs.takeLast(14).forEach { line ->
                         Text(line, style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
-                    }
-                }
-            }
-        }
-
-        // Latest Built Output Quick Actions (Install / Save / Share / Inspect)
-        val latestBuilt = state.buildHistory.firstOrNull {
-            it.success && it.outputPath != null && (selectedProj == null || it.projectId == selectedProj.id)
-        } ?: state.buildHistory.firstOrNull { it.success && it.outputPath != null }
-
-        if (latestBuilt != null && latestBuilt.outputPath != null) {
-            val builtFile = File(latestBuilt.outputPath)
-            if (builtFile.exists()) {
-                val isApk = builtFile.extension.equals("apk", ignoreCase = true)
-                item {
-                    GlassCard(glowAccent = p.success, contentPadding = PaddingValues(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Rounded.Android, contentDescription = null, tint = p.success)
-                                Column {
-                                    Text(
-                                        if (isApk) "Signed APK Ready" else "Verified Bundle Ready",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = p.text
-                                    )
-                                    Text(
-                                        "${builtFile.name} • ${formatBytes(builtFile.length())} • ${latestBuilt.signingAlias.ifBlank { "SHA-256 Verified" }}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = p.cyan
-                                    )
-                                }
-                            }
-                            StatusPill(if (isApk) ".APK" else ".ZIP", p.success)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (isApk) {
-                                SoftChip(
-                                    label = "Install APK",
-                                    selected = true,
-                                    icon = Icons.Rounded.InstallMobile,
-                                    onClick = {
-                                        runCatching {
-                                            context.startActivity(apkRepo.createInstallHandoffIntent(builtFile))
-                                        }.onFailure { err ->
-                                            onShowMessage("System installer failed: ${err.message}")
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("build_install_apk_button")
-                                )
-                                SoftChip(
-                                    label = "Download APK",
-                                    selected = true,
-                                    icon = Icons.Rounded.Download,
-                                    onClick = {
-                                        onDownloadArtifactToDownloads(builtFile) {
-                                            pendingSaveFile = builtFile
-                                            saveApkLauncher.launch(builtFile.name)
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("build_download_apk_button")
-                                )
-                            }
-                            SoftChip(
-                                label = if (isApk) "Save As..." else "Save ZIP",
-                                selected = false,
-                                icon = Icons.Rounded.Download,
-                                onClick = {
-                                    pendingSaveFile = builtFile
-                                    if (isApk) saveApkLauncher.launch(builtFile.name) else saveZipLauncher.launch(builtFile.name)
-                                },
-                                modifier = Modifier.testTag("build_save_artifact_button")
-                            )
-                            SoftChip(
-                                label = "Share",
-                                selected = false,
-                                icon = Icons.Rounded.Share,
-                                onClick = {
-                                    runCatching {
-                                        val intent = if (isApk) {
-                                            apkRepo.createShareApkIntent(builtFile)
-                                        } else {
-                                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", builtFile)
-                                            Intent(Intent.ACTION_SEND).apply {
-                                                type = "application/zip"
-                                                putExtra(Intent.EXTRA_STREAM, uri)
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            }
-                                        }
-                                        context.startActivity(Intent.createChooser(intent, "Share ${builtFile.name}"))
-                                    }.onFailure { err ->
-                                        onShowMessage("Share unavailable: ${err.message}")
-                                    }
-                                }
-                            )
-                            if (isApk) {
-                                SoftChip(
-                                    label = "Inspect APK",
-                                    selected = false,
-                                    icon = Icons.Rounded.VerifiedUser,
-                                    onClick = { onInspectApkFile(builtFile) }
-                                )
-                            }
-                        }
                     }
                 }
             }

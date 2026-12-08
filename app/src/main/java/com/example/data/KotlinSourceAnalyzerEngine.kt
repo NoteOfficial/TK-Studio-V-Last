@@ -94,15 +94,42 @@ object KotlinSourceAnalyzerEngine {
                     }
                     continue
                 }
-                // Standard double-quoted string "..."
+                // Standard double-quoted string "..." (supports ${ ... } interpolation)
                 ch == '"' -> {
                     val startLine = line
                     val startCol = col
                     i++; col++
                     var closed = false
+                    var tplDepth = 0
                     while (i < n) {
                         val c = content[i]
+                        val cNext = if (i + 1 < n) content[i + 1] else '\u0000'
                         if (c == '\\') {
+                            i += 2; col += 2
+                            continue
+                        }
+                        if (tplDepth > 0) {
+                            when (c) {
+                                '"' -> {
+                                    i++; col++
+                                    while (i < n) {
+                                        val ic = content[i]
+                                        if (ic == '\\') { i += 2; col += 2; continue }
+                                        if (ic == '"') { i++; col++; break }
+                                        if (ic == '\n') break
+                                        i++; col++
+                                    }
+                                    continue
+                                }
+                                '{' -> tplDepth++
+                                '}' -> tplDepth--
+                            }
+                            if (c == '\n') { line++; col = 1 } else col++
+                            i++
+                            continue
+                        }
+                        if (c == '$' && cNext == '{') {
+                            tplDepth = 1
                             i += 2; col += 2
                             continue
                         }
