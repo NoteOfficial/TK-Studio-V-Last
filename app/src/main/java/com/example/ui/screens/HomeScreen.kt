@@ -258,7 +258,7 @@ fun HomeScreen(
                 StudioSearchBar(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    placeholder = "Search projects, 11 tools, 266 tutorials...",
+                    placeholder = "Search projects, ${commandTools.size} tools, ${TutorialsRepository.lessons.size} tutorials...",
                     onCancel = {
                         searchQuery = ""
                         showSearch = false

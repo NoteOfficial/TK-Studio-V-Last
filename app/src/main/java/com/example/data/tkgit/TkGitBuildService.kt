@@ -108,13 +108,24 @@ class TkGitBuildService : Service() {
                     .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Build", cancelPi)
                     .build()
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                } else {
-                    startForeground(NOTIF_ID, notification)
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    } else {
+                        startForeground(NOTIF_ID, notification)
+                    }
+                }.onFailure {
+                    stopSelf()
                 }
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        runCatching {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+        super.onDestroy()
     }
 }

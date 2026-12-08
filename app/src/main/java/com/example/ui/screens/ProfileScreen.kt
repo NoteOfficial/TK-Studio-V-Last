@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Inventory2
@@ -78,6 +79,7 @@ fun ProfileScreen(
     onNavigateAssetStudio: () -> Unit,
     onNavigateUtilities: () -> Unit,
     onNavigateTestQa: () -> Unit,
+    onNavigateTkGit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
@@ -85,6 +87,7 @@ fun ProfileScreen(
     val str = remember(settings.languageCode) { LocalizationEngine.stringsFor(settings.languageCode) }
 
     val shortcuts = listOf(
+        ProfileShortcut("TK Git", "tk_git", Icons.Rounded.FolderOpen, onNavigateTkGit),
         ProfileShortcut(str.myApplications, "my_applications", Icons.Rounded.Android, onNavigateMyApplications),
         ProfileShortcut(str.navProject, "my_projects", Icons.Rounded.Folder, onNavigateProjects),
         ProfileShortcut(str.buildCenter, "build_history", Icons.Rounded.History, onNavigateBuildCenter),

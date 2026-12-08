@@ -3,6 +3,7 @@ package com.example.ui.screens.tkgit
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -635,6 +636,27 @@ fun TkGitDashboardScreen(
                                             color = p.textSecondary
                                         )
                                     }
+                                    if (!tkGitState.isBuilding && tkGitState.lastResult?.success == false && tkGitState.repairProposals.isNotEmpty()) {
+                                        Spacer(Modifier.height(10.dp))
+                                        val firstFix = tkGitState.repairProposals.first()
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${tkGitState.repairProposals.size} repair option(s) available",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = p.warning,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            SoftChip(
+                                                label = "Review Repair",
+                                                selected = true,
+                                                onClick = { controller.previewRepair(firstFix) }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -706,7 +728,11 @@ fun TkGitDashboardScreen(
                                                         selected = false,
                                                         icon = Icons.Rounded.Share,
                                                         onClick = {
-                                                            runCatching { context.startActivity(apkRepo.createShareApkIntent(file)) }
+                                                            runCatching {
+                                                                context.startActivity(
+                                                                    Intent.createChooser(apkRepo.createShareApkIntent(file), "Share ${file.name}")
+                                                                )
+                                                            }
                                                         }
                                                     )
                                                     SoftChip(

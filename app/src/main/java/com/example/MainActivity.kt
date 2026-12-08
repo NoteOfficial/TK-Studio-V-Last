@@ -557,7 +557,8 @@ fun TKStudioAppRoot(
                                         onNavigateBackup = { navController.navigate(StudioRoutes.ROUTE_BACKUP_REVISION) },
                                         onNavigateAssetStudio = { navController.navigate(StudioRoutes.ROUTE_ASSET_STUDIO) },
                                         onNavigateUtilities = { navController.navigate(StudioRoutes.ROUTE_UTILITIES) },
-                                        onNavigateTestQa = { navController.navigate(StudioRoutes.ROUTE_TEST_QA) }
+                                        onNavigateTestQa = { navController.navigate(StudioRoutes.ROUTE_TEST_QA) },
+                                        onNavigateTkGit = { navController.navigate(StudioRoutes.ROUTE_TK_GIT) { launchSingleTop = true } }
                                     )
                                 }
 

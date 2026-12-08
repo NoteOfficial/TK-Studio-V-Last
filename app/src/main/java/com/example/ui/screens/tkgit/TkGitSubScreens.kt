@@ -355,8 +355,10 @@ fun TkGitSecurityAndKeystoreSection(
             onDismiss = { showCreateDialog = false },
             confirmText = "Generate",
             onConfirm = {
-                controller.generateKeystore(alias, cn, org, algo, if (algo == "EC") 256 else 2048, 25, pass)
-                showCreateDialog = false
+                if (pass.length >= 6) {
+                    controller.generateKeystore(alias, cn, org, algo, if (algo == "EC") 256 else 2048, 25, pass)
+                    showCreateDialog = false
+                }
             }
         ) {
             OutlinedTextField(value = alias, onValueChange = { alias = it }, label = { Text("Key Alias") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -371,6 +373,14 @@ fun TkGitSecurityAndKeystoreSection(
             }
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text("Keystore Password (min 6 chars)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (pass.length < 6) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Enter at least 6 characters to encrypt the private key.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (pass.isEmpty()) p.textSecondary else p.warning
+                )
+            }
         }
     }
 
