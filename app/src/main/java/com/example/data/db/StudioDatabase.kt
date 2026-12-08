@@ -67,6 +67,31 @@ data class CrashRecoveryEntity(
     val updatedAt: Long
 )
 
+@Entity(tableName = "tk_git_build_history")
+data class TkGitBuildHistoryEntity(
+    @PrimaryKey val buildId: String,
+    val projectId: String,
+    val projectName: String,
+    val projectPath: String,
+    val buildDate: Long,
+    val buildVariant: String,
+    val buildMode: String,
+    val buildStatus: String, // COMPLETED, FAILED, BLOCKED, CANCELLED
+    val buildDurationMs: Long,
+    val gradleVersion: String,
+    val jdkVersion: String,
+    val apkLocation: String,
+    val apkSizeBytes: Long,
+    val packageName: String,
+    val versionName: String,
+    val versionCode: Int,
+    val signingVerified: Boolean,
+    val signingSchemes: String,
+    val certFingerprint: String,
+    val errorReportLocation: String,
+    val logLocation: String
+)
+
 @Dao
 interface StudioDao {
     @Query("SELECT * FROM projects ORDER BY updatedAt DESC")
@@ -116,6 +141,18 @@ interface StudioDao {
 
     @Query("DELETE FROM crash_recovery")
     suspend fun clearAllRecovery()
+
+    @Query("SELECT * FROM tk_git_build_history ORDER BY buildDate DESC")
+    fun observeTkGitBuilds(): Flow<List<TkGitBuildHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTkGitBuild(entity: TkGitBuildHistoryEntity)
+
+    @Query("DELETE FROM tk_git_build_history WHERE buildId = :buildId")
+    suspend fun deleteTkGitBuild(buildId: String)
+
+    @Query("DELETE FROM tk_git_build_history")
+    suspend fun clearTkGitBuilds()
 }
 
 @Database(
@@ -123,9 +160,10 @@ interface StudioDao {
         ProjectEntity::class,
         BuildQueueEntity::class,
         IncrementalCacheEntity::class,
-        CrashRecoveryEntity::class
+        CrashRecoveryEntity::class,
+        TkGitBuildHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class StudioDatabase : RoomDatabase() {
@@ -151,6 +189,38 @@ abstract class StudioDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tk_git_build_history` (
+                        `buildId` TEXT NOT NULL PRIMARY KEY,
+                        `projectId` TEXT NOT NULL,
+                        `projectName` TEXT NOT NULL,
+                        `projectPath` TEXT NOT NULL,
+                        `buildDate` INTEGER NOT NULL,
+                        `buildVariant` TEXT NOT NULL,
+                        `buildMode` TEXT NOT NULL,
+                        `buildStatus` TEXT NOT NULL,
+                        `buildDurationMs` INTEGER NOT NULL,
+                        `gradleVersion` TEXT NOT NULL,
+                        `jdkVersion` TEXT NOT NULL,
+                        `apkLocation` TEXT NOT NULL,
+                        `apkSizeBytes` INTEGER NOT NULL,
+                        `packageName` TEXT NOT NULL,
+                        `versionName` TEXT NOT NULL,
+                        `versionCode` INTEGER NOT NULL,
+                        `signingVerified` INTEGER NOT NULL,
+                        `signingSchemes` TEXT NOT NULL,
+                        `certFingerprint` TEXT NOT NULL,
+                        `errorReportLocation` TEXT NOT NULL,
+                        `logLocation` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: StudioDatabase? = null
 
@@ -166,7 +236,7 @@ abstract class StudioDatabase : RoomDatabase() {
                     }
                     // No destructive fallback migration without backup
                     Room.databaseBuilder(context.applicationContext, StudioDatabase::class.java, DB_NAME)
-                        .addMigrations(MIGRATION_1_2)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                         .build()
                         .also { INSTANCE = it }
                 }

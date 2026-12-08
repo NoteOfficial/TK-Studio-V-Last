@@ -313,6 +313,33 @@ class ProjectWorkspaceRepository(private val context: Context) {
         meta
     }
 
+    suspend fun registerExistingDirectory(
+        id: String,
+        name: String,
+        dir: File,
+        type: ProjectType,
+        entryFile: String,
+        packageId: String
+    ): ProjectMetadata = withContext(Dispatchers.IO) {
+        val stats = computeDirStats(dir)
+        val now = System.currentTimeMillis()
+        val meta = ProjectMetadata(
+            id = id,
+            name = name.trim().ifEmpty { dir.name },
+            directoryPath = dir.absolutePath,
+            type = type,
+            createdAt = now,
+            updatedAt = now,
+            sizeBytes = stats.first,
+            fileCount = stats.second,
+            entryFile = entryFile,
+            packageId = packageId
+        )
+        val all = readIndexList().filterNot { it.id == id }.toMutableList().apply { add(0, meta) }
+        saveIndexList(all)
+        meta
+    }
+
     suspend fun exportProjectZip(project: ProjectMetadata, destUri: Uri): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
             val rootDir = File(project.directoryPath)

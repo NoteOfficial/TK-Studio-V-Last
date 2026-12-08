@@ -79,6 +79,7 @@ import com.example.ui.components.StudioSearchBar
 import com.example.ui.components.StudioSecondaryButton
 import com.example.ui.components.TaskLoadingCard
 import com.example.ui.components.formatBytes
+import com.example.ui.screens.tkgit.TkGitFolderBadgeIcon
 import com.example.ui.theme.StudioTheme
 import com.example.viewmodel.StudioUiState
 import java.io.File
@@ -96,7 +97,8 @@ fun HomeScreen(
     onOpenProjectExplorer: (ProjectMetadata) -> Unit,
     onNavigateLiveCoding: () -> Unit,
     onNavigateBuildCenter: () -> Unit,
-    onNavigateApkInspector: () -> Unit,
+    onNavigateTkGit: () -> Unit = {},
+    onNavigateApkInspector: () -> Unit = {},
     onNavigateToolchain: () -> Unit,
     onNavigateGitCi: () -> Unit,
     onNavigateTutorials: () -> Unit,
@@ -154,6 +156,7 @@ fun HomeScreen(
 
     val commandTools = remember(str) {
         listOf(
+            CommandEntry("TK Git", "Offline local APK builder, toolchain & verification", Icons.Rounded.FolderOpen, onNavigateTkGit),
             CommandEntry(str.buildCenter, "Run pipeline & preflight checks", Icons.Rounded.Build, onNavigateBuildCenter),
             CommandEntry(str.toolchain, "Inspect runtime tools & ABI", Icons.Rounded.Construction, onNavigateToolchain),
             CommandEntry("Git & CI/CD", "Commits, workflow YAML & GitHub Actions", Icons.Rounded.CloudUpload, onNavigateGitCi),
@@ -438,7 +441,13 @@ fun HomeScreen(
                     accentWarning = !githubConfigured,
                     onClick = onNavigateGitCi
                 ),
-                QuickActionSpec("APK Inspector", "Parse & Compare", Icons.Rounded.VerifiedUser, onClick = onNavigateApkInspector),
+                QuickActionSpec(
+                    title = "TK Git",
+                    subtitle = "Offline APK Builder",
+                    icon = Icons.Rounded.FolderOpen,
+                    isFolderTile = true,
+                    onClick = onNavigateTkGit
+                ),
                 QuickActionSpec("Toolchain", "$availableToolsCount Active", Icons.Rounded.Construction, onClick = onNavigateToolchain)
             )
 
@@ -452,7 +461,11 @@ fun HomeScreen(
                             SoftControl(
                                 onClick = act.onClick,
                                 cornerRadius = 18.dp,
-                                accent = if (act.accentWarning) p.warning else null,
+                                accent = when {
+                                    act.accentWarning -> p.warning
+                                    act.isFolderTile -> p.cyan
+                                    else -> null
+                                },
                                 contentPadding = PaddingValues(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
@@ -463,12 +476,16 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = act.icon,
-                                        contentDescription = act.title,
-                                        tint = if (act.accentWarning) p.warning else p.cyan,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    if (act.isFolderTile) {
+                                        TkGitFolderBadgeIcon(modifier = Modifier.size(28.dp))
+                                    } else {
+                                        Icon(
+                                            imageVector = act.icon,
+                                            contentDescription = act.title,
+                                            tint = if (act.accentWarning) p.warning else p.cyan,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             act.title,
@@ -788,6 +805,7 @@ private data class QuickActionSpec(
     val subtitle: String,
     val icon: ImageVector,
     val accentWarning: Boolean = false,
+    val isFolderTile: Boolean = false,
     val onClick: () -> Unit
 )
 

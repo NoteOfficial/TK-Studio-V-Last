@@ -58,11 +58,12 @@ object ApkSignerEngine {
         privateKey: PrivateKey,
         publicKey: PublicKey,
         subjectDnSpec: SigningKeyInfo? = null,
-        alignFirst: Boolean = true
+        alignFirst: Boolean = true,
+        existingCertificate: X509Certificate? = null
     ): Result<ApkSignSummary> = runCatching {
         require(inputApk.exists() && inputApk.isFile) { "Input APK not found: ${inputApk.absolutePath}" }
 
-        val cert = generateSelfSignedX509Cert(
+        val cert = existingCertificate ?: generateSelfSignedX509Cert(
             privateKey = privateKey,
             publicKey = publicKey,
             cn = subjectDnSpec?.commonName ?: "TK Studio Developer",

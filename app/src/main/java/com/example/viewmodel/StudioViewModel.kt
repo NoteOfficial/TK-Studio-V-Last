@@ -27,6 +27,7 @@ import com.example.data.StorageBreakdown
 import com.example.data.StudioNotificationManager
 import com.example.data.TestQaEngine
 import com.example.data.ToolchainRepository
+import com.example.data.tkgit.TkGitController
 import com.example.data.UtilityToolsEngine
 import com.example.data.WebToApkWrapperEngine
 import com.example.data.WorkflowBuilderEngine
@@ -281,8 +282,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val artifactsDir: File
         get() = File(getApplication<Application>().filesDir, "tkstudio/ci_artifacts").apply { mkdirs() }
 
+    val tkGit: TkGitController by lazy {
+        TkGitController(
+            app = getApplication(),
+            scope = viewModelScope,
+            dao = dao,
+            workspaceRepo = workspaceRepo,
+            signingRepo = signingRepo,
+            apkRepo = apkRepo,
+            notificationManager = notificationManager,
+            onProjectsChanged = { refreshProjectsOnly() },
+            onShowBanner = { title, message, isError, isProgress ->
+                showTopBanner(title = title, message = message, isError = isError, isProgress = isProgress)
+            },
+            onPresentCompletedBuild = { record, savedPath ->
+                _uiState.update {
+                    it.copy(
+                        completedBuildRecord = record,
+                        completedBuildSavedPath = savedPath
+                    )
+                }
+            }
+        )
+    }
+
     init {
         notificationManager.ensureChannels()
+        tkGit
         refreshAll()
     }
 
@@ -396,6 +422,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 selectBuildProject(proj.id)
                 refreshLocalGit(proj)
             }
+            tkGit.refreshEnvironment(_uiState.value.projects)
         }
     }
 
@@ -3130,6 +3157,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 storageBreakdown = breakdown
             )
         }
+        tkGit.refreshEnvironment(projects)
     }
 
     private fun sortNodes(nodes: List<WorkspaceNode>, mode: ExplorerSortMode): List<WorkspaceNode> {

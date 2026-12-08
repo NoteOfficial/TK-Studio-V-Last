@@ -119,6 +119,7 @@ import com.example.ui.screens.TestQaScreen
 import com.example.ui.screens.ToolchainScreen
 import com.example.ui.screens.TutorialsScreen
 import com.example.ui.screens.UtilityToolsScreen
+import com.example.ui.screens.tkgit.TkGitDashboardScreen
 import com.example.ui.theme.StudioMotionConfig
 import com.example.ui.theme.StudioTheme
 import com.example.ui.theme.TKStudioTheme
@@ -142,6 +143,7 @@ object StudioRoutes {
     const val ROUTE_ASSET_STUDIO = "asset_studio"
     const val ROUTE_UTILITIES = "utilities"
     const val ROUTE_TEST_QA = "test_qa"
+    const val ROUTE_TK_GIT = "tk_git"
 }
 
 private data class BottomNavTab(
@@ -194,6 +196,7 @@ private fun resolveDeepLinkRoute(uri: Uri?): String? {
         "assets", "asset_studio" -> StudioRoutes.ROUTE_ASSET_STUDIO
         "utilities" -> StudioRoutes.ROUTE_UTILITIES
         "qa", "test" -> StudioRoutes.ROUTE_TEST_QA
+        "tk_git", "tkgit" -> StudioRoutes.ROUTE_TK_GIT
         else -> null
     }
 }
@@ -206,6 +209,8 @@ fun TKStudioAppRoot(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val tkGitState by viewModel.tkGit.state.collectAsStateWithLifecycle()
+    val tkGitHistory by viewModel.tkGit.buildHistory.collectAsStateWithLifecycle()
     var settingsInitialCategory by remember { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
@@ -430,6 +435,7 @@ fun TKStudioAppRoot(
                                         },
                                         onNavigateLiveCoding = { navigateTab(StudioRoutes.ROUTE_LIVE_CODING) },
                                         onNavigateBuildCenter = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) },
+                                        onNavigateTkGit = { navController.navigate(StudioRoutes.ROUTE_TK_GIT) { launchSingleTop = true } },
                                         onNavigateApkInspector = { navigateTab(StudioRoutes.ROUTE_APK_TOOL) },
                                         onNavigateToolchain = { navController.navigate(StudioRoutes.ROUTE_TOOLCHAIN) },
                                         onNavigateGitCi = { navController.navigate(StudioRoutes.ROUTE_GIT_CI) },
@@ -789,6 +795,29 @@ fun TKStudioAppRoot(
                                         onCleanSafeCaches = viewModel::cleanSafeCaches,
                                         onBackupDatabase = viewModel::backupRoomDatabase,
                                         onClearIncrementalCache = viewModel::clearIncrementalCache,
+                                        onBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                composable(StudioRoutes.ROUTE_TK_GIT) {
+                                    BackHandler { navController.popBackStack() }
+                                    TkGitDashboardScreen(
+                                        tkGitState = tkGitState,
+                                        buildHistory = tkGitHistory,
+                                        projects = uiState.projects,
+                                        controller = viewModel.tkGit,
+                                        apkRepo = viewModel.apkRepo,
+                                        onOpenSettings = { openSettings(null) },
+                                        onOpenApkTool = { apkFile ->
+                                            viewModel.inspectApkFile(apkFile, isSecondary = false)
+                                            navigateTab(StudioRoutes.ROUTE_APK_TOOL)
+                                        },
+                                        onDownloadApk = viewModel::downloadApkToDownloads,
+                                        onSaveApkToUri = viewModel::saveArtifactToUri,
+                                        onOpenExplorer = { proj ->
+                                            viewModel.openProjectExplorer(proj, "")
+                                            navigateTab(StudioRoutes.ROUTE_PROJECT)
+                                        },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
