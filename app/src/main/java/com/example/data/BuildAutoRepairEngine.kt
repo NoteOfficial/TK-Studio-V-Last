@@ -339,6 +339,11 @@ object BuildAutoRepairEngine {
                     <body><h1>${project.name}</h1></body>
                     </html>
                 """.trimIndent()
+                ProjectType.NEXT_JS -> "src/app/page.tsx" to """
+                    export default function HomePage() {
+                      return <main className="p-6"><h1>${project.name}</h1></main>;
+                    }
+                """.trimIndent()
                 ProjectType.ANDROID_KOTLIN -> "MainActivity.kt" to """
                     package ${effectivePkg.takeIf { pkgRegex.matches(it) } ?: "com.tkofficial.app"}
 
@@ -346,6 +351,16 @@ object BuildAutoRepairEngine {
                         fun title(): String = "${project.name}"
                     }
                 """.trimIndent()
+                ProjectType.JAVA_ANDROID -> "MainActivity.java" to """
+                    package ${effectivePkg.takeIf { pkgRegex.matches(it) } ?: "com.tkofficial.app"};
+
+                    public class MainActivity {
+                        public static void main(String[] args) {
+                            System.out.println("${project.name}");
+                        }
+                    }
+                """.trimIndent()
+                ProjectType.PYTHON -> "main.py" to "print(\"${project.name}\")\n"
                 ProjectType.BLANK -> "README.md" to "# ${project.name}\n"
             }
             plans.add(

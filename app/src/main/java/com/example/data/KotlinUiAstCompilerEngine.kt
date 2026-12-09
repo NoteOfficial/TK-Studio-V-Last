@@ -250,6 +250,24 @@ object KotlinUiAstCompilerEngine {
         }.trimEnd()
     }
 
+    fun compileSourceTextToNodes(
+        relPath: String,
+        code: String,
+        fallbackTitle: String
+    ): List<NativeUiNode> {
+        val nodes = if (relPath.endsWith(".xml", ignoreCase = true)) {
+            extractUiNodesFromXmlLayout(code, emptyMap())
+        } else {
+            extractUiNodesFromCode(relPath, code, emptyMap())
+        }
+        if (nodes.isNotEmpty()) return nodes
+        return listOf(
+            NativeUiNode("heading", fallbackTitle.ifBlank { relPath }),
+            NativeUiNode("text", "Source ready in $relPath (${code.lines().size} lines)"),
+            NativeUiNode("button", "Run $fallbackTitle", "Executed $relPath on NativeApp runtime")
+        )
+    }
+
     private fun extractUiNodesFromCode(
         relPath: String,
         source: String,

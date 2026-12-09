@@ -324,7 +324,10 @@ class TkGitBuildEngine(
                 }
 
                 // Stage 6: Resource Processing (AAPT2 binary AXML + resources.arsc)
-                val isWebTarget = detected.isOnDeviceWebApkSupported && detected.totalKotlinFiles == 0 && detected.totalJavaFiles == 0
+                val isWebTarget = (detected.isOnDeviceWebApkSupported ||
+                    project.type == com.example.model.ProjectType.NEXT_JS ||
+                    project.type == com.example.model.ProjectType.PYTHON) &&
+                    detected.totalKotlinFiles == 0 && detected.totalJavaFiles == 0
                 val webPreview = if (isWebTarget) WebToApkWrapperEngine.inspectAndGeneratePreview(dir, project, resolvedBuildSpec) else null
                 val nativeCompile = if (!isWebTarget) KotlinUiAstCompilerEngine.compileProject(dir, project, resolvedBuildSpec) else null
 
@@ -446,6 +449,13 @@ class TkGitBuildEngine(
                         zos.write(configJsonBytes)
                         zos.closeEntry()
                         entryCount++
+
+                        webPreview?.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
+                            zos.putNextEntry(ZipEntry("assets/$synthName").apply { method = ZipEntry.DEFLATED })
+                            zos.write(synthHtml.toByteArray(Charsets.UTF_8))
+                            zos.closeEntry()
+                            entryCount++
+                        }
 
                         val skipSegments = setOf(".tkstudio_git", ".tkstudio_repair_backups", ".git", ".gradle", "node_modules", "builds", ".next")
                         dir.walkTopDown()
@@ -591,13 +601,53 @@ class TkGitBuildEngine(
                     "Saved log & verification report" to (lf to rf)
                 }
 
-                // Stage 15: APK Export
+                // Stage 15: APK + Optional AAB Export
+                val wantAab = config.outputFormat == com.example.model.BuildOutputFormat.AAB ||
+                    config.outputFormat == com.example.model.BuildOutputFormat.APK_AND_AAB
+                var generatedAabFile: File? = null
                 runStage(15, 99) {
-                    "APK ready at ${finalApk.absolutePath}" to Unit
+                    if (wantAab) {
+                        val aabName = resolvedBuildSpec.outputFileName.removeSuffix(".apk") + ".aab"
+                        val aabTarget = File(projectOutDir, aabName)
+                        val iconBytes = resolveProjectIconBytes(dir)
+                        val xmlText = if (webPreview != null) {
+                            WebToApkWrapperEngine.generateApkManifestXml(resolvedBuildSpec, webPreview.suggestedPermissions)
+                        } else {
+                            nativeCompile!!.generatedApkManifestXml
+                        }
+                        val (devKp, _) = com.example.data.ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(storage.keystoresDir)
+                        val skipSeg = setOf(".tkstudio_git", ".tkstudio_repair_backups", ".git", ".gradle", "node_modules", "builds", ".next")
+                        val projectFiles = dir.walkTopDown()
+                            .onEnter { d -> d.name !in skipSeg }
+                            .filter { it.isFile && !it.absolutePath.contains("${File.separator}.tkstudio") }
+                            .take(3000)
+                            .toList()
+                        com.example.data.AabPackagerEngine.buildSignedAab(
+                            stagingDir = File(stagingDir, "aab_work"),
+                            outputAabFile = aabTarget,
+                            manifestXmlText = xmlText,
+                            packageName = resolvedBuildSpec.packageId,
+                            appName = effectiveLabel,
+                            dexBytes = dexBytes,
+                            iconBytes = iconBytes,
+                            runtimeConfigAssetPath = runtimeConfigAssetPath,
+                            runtimeConfigBytes = configJsonBytes,
+                            projectRootDir = dir,
+                            projectAssets = projectFiles,
+                            fallbackDebugKeyPair = devKp
+                        ).getOrThrow()
+                        generatedAabFile = aabTarget
+                    }
+                    if (generatedAabFile != null) {
+                        "APK & AAB ready (${finalApk.name}, ${generatedAabFile!!.name})" to Unit
+                    } else {
+                        "APK ready at ${finalApk.absolutePath}" to Unit
+                    }
                 }
 
                 val duration = System.currentTimeMillis() - startedAt
-                summaryMessage = "Verified ${config.variant.label} APK (${finalApk.length() / 1024} KB) built & signed in ${duration}ms."
+                val aabSuffix = generatedAabFile?.let { " + AAB (${it.length() / 1024} KB)" }.orEmpty()
+                summaryMessage = "Verified ${config.variant.label} APK (${finalApk.length() / 1024} KB)$aabSuffix built & signed in ${duration}ms."
                 onStageProgress(100, "COMPLETED", finalApk.name, stages.toList(), logs.toList())
 
                 TkGitBuildExecutionResult(
@@ -621,7 +671,8 @@ class TkGitBuildEngine(
                     reportFilePath = reportFile.absolutePath,
                     gradleVersionUsed = detected.gradleWrapperVersion ?: "Pure-Kotlin Local",
                     jdkRuntimeUsed = "ART (${System.getProperty("java.vm.name") ?: "Dalvik"})",
-                    summaryMessage = summaryMessage
+                    summaryMessage = summaryMessage,
+                    outputAabPath = generatedAabFile?.absolutePath
                 )
             } catch (ce: CancellationException) {
                 cancelled = true

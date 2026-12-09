@@ -523,7 +523,11 @@ fun TKStudioAppRoot(
                                         onConsoleLog = viewModel::appendConsoleLog,
                                         onClearConsole = viewModel::clearConsoleLogs,
                                         onNavigateProjects = { navigateTab(StudioRoutes.ROUTE_PROJECT) },
-                                        onNavigateBuildCenter = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) }
+                                        onNavigateBuildCenter = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) },
+                                        onSelectLanguage = viewModel::selectLiveCodingLanguage,
+                                        onCreateLanguageProject = { lang, name -> viewModel.createLiveLanguageProject(lang, name) },
+                                        onConfirmLiveSetup = { viewModel.markLiveSetupConfirmed(true) },
+                                        onRunLiveCode = viewModel::runLiveCodeNow
                                     )
                                 }
 
@@ -709,7 +713,8 @@ fun TKStudioAppRoot(
                                         onPublishRelease = viewModel::publishGitHubRelease,
                                         onTriggerWorkflow = viewModel::triggerWorkflow,
                                         onRerunOrCancelRun = viewModel::rerunOrCancelCiRun,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = { navController.popBackStack() },
+                                        onUploadZipAndPush = viewModel::uploadZipAndPushToGitHub
                                     )
                                 }
 

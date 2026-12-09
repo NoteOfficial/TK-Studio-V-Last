@@ -46,7 +46,10 @@ class TkGitStorageManager(private val context: Context) {
     fun listBuiltApks(): List<File> {
         ensureHierarchyInitialized()
         return buildsDir.walkTopDown()
-            .filter { it.isFile && it.extension.equals("apk", ignoreCase = true) }
+            .filter {
+                it.isFile && (it.extension.equals("apk", ignoreCase = true) ||
+                    it.extension.equals("aab", ignoreCase = true))
+            }
             .sortedByDescending { it.lastModified() }
             .toList()
     }
@@ -68,13 +71,14 @@ class TkGitStorageManager(private val context: Context) {
     }
 
     fun renameBuiltOutput(apkFile: File, newBaseName: String): Result<File> = runCatching {
-        val clean = sanitizeSegment(newBaseName.removeSuffix(".apk"))
+        val ext = apkFile.extension.lowercase().takeIf { it == "apk" || it == "aab" } ?: "apk"
+        val clean = sanitizeSegment(newBaseName.removeSuffix(".apk").removeSuffix(".aab"))
         val canonicalBuilds = buildsDir.canonicalPath
         require(apkFile.exists() && apkFile.canonicalPath.startsWith(canonicalBuilds + File.separator)) {
-            "APK output is outside managed TK_Git/Builds directory."
+            "Output file is outside managed TK_Git/Builds directory."
         }
-        val target = File(apkFile.parentFile ?: buildsDir, "$clean.apk")
-        require(!target.exists()) { "An APK named '${target.name}' already exists." }
+        val target = File(apkFile.parentFile ?: buildsDir, "$clean.$ext")
+        require(!target.exists()) { "A file named '${target.name}' already exists." }
         check(apkFile.renameTo(target)) { "Could not rename '${apkFile.name}'." }
         target
     }

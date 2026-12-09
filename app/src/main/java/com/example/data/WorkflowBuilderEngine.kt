@@ -298,8 +298,9 @@ object WorkflowBuilderEngine {
         val hasBuildEntry = if (project == null) false else {
             val dir = File(project.directoryPath)
             when (project.type) {
-                ProjectType.ANDROID_KOTLIN -> File(dir, "build.gradle.kts").exists() || File(dir, "app/build.gradle.kts").exists() || File(dir, "build.gradle").exists()
-                ProjectType.WEB_APP, ProjectType.WEB_TO_APK -> File(dir, "index.html").exists() || File(dir, "www/index.html").exists()
+                ProjectType.ANDROID_KOTLIN, ProjectType.JAVA_ANDROID -> File(dir, "build.gradle.kts").exists() || File(dir, "app/build.gradle.kts").exists() || File(dir, "build.gradle").exists()
+                ProjectType.WEB_APP, ProjectType.WEB_TO_APK, ProjectType.NEXT_JS -> File(dir, "index.html").exists() || File(dir, "www/index.html").exists() || File(dir, "package.json").exists()
+                ProjectType.PYTHON -> dir.walkTopDown().any { it.isFile && it.extension.equals("py", true) }
                 ProjectType.BLANK -> dir.listFiles()?.isNotEmpty() == true
             }
         }

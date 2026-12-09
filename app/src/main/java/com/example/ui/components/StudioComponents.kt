@@ -1,8 +1,12 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -1006,10 +1010,23 @@ fun TopSoftGlassNotificationOverlay(
                 else -> p.success
             }
             val pillShape = remember { RoundedCornerShape(percent = 50) }
+            val glowTransition = rememberInfiniteTransition(label = "notif_glow")
+            val borderAlpha = if (banner.isProgress) {
+                glowTransition.animateFloat(
+                    initialValue = 0.35f,
+                    targetValue = 0.78f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(950),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "border_alpha"
+                ).value
+            } else 0.52f
             val bgBrush = remember(p.glassSurface, p.elevated, accent, p.isDark) {
                 Brush.horizontalGradient(
                     colors = listOf(
-                        p.glassSurface.copy(alpha = if (p.isDark) 0.90f else 0.94f),
+                        p.glassSurface.copy(alpha = if (p.isDark) 0.88f else 0.94f),
+                        accent.copy(alpha = if (p.isDark) 0.14f else 0.08f),
                         p.elevated.copy(alpha = if (p.isDark) 0.84f else 0.90f)
                     )
                 )
@@ -1019,16 +1036,16 @@ fun TopSoftGlassNotificationOverlay(
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
                     .shadow(
-                        elevation = 12.dp,
+                        elevation = 14.dp,
                         shape = pillShape,
-                        ambientColor = accent.copy(alpha = 0.35f),
+                        ambientColor = accent.copy(alpha = 0.42f),
                         spotColor = p.neuShadowDark
                     )
                     .clip(pillShape)
                     .background(bgBrush, pillShape)
-                    .border(1.dp, accent.copy(alpha = 0.45f), pillShape)
+                    .border(1.2.dp, accent.copy(alpha = borderAlpha), pillShape)
                     .testTag("top_soft_glass_notification")
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

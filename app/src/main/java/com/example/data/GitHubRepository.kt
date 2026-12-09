@@ -58,6 +58,24 @@ object GitHubApiDiagnostics {
         is IOException -> "Network error communicating with GitHub: ${err.message ?: "I/O failure"}"
         else -> err.message ?: "Unexpected GitHub error"
     }
+
+    fun parseGitRepoInput(raw: String): Pair<String, String>? {
+        val trimmed = raw.trim().removeSuffix("/")
+        if (trimmed.isEmpty()) return null
+        val cleaned = when {
+            trimmed.startsWith("git@github.com:", ignoreCase = true) ->
+                trimmed.removePrefix("git@github.com:").removePrefix("GIT@GITHUB.COM:")
+            trimmed.contains("github.com/", ignoreCase = true) ->
+                trimmed.substringAfter("github.com/", "")
+            else -> trimmed
+        }.removeSuffix(".git").trim('/')
+        val parts = cleaned.split('/').filter { it.isNotBlank() }
+        if (parts.size < 2) return null
+        val owner = parts[0]
+        val repo = parts[1]
+        val valid = Regex("^[A-Za-z0-9._-]+$")
+        return if (valid.matches(owner) && valid.matches(repo)) owner to repo else null
+    }
 }
 
 class GitHubRepository {
@@ -392,6 +410,146 @@ class GitHubRepository {
             }
             pushed
         }.recoverCatching { throw IllegalStateException(GitHubApiDiagnostics.classifyThrowable(it), it) }
+    }
+
+    /**
+     * Atomically pushes all extracted workspace files inside [rootDir] using GitHub Git Data API
+     * (blobs -> tree -> commit -> ref update). Initializes empty repositories automatically if needed.
+     */
+    suspend fun pushDirectoryViaGitTreeApi(
+        owner: String,
+        repo: String,
+        branch: String,
+        token: String,
+        rootDir: File,
+        commitMessage: String,
+        onProgress: (done: Int, total: Int, relPath: String) -> Unit = { _, _, _ -> }
+    ): Result<Pair<Int, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanOwner = owner.trim()
+            val cleanRepo = repo.trim()
+            val cleanBranch = branch.trim().ifBlank { "main" }
+            if (cleanOwner.isEmpty() || cleanRepo.isEmpty() || token.isBlank()) {
+                throw IllegalStateException("GitHub owner, repository, and access token are required.")
+            }
+
+            val ignoredDirs = setOf(".git", ".tkstudio_git", ".tkstudio_repair_backups", ".gradle", "build", "builds", ".idea", "node_modules", ".next")
+            val effectiveRoot = unwrapSingleTopDirectory(rootDir)
+            val files = effectiveRoot.walkTopDown()
+                .onEnter { dir -> dir.name !in ignoredDirs }
+                .filter { it.isFile }
+                .take(400)
+                .toList()
+            if (files.isEmpty()) {
+                throw IllegalArgumentException("Extracted archive contains no pushable files.")
+            }
+            files.forEach { f ->
+                if (f.length() > 10L * 1024L * 1024L) {
+                    throw IllegalStateException("File '${f.name}' exceeds 10 MB per-file GitHub blob limit.")
+                }
+            }
+
+            val baseApi = "https://api.github.com/repos/$cleanOwner/$cleanRepo"
+            // 1. Resolve current branch SHA (or initialize empty repo if needed)
+            var branchToUse = cleanBranch
+            var refResp = runCatching { getJsonObject("$baseApi/git/ref/heads/$branchToUse", token) }.getOrNull()
+            var branchExists = refResp != null
+            if (refResp == null) {
+                val repoMeta = getJsonObject(baseApi, token)
+                val defaultBranch = repoMeta.optString("default_branch").ifBlank { "main" }
+                if (branchToUse != defaultBranch) {
+                    val defaultRef = runCatching { getJsonObject("$baseApi/git/ref/heads/$defaultBranch", token) }.getOrNull()
+                    if (defaultRef != null) {
+                        refResp = defaultRef
+                    }
+                }
+                // Check if repo is completely empty (0 commits): initialize README via Contents API
+                if (refResp == null) {
+                    val initBody = JSONObject().apply {
+                        put("message", "Initialize repository from TK Studio")
+                        put("content", KeyVaultCrypto.encodeBase64("# $cleanRepo\nInitialized by TK Studio\n".toByteArray(Charsets.UTF_8)))
+                        put("branch", branchToUse)
+                    }.toString()
+                    putJsonObject("$baseApi/contents/README.md", token, initBody)
+                    refResp = getJsonObject("$baseApi/git/ref/heads/$branchToUse", token)
+                    branchExists = true
+                }
+            }
+
+            val parentCommitSha = refResp!!.getJSONObject("object").getString("sha")
+            val parentCommit = getJsonObject("$baseApi/git/commits/$parentCommitSha", token)
+            val baseTreeSha = parentCommit.getJSONObject("tree").getString("sha")
+
+            // 2. Upload blobs and collect tree entries
+            val treeArray = JSONArray()
+            files.forEachIndexed { idx, file ->
+                val rel = file.relativeTo(effectiveRoot).path.replace('\\', '/')
+                val safeRel = LocalGitEngine.requireConfinedRelativePath(effectiveRoot, rel)
+                val blobPayload = JSONObject().apply {
+                    put("content", KeyVaultCrypto.encodeBase64(file.readBytes()))
+                    put("encoding", "base64")
+                }.toString()
+                val blobObj = postJsonObject("$baseApi/git/blobs", token, blobPayload)
+                val blobSha = blobObj.getString("sha")
+                treeArray.put(
+                    JSONObject().apply {
+                        put("path", safeRel)
+                        put("mode", "100644")
+                        put("type", "blob")
+                        put("sha", blobSha)
+                    }
+                )
+                onProgress(idx + 1, files.size, safeRel)
+            }
+
+            // 3. Create tree
+            val treePayload = JSONObject().apply {
+                put("base_tree", baseTreeSha)
+                put("tree", treeArray)
+            }.toString()
+            val treeObj = postJsonObject("$baseApi/git/trees", token, treePayload)
+            val newTreeSha = treeObj.getString("sha")
+
+            // 4. Create commit
+            val msg = commitMessage.trim().ifBlank { "Push ${files.size} extracted file(s) from TK Studio" }
+            val commitPayload = JSONObject().apply {
+                put("message", msg)
+                put("tree", newTreeSha)
+                put("parents", JSONArray().put(parentCommitSha))
+            }.toString()
+            val newCommitObj = postJsonObject("$baseApi/git/commits", token, commitPayload)
+            val newCommitSha = newCommitObj.getString("sha")
+
+            // 5. Update or create target branch ref
+            if (branchExists) {
+                val patchPayload = JSONObject().apply {
+                    put("sha", newCommitSha)
+                    put("force", false)
+                }.toString()
+                patchJsonObject("$baseApi/git/refs/heads/$branchToUse", token, patchPayload)
+            } else {
+                val createRefPayload = JSONObject().apply {
+                    put("ref", "refs/heads/$branchToUse")
+                    put("sha", newCommitSha)
+                }.toString()
+                postJsonObject("$baseApi/git/refs", token, createRefPayload)
+            }
+
+            files.size to newCommitSha.take(7)
+        }.recoverCatching { throw IllegalStateException(GitHubApiDiagnostics.classifyThrowable(it), it) }
+    }
+
+    private fun unwrapSingleTopDirectory(dir: File): File {
+        var current = dir
+        repeat(2) {
+            val children = current.listFiles()?.filter { it.name != "__MACOSX" } ?: return current
+            if (children.size == 1 && children[0].isDirectory) {
+                current = children[0]
+            } else {
+                return current
+            }
+        }
+        return current
     }
 
     suspend fun fetchRepoOverview(config: GitRepoConfig, token: String): Result<RepoOverview> =
@@ -816,6 +974,63 @@ class GitHubRepository {
                     GitHubApiDiagnostics.classifyHttpError(resp.code, parseErrorMsg(body), lastRateLimitRemaining, lastRateLimitResetEpoch)
                 )
             }
+        }
+    }
+
+    private fun postJsonObject(url: String, token: String, payload: String): JSONObject {
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toRequestBody(jsonMedia))
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            updateRateLimit(resp)
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException(
+                    GitHubApiDiagnostics.classifyHttpError(resp.code, parseErrorMsg(body), lastRateLimitRemaining, lastRateLimitResetEpoch)
+                )
+            }
+            return JSONObject(body)
+        }
+    }
+
+    private fun putJsonObject(url: String, token: String, payload: String): JSONObject {
+        val req = Request.Builder()
+            .url(url)
+            .put(payload.toRequestBody(jsonMedia))
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            updateRateLimit(resp)
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException(
+                    GitHubApiDiagnostics.classifyHttpError(resp.code, parseErrorMsg(body), lastRateLimitRemaining, lastRateLimitResetEpoch)
+                )
+            }
+            return JSONObject(body)
+        }
+    }
+
+    private fun patchJsonObject(url: String, token: String, payload: String): JSONObject {
+        val req = Request.Builder()
+            .url(url)
+            .patch(payload.toRequestBody(jsonMedia))
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            updateRateLimit(resp)
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException(
+                    GitHubApiDiagnostics.classifyHttpError(resp.code, parseErrorMsg(body), lastRateLimitRemaining, lastRateLimitResetEpoch)
+                )
+            }
+            return JSONObject(body)
         }
     }
 

@@ -212,6 +212,18 @@ class ProjectWorkspaceRepository(private val context: Context) {
                 writeKotlinStarter(dir, cleanName, packageId)
                 "app/src/main/java/MainActivity.kt"
             }
+            ProjectType.NEXT_JS -> {
+                writeNextJsStarter(dir, cleanName)
+                "src/app/page.tsx"
+            }
+            ProjectType.JAVA_ANDROID -> {
+                writeJavaAndroidStarter(dir, cleanName, packageId)
+                "app/src/main/java/MainActivity.java"
+            }
+            ProjectType.PYTHON -> {
+                writePythonStarter(dir, cleanName)
+                "main.py"
+            }
             ProjectType.BLANK -> {
                 File(dir, "README.md").writeText("# $cleanName\nCreated in TK Studio.\n")
                 "README.md"
@@ -774,6 +786,13 @@ class ProjectWorkspaceRepository(private val context: Context) {
                 it.name.startsWith("nuxt.config.", true) ||
                 it.extension.lowercase() in setOf("tsx", "jsx", "vue", "svelte", "css")
         }
+        val hasPython = files.any { it.extension.equals("py", true) || it.name.equals("requirements.txt", true) }
+        val hasNextOrReact = files.any {
+            it.name.startsWith("next.config.", true) ||
+                it.extension.lowercase() in setOf("tsx", "jsx")
+        }
+        val hasKotlin = files.any { it.extension.equals("kt", true) }
+        val hasJava = files.any { it.extension.equals("java", true) }
         val hasNative = files.any {
             it.name == "AndroidManifest.xml" ||
                 it.extension.equals("kt", true) ||
@@ -783,7 +802,10 @@ class ProjectWorkspaceRepository(private val context: Context) {
         }
         return when {
             hasAppConfig && hasHtml -> ProjectType.WEB_TO_APK
+            hasNextOrReact -> ProjectType.NEXT_JS
+            hasJava && !hasKotlin -> ProjectType.JAVA_ANDROID
             hasNative -> ProjectType.ANDROID_KOTLIN
+            hasPython && !hasHtml -> ProjectType.PYTHON
             hasHtml || hasModernWeb -> ProjectType.WEB_APP
             else -> ProjectType.BLANK
         }
@@ -807,11 +829,24 @@ class ProjectWorkspaceRepository(private val context: Context) {
                     "index.html"
                 ).firstOrNull { File(dir, it).exists() }
                 ?: "index.html"
+            ProjectType.NEXT_JS -> listOf(
+                "src/app/page.tsx",
+                "app/page.tsx",
+                "src/pages/index.tsx",
+                "pages/index.tsx",
+                "src/App.tsx",
+                "src/App.jsx",
+                "out/index.html",
+                "index.html"
+            ).firstOrNull { File(dir, it).exists() } ?: "src/app/page.tsx"
             ProjectType.ANDROID_KOTLIN -> "app/src/main/java/MainActivity.kt"
+            ProjectType.JAVA_ANDROID -> "app/src/main/java/MainActivity.java"
+            ProjectType.PYTHON -> listOf("main.py", "app.py", "run.py")
+                .firstOrNull { File(dir, it).exists() } ?: "main.py"
             ProjectType.BLANK -> "README.md"
         }
         if (File(dir, preferred).exists()) return preferred
-        if (type == ProjectType.ANDROID_KOTLIN) {
+        if (type == ProjectType.ANDROID_KOTLIN || type == ProjectType.JAVA_ANDROID) {
             val ktOrJava = dir.walkTopDown()
                 .filter { it.isFile && !it.absolutePath.contains("${File.separator}.tkstudio_git") && (it.extension.equals("kt", true) || it.extension.equals("java", true)) }
                 .sortedBy { if (it.name.contains("Main", true)) 0 else 1 }
@@ -992,6 +1027,103 @@ class ProjectWorkspaceRepository(private val context: Context) {
             <manifest package="$packageId">
                 <application android:label="$title" />
             </manifest>
+            """.trimIndent()
+        )
+    }
+
+    private fun writeNextJsStarter(dir: File, title: String) {
+        val appDir = File(dir, "src/app").apply { mkdirs() }
+        File(appDir, "page.tsx").writeText(
+            """
+            'use client';
+            import { useState } from 'react';
+
+            export default function HomePage() {
+              const [count, setCount] = useState(0);
+
+              return (
+                <main className="p-6 flex flex-col gap-4">
+                  <div className="tk-next-card">
+                    <div className="text-sm font-semibold" style={{ color: '#38bdf8' }}>NEXT.JS LIVE</div>
+                    <h1 className="text-2xl font-bold">$title</h1>
+                    <p className="text-sm">Interactive React + TSX compiled live inside TK Studio.</p>
+                    <button onClick={() => setCount(count + 1)}>
+                      Tap Counter: {count}
+                    </button>
+                  </div>
+                </main>
+              );
+            }
+            """.trimIndent()
+        )
+        File(appDir, "globals.css").writeText(
+            """
+            body { background: radial-gradient(circle at top right, #0e2444, #07131d); }
+            """.trimIndent()
+        )
+        File(dir, "next.config.mjs").writeText(
+            """
+            const nextConfig = { output: 'export' };
+            export default nextConfig;
+            """.trimIndent()
+        )
+        File(dir, "package.json").writeText(
+            JSONObject().apply {
+                put("name", title.lowercase().replace(Regex("[^a-z0-9-]"), "-").ifBlank { "tk-next-app" })
+                put("version", "1.0.0")
+                put("private", true)
+            }.toString(2)
+        )
+    }
+
+    private fun writeJavaAndroidStarter(dir: File, title: String, packageId: String) {
+        val src = File(dir, "app/src/main/java").apply { mkdirs() }
+        File(src, "MainActivity.java").writeText(
+            """
+            package $packageId;
+
+            import android.os.Bundle;
+            import android.widget.TextView;
+            import androidx.appcompat.app.AppCompatActivity;
+
+            public class MainActivity extends AppCompatActivity {
+                @Override
+                protected void onCreate(Bundle savedInstanceState) {
+                    super.onCreate(savedInstanceState);
+                    TextView tv = new TextView(this);
+                    tv.setText("$title — Java Android");
+                    setContentView(tv);
+                }
+
+                public static void main(String[] args) {
+                    String app = "$title";
+                    int build = 1;
+                    System.out.println("Running " + app + " (build " + build + ")");
+                }
+            }
+            """.trimIndent()
+        )
+        File(dir, "app/src/main").mkdirs()
+        File(dir, "app/src/main/AndroidManifest.xml").writeText(
+            """
+            <manifest package="$packageId">
+                <application android:label="$title" />
+            </manifest>
+            """.trimIndent()
+        )
+    }
+
+    private fun writePythonStarter(dir: File, title: String) {
+        File(dir, "main.py").writeText(
+            """
+            # $title — TK Studio Python Workspace
+            def greet(name):
+                return f"Hello, {name}!"
+
+            items = ["APK", "AAB", "Live Code"]
+            print(greet("$title"))
+            for i in range(len(items)):
+                print(f"Module {i + 1}: {items[i]}")
             """.trimIndent()
         )
     }

@@ -416,8 +416,8 @@ fun HomeScreen(
                 QuickActionSpec("Import", "ZIP / Archive", Icons.Rounded.FolderOpen) {
                     zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
                 },
-                QuickActionSpec("Live Coding", "Split WebView", Icons.Rounded.Code, onClick = onNavigateLiveCoding),
-                QuickActionSpec("Quick Build", "Build & Sign APK", Icons.Rounded.PlayArrow) {
+                QuickActionSpec("Live Coding", "5-Lang Live", Icons.Rounded.Code, onClick = onNavigateLiveCoding),
+                QuickActionSpec("Quick Build", "APK & AAB", Icons.Rounded.PlayArrow) {
                     if (state.projects.isEmpty()) {
                         preselectedType = ProjectType.WEB_APP
                         showNewProjectDialog = true
@@ -430,20 +430,20 @@ fun HomeScreen(
                     preselectedType = ProjectType.WEB_TO_APK
                     showNewProjectDialog = true
                 },
-                QuickActionSpec("Native Build", "Kotlin Module", Icons.Rounded.DeveloperBoard) {
+                QuickActionSpec("Native Build", "Kotlin / Java", Icons.Rounded.DeveloperBoard) {
                     preselectedType = ProjectType.ANDROID_KOTLIN
                     showNewProjectDialog = true
                 },
                 QuickActionSpec(
-                    title = "GitHub / CI",
-                    subtitle = if (githubConfigured) "${settings.githubOwner}/${settings.githubRepo}" else "Setup required",
+                    title = "GitHub / ZIP",
+                    subtitle = if (githubConfigured) "${settings.githubOwner}/${settings.githubRepo}" else "Extract & Push",
                     icon = Icons.Rounded.CloudUpload,
                     accentWarning = !githubConfigured,
                     onClick = onNavigateGitCi
                 ),
                 QuickActionSpec(
                     title = "TK Git",
-                    subtitle = "Offline APK Builder",
+                    subtitle = "APK & AAB Builder",
                     icon = Icons.Rounded.FolderOpen,
                     isFolderTile = true,
                     onClick = onNavigateTkGit
@@ -860,10 +860,13 @@ fun NewProjectDialog(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    if (pair.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
         }
-        if (selectedType == ProjectType.WEB_TO_APK || selectedType == ProjectType.ANDROID_KOTLIN) {
+        if (selectedType == ProjectType.WEB_TO_APK || selectedType == ProjectType.ANDROID_KOTLIN || selectedType == ProjectType.JAVA_ANDROID) {
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = packageId,

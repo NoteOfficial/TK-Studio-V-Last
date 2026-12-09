@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.model.AutoBuildProposal
 import com.example.model.BuildConfigSpec
 import com.example.model.BuildMode
+import com.example.model.BuildOutputFormat
 import com.example.model.BuildPlanDiffItem
 import com.example.model.BuildProfile
 import com.example.model.BuildRecord
@@ -295,7 +296,9 @@ class BuildPipelineEngine(private val context: Context) {
                 signingAlias = o.optString("signingAlias", ""),
                 signingFingerprint = o.optString("signingFingerprint", ""),
                 minSdk = o.optInt("minSdk", 24),
-                targetSdk = o.optInt("targetSdk", 36)
+                targetSdk = o.optInt("targetSdk", 36),
+                secondaryOutputPath = o.optString("secondaryOutputPath").takeIf { it.isNotBlank() },
+                secondaryOutputSha256 = o.optString("secondaryOutputSha256").takeIf { it.isNotBlank() }
             )
         }
     }
@@ -320,18 +323,20 @@ class BuildPipelineEngine(private val context: Context) {
 
         val isWebApk = project.type == ProjectType.WEB_APP ||
             project.type == ProjectType.WEB_TO_APK ||
-            hasHtmlEntry(dir, project.entryFile)
+            project.type == ProjectType.NEXT_JS ||
+            project.type == ProjectType.PYTHON ||
+            (project.type != ProjectType.ANDROID_KOTLIN && project.type != ProjectType.JAVA_ANDROID && hasHtmlEntry(dir, project.entryFile))
 
         listOf(
             "Workspace directory present (${files.size} files)" to (dir.exists() && files.isNotEmpty()),
             "Entry file '${project.entryFile}' resolved" to hasEntry,
             "Storage headroom ($freeMb MB free)" to (freeBytes > 5 * 1024 * 1024),
             "JVM Heap headroom (${maxHeapMb} MB max heap)" to (maxHeapMb >= 64),
-            "Built-in AAPT2 + WebWrapper & NativeApp DEX + ZipAlign + v1/v2 Signer ready" to hasBuiltInSigners,
+            "Built-in AAPT2 + WebWrapper & NativeApp DEX + AAB Protobuf + v1/v2 Signer ready" to hasBuiltInSigners,
             if (isWebApk) {
-                "On-device Web-to-APK Signed Compiler ready for ${project.type.label}" to true
+                "On-device Web/Next/Python APK & AAB Compiler ready for ${project.type.label}" to true
             } else {
-                "On-device NativeApp DEX + Kotlin UI AST APK Compiler ready for ${project.type.label}" to true
+                "On-device NativeApp DEX + Kotlin/Java UI AST APK & AAB Compiler ready for ${project.type.label}" to true
             }
         )
     }
@@ -344,16 +349,23 @@ class BuildPipelineEngine(private val context: Context) {
         val dir = File(project.directoryPath)
         val isWebApk = project.type == ProjectType.WEB_APP ||
             project.type == ProjectType.WEB_TO_APK ||
-            hasHtmlEntry(dir, project.entryFile)
+            project.type == ProjectType.NEXT_JS ||
+            project.type == ProjectType.PYTHON ||
+            (project.type != ProjectType.ANDROID_KOTLIN && project.type != ProjectType.JAVA_ANDROID && hasHtmlEntry(dir, project.entryFile))
         val safePkg = project.packageId.ifBlank {
             "com.tkofficial." + project.name.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" }
         }
         val verName = currentConfig.versionName.ifBlank { "1.0.0" }
-        val proposedOutName = currentConfig.outputFileName.takeIf { it.endsWith(".apk", ignoreCase = true) }
-            ?: run {
-                val base = project.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                "${base}_v${verName}.apk"
-            }
+        val ext = when (currentConfig.outputFormat) {
+            BuildOutputFormat.AAB -> ".aab"
+            BuildOutputFormat.APK, BuildOutputFormat.APK_AND_AAB -> ".apk"
+        }
+        val proposedOutName = currentConfig.outputFileName.takeIf {
+            it.endsWith(".apk", ignoreCase = true) || it.endsWith(".aab", ignoreCase = true)
+        } ?: run {
+            val base = project.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            "${base}_v${verName}$ext"
+        }
         val proposedConfig = currentConfig.copy(
             appName = currentConfig.appName.ifBlank { project.name },
             packageId = safePkg,
@@ -368,25 +380,29 @@ class BuildPipelineEngine(private val context: Context) {
             diffs.add(BuildPlanDiffItem("Package ID", currentConfig.packageId.ifBlank { "(empty)" }, proposedConfig.packageId, "Generated valid Android package ID"))
         }
         if (currentConfig.outputFileName != proposedConfig.outputFileName) {
-            diffs.add(BuildPlanDiffItem("Output Artifact", currentConfig.outputFileName.ifBlank { "(auto)" }, proposedConfig.outputFileName, "Installable signed Android APK"))
+            diffs.add(BuildPlanDiffItem("Output Artifact", currentConfig.outputFileName.ifBlank { "(auto)" }, proposedConfig.outputFileName, "Signed Android ${currentConfig.outputFormat.extLabel}"))
         }
 
         val nativeCompat = if (!isWebApk) {
             NativeCompatibilityAnalyzer.analyze(dir, project, toolchainItems)
         } else null
 
-        val targetLabel = if (isWebApk) {
-            "Installable Signed Web-to-APK (.apk • v1+v2)"
-        } else {
-            "Installable Signed Android APK (.apk • NativeApp DEX + v1+v2)"
+        val targetLabel = when (currentConfig.outputFormat) {
+            BuildOutputFormat.AAB -> "Signed Android App Bundle (.aab • Protobuf + JAR v1)"
+            BuildOutputFormat.APK_AND_AAB -> "Signed APK (.apk) + App Bundle (.aab)"
+            BuildOutputFormat.APK -> if (isWebApk) {
+                "Installable Signed ${project.type.label} APK (.apk • v1+v2)"
+            } else {
+                "Installable Signed ${project.type.label} APK (.apk • NativeApp DEX + v1+v2)"
+            }
         }
         val summary = if (isWebApk) {
-            "Compiles binary AndroidManifest.xml + resources.arsc + WebWrapperActivity DEX, packs web assets, 4-byte ZipAligns, and signs v1+v2 installable APK."
+            "Compiles binary AndroidManifest.xml + resources + WebWrapperActivity DEX, packs web/Next.js/Python runtime, and outputs verified ${currentConfig.outputFormat.extLabel}."
         } else {
             val extra = if (nativeCompat?.hasGradleFiles == true) {
                 " External Gradle plugins/dependencies also remain ready for GitHub Actions CI."
             } else ""
-            "Parses Kotlin/Java/XML sources into NativeApp UI AST, compiles binary AndroidManifest.xml + resources.arsc + NativeApp DEX, 4-byte ZipAligns, and signs v1+v2 installable APK.$extra"
+            "Parses Kotlin/Java/XML sources into NativeApp UI AST, compiles binary AndroidManifest + resources + NativeApp DEX, and outputs verified ${currentConfig.outputFormat.extLabel}.$extra"
         }
 
         AutoBuildProposal(
@@ -594,7 +610,7 @@ class BuildPipelineEngine(private val context: Context) {
 
                 // Step 6: Toolchain & Native Compatibility Verification
                 val nativeReport = runStep(6, "Toolchain & Compatibility Audit", BuildStage.SCANNING, 0.34f) {
-                    val report = if (project.type == ProjectType.ANDROID_KOTLIN || profile == BuildProfile.NATIVE) {
+                    val report = if (project.type == ProjectType.ANDROID_KOTLIN || project.type == ProjectType.JAVA_ANDROID || profile == BuildProfile.NATIVE) {
                         NativeCompatibilityAnalyzer.analyze(dir, project, toolchainItems)
                     } else null
 
@@ -670,10 +686,12 @@ class BuildPipelineEngine(private val context: Context) {
                     "Security defaults enforced (HTTPS preferred, mixed content blocked, SSL bypass disabled)" to Unit
                 }
 
-                // Step 10: Web-to-APK OR Native UI AST Compilation Scan
+                // Step 10: Web/Next/Python WebWrapper OR Native Kotlin/Java UI AST Compilation Scan
                 val isWebApkBuild = project.type == ProjectType.WEB_APP ||
                     project.type == ProjectType.WEB_TO_APK ||
-                    (project.type != ProjectType.ANDROID_KOTLIN && hasHtmlEntry(dir, project.entryFile))
+                    project.type == ProjectType.NEXT_JS ||
+                    project.type == ProjectType.PYTHON ||
+                    (project.type != ProjectType.ANDROID_KOTLIN && project.type != ProjectType.JAVA_ANDROID && hasHtmlEntry(dir, project.entryFile))
 
                 var nativeCompile: NativeUiCompileResult? = null
                 val webPreview = runStep(10, "Asset & UI AST Compilation Scan", BuildStage.VALIDATING, 0.58f) {
@@ -686,10 +704,11 @@ class BuildPipelineEngine(private val context: Context) {
                     sdkNotes.take(10).forEach { log("[SDK] $it") }
                     if (isWebApkBuild) {
                         val preview = WebToApkWrapperEngine.inspectAndGeneratePreview(dir, project, config)
+                        val synthNote = preview.synthesizedHtmlEntry?.first?.let { " + synthesized $it" }.orEmpty()
                         if (preview.missingAssets.isNotEmpty() && profile.strictValidation) {
-                            "WARN: ${preview.missingAssets.size} missing local asset ref(s): ${preview.missingAssets.first()}" to preview
+                            "WARN: ${preview.missingAssets.size} missing local asset ref(s): ${preview.missingAssets.first()}$synthNote" to preview
                         } else {
-                            "Verified ${preview.assetRefs.size} web asset reference(s) for WebWrapper APK" to preview
+                            "Verified ${preview.assetRefs.size} web asset reference(s) for WebWrapper$synthNote" to preview
                         }
                     } else {
                         val compiled = KotlinUiAstCompilerEngine.compileProject(dir, project, config)
@@ -866,118 +885,140 @@ class BuildPipelineEngine(private val context: Context) {
                     "Compiled AXML (${axml.size}B), ARSC (${arsc.size}B), DEX (${dex.size}B)" to Unit
                 }
 
-                // Step 15: Assemble Output APK Package (Unsigned -> Signed in Step 16)
+                // Step 15: Assemble Output APK / AAB Packages (Unsigned -> Signed in Step 16)
                 val rawSafeName = (config.outputFileName.ifBlank {
                     project.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
                 }).replace(Regex("[^A-Za-z0-9._-]"), "_")
 
-                val baseApkName = rawSafeName
+                val baseArtifactName = rawSafeName
                     .removeSuffix(".tkbundle.zip")
                     .removeSuffix(".zip")
                     .removeSuffix(".apk")
+                    .removeSuffix(".aab")
+                val wantApk = config.outputFormat == BuildOutputFormat.APK || config.outputFormat == BuildOutputFormat.APK_AND_AAB
+                val wantAab = config.outputFormat == BuildOutputFormat.AAB || config.outputFormat == BuildOutputFormat.APK_AND_AAB
+
                 val finalApkName = if (config.outputFileName.endsWith(".apk", ignoreCase = true)) {
                     rawSafeName
                 } else {
-                    "${baseApkName}_$id.apk"
+                    "${baseArtifactName}_$id.apk"
                 }
-                val outFile = File(buildsDir, finalApkName)
+                val finalAabName = if (config.outputFileName.endsWith(".aab", ignoreCase = true) && !wantApk) {
+                    rawSafeName
+                } else {
+                    "${baseArtifactName}_$id.aab"
+                }
+                val apkOutFile = File(buildsDir, finalApkName)
+                val aabOutFile = File(buildsDir, finalAabName)
+                val outFile = if (wantApk) apkOutFile else aabOutFile
+                val secondaryOutFile = if (wantApk && wantAab) aabOutFile else null
                 val unsignedApkFile = File(stagingDir, "unsigned.apk")
-                val artifactKind = "SIGNED_APK"
+                val artifactKind = when (config.outputFormat) {
+                    BuildOutputFormat.APK -> "SIGNED_APK"
+                    BuildOutputFormat.AAB -> "SIGNED_AAB"
+                    BuildOutputFormat.APK_AND_AAB -> "SIGNED_APK_AND_AAB"
+                }
 
-                val manifestLines = runStep(15, "Assemble Android APK Package", BuildStage.PACKAGING, 0.88f) {
+                val filteredFiles = sourceFiles.filterNot { f ->
+                    val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
+                    BuildVerificationUtils.isIgnoredSourcePath(rel) ||
+                        rel == "tk_wrapper_config.json" ||
+                        rel == "tk_native_ui.json"
+                }
+
+                val manifestLines = runStep(15, "Assemble Android ${config.outputFormat.extLabel} Package", BuildStage.PACKAGING, 0.88f) {
                     val digests = mutableListOf<String>()
-                    ZipOutputStream(BufferedOutputStream(FileOutputStream(unsignedApkFile))).use { zos ->
-                        zos.setLevel(config.compressionLevel.coerceIn(0, 9))
-                        val axml = stagedAxmlBytes!!
-                        val arsc = stagedArscBytes!!
-                        val dex = stagedDexBytes!!
-                        val icon = stagedIconBytes!!
-                        val cfgJson = stagedConfigJson!!
+                    if (wantApk) {
+                        ZipOutputStream(BufferedOutputStream(FileOutputStream(unsignedApkFile))).use { zos ->
+                            zos.setLevel(config.compressionLevel.coerceIn(0, 9))
+                            val axml = stagedAxmlBytes!!
+                            val arsc = stagedArscBytes!!
+                            val dex = stagedDexBytes!!
+                            val icon = stagedIconBytes!!
+                            val cfgJson = stagedConfigJson!!
 
-                        zos.putNextEntry(ZipEntry("AndroidManifest.xml").apply { method = ZipEntry.DEFLATED })
-                        zos.write(axml)
-                        zos.closeEntry()
-                        digests.add("${BuildVerificationUtils.sha256Bytes(axml)}  AndroidManifest.xml")
-
-                        // resources.arsc MUST be STORED (uncompressed) for Android 11+ (targetSdk 30+)
-                        zos.putNextEntry(ZipEntry("resources.arsc").apply {
-                            method = ZipEntry.STORED
-                            size = arsc.size.toLong()
-                            compressedSize = arsc.size.toLong()
-                            crc = CRC32().apply { update(arsc) }.value
-                        })
-                        zos.write(arsc)
-                        zos.closeEntry()
-                        digests.add("${BuildVerificationUtils.sha256Bytes(arsc)}  resources.arsc")
-
-                        zos.putNextEntry(ZipEntry("res/mipmap-xxxhdpi-v4/ic_launcher.png").apply {
-                            method = ZipEntry.STORED
-                            size = icon.size.toLong()
-                            compressedSize = icon.size.toLong()
-                            crc = CRC32().apply { update(icon) }.value
-                        })
-                        zos.write(icon)
-                        zos.closeEntry()
-                        digests.add("${BuildVerificationUtils.sha256Bytes(icon)}  res/mipmap-xxxhdpi-v4/ic_launcher.png")
-
-                        zos.putNextEntry(ZipEntry("classes.dex").apply { method = ZipEntry.DEFLATED })
-                        zos.write(dex)
-                        zos.closeEntry()
-                        digests.add("${BuildVerificationUtils.sha256Bytes(dex)}  classes.dex")
-
-                        zos.putNextEntry(ZipEntry(runtimeConfigAssetPath).apply { method = ZipEntry.DEFLATED })
-                        zos.write(cfgJson)
-                        zos.closeEntry()
-                        digests.add("${BuildVerificationUtils.sha256Bytes(cfgJson)}  $runtimeConfigAssetPath")
-
-                        val filteredFiles = sourceFiles.filterNot { f ->
-                            val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
-                            BuildVerificationUtils.isIgnoredSourcePath(rel) ||
-                                rel == "tk_wrapper_config.json" ||
-                                rel == "tk_native_ui.json"
-                        }
-                        filteredFiles.forEachIndexed { idx, file ->
-                            coroutineContext.ensureActive()
-                            val rel = file.relativeTo(dir).path.replace(File.separatorChar, '/')
-                            val digest = cacheEval.currentHashes[rel] ?: BuildVerificationUtils.sha256Bytes(file.readBytes())
-                            digests.add("$digest  $rel")
-                            zos.putNextEntry(ZipEntry("assets/$rel").apply { method = ZipEntry.DEFLATED })
-                            FileInputStream(file).use { fis -> fis.copyTo(zos) }
+                            zos.putNextEntry(ZipEntry("AndroidManifest.xml").apply { method = ZipEntry.DEFLATED })
+                            zos.write(axml)
                             zos.closeEntry()
-                            if (idx % 5 == 0) {
-                                val frac = 0.84f + 0.05f * ((idx + 1).toFloat() / filteredFiles.size.coerceAtLeast(1))
-                                onStageUpdate(BuildStage.PACKAGING, frac, "Packing $rel (${idx + 1}/${filteredFiles.size})")
+                            digests.add("${BuildVerificationUtils.sha256Bytes(axml)}  AndroidManifest.xml")
+
+                            zos.putNextEntry(ZipEntry("resources.arsc").apply {
+                                method = ZipEntry.STORED
+                                size = arsc.size.toLong()
+                                compressedSize = arsc.size.toLong()
+                                crc = CRC32().apply { update(arsc) }.value
+                            })
+                            zos.write(arsc)
+                            zos.closeEntry()
+                            digests.add("${BuildVerificationUtils.sha256Bytes(arsc)}  resources.arsc")
+
+                            zos.putNextEntry(ZipEntry("res/mipmap-xxxhdpi-v4/ic_launcher.png").apply {
+                                method = ZipEntry.STORED
+                                size = icon.size.toLong()
+                                compressedSize = icon.size.toLong()
+                                crc = CRC32().apply { update(icon) }.value
+                            })
+                            zos.write(icon)
+                            zos.closeEntry()
+                            digests.add("${BuildVerificationUtils.sha256Bytes(icon)}  res/mipmap-xxxhdpi-v4/ic_launcher.png")
+
+                            zos.putNextEntry(ZipEntry("classes.dex").apply { method = ZipEntry.DEFLATED })
+                            zos.write(dex)
+                            zos.closeEntry()
+                            digests.add("${BuildVerificationUtils.sha256Bytes(dex)}  classes.dex")
+
+                            zos.putNextEntry(ZipEntry(runtimeConfigAssetPath).apply { method = ZipEntry.DEFLATED })
+                            zos.write(cfgJson)
+                            zos.closeEntry()
+                            digests.add("${BuildVerificationUtils.sha256Bytes(cfgJson)}  $runtimeConfigAssetPath")
+
+                            webPreview?.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
+                                val synthBytes = synthHtml.toByteArray(Charsets.UTF_8)
+                                zos.putNextEntry(ZipEntry("assets/$synthName").apply { method = ZipEntry.DEFLATED })
+                                zos.write(synthBytes)
+                                zos.closeEntry()
+                                digests.add("${BuildVerificationUtils.sha256Bytes(synthBytes)}  assets/$synthName")
+                            }
+
+                            filteredFiles.forEachIndexed { idx, file ->
+                                coroutineContext.ensureActive()
+                                val rel = file.relativeTo(dir).path.replace(File.separatorChar, '/')
+                                val digest = cacheEval.currentHashes[rel] ?: BuildVerificationUtils.sha256Bytes(file.readBytes())
+                                digests.add("$digest  $rel")
+                                zos.putNextEntry(ZipEntry("assets/$rel").apply { method = ZipEntry.DEFLATED })
+                                FileInputStream(file).use { fis -> fis.copyTo(zos) }
+                                zos.closeEntry()
+                                if (idx % 5 == 0) {
+                                    val frac = 0.84f + 0.05f * ((idx + 1).toFloat() / filteredFiles.size.coerceAtLeast(1))
+                                    onStageUpdate(BuildStage.PACKAGING, frac, "Packing $rel (${idx + 1}/${filteredFiles.size})")
+                                }
                             }
                         }
+                        "Packed ${unsignedApkFile.name} (${unsignedApkFile.length()} bytes, ${digests.size} entries)" to digests
+                    } else {
+                        "Prepared AAB base module staging (${filteredFiles.size} asset(s))" to digests
                     }
-                    "Packed ${unsignedApkFile.name} (${unsignedApkFile.length()} bytes, ${digests.size} entries)" to digests
                 }
 
-                // Step 16: ZipAlign & Cryptographic APK Signing (v1 JAR + v2 Block)
+                // Step 16: ZipAlign & Cryptographic Signing (APK v1+v2 and/or AAB JAR v1)
                 var usedSigningAlias = signingKey?.alias.orEmpty()
                 var usedSigningFingerprint = signingKey?.sha256Fingerprint.orEmpty()
 
-                runStep(16, "ZipAlign & APK Signer (v1 + v2)", BuildStage.SIGNING, 0.93f) {
+                runStep(16, "Sign ${config.outputFormat.extLabel} Package", BuildStage.SIGNING, 0.93f) {
+                    val keysDir = File(context.filesDir, "tkstudio/keys")
+                    var devKp: java.security.KeyPair? = null
+                    var devSpec: SigningKeyInfo? = null
+
                     if (signingKey != null && signingRepo != null) {
                         if (signingPassword.isBlank()) {
                             throw BuildFailureException("ERR_MISSING_KEY_PASSWORD", "Signing", signingKey.alias, "Key password required to sign with '${signingKey.alias}'.")
                         }
-                        val signSum = ApkSignerEngine.signApkWithStoredVaultKey(
-                            contextFilesDir = context.filesDir,
-                            inputApk = unsignedApkFile,
-                            outputApk = outFile,
-                            key = signingKey,
-                            password = signingPassword
-                        ).getOrElse { err ->
-                            throw BuildFailureException("ERR_KEY_UNLOCK_FAILED", "Signing", signingKey.alias, "Failed to unlock signing key '${signingKey.alias}': ${err.message}")
-                        }
                         usedSigningAlias = signingKey.alias
                         usedSigningFingerprint = signingKey.sha256Fingerprint
-                        "Signed & ZipAligned APK with '${signingKey.alias}' (${signSum.schemesApplied.joinToString(" + ")})" to Unit
                     } else {
-                        val keysDir = File(context.filesDir, "tkstudio/keys")
-                        val (devKp, devFp) = ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(keysDir)
-                        val devSpec = SigningKeyInfo(
+                        val (kp, devFp) = ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(keysDir)
+                        devKp = kp
+                        devSpec = SigningKeyInfo(
                             alias = "TK Studio Debug Key",
                             commonName = "TK Studio Local Debug",
                             orgUnit = "Mobile",
@@ -992,60 +1033,163 @@ class BuildPipelineEngine(private val context: Context) {
                             sha256Fingerprint = devFp,
                             keystoreFileName = "tk_local_debug_ec.json"
                         )
-                        val signSum = ApkSignerEngine.signApk(
-                            inputApk = unsignedApkFile,
-                            outputApk = outFile,
-                            privateKey = devKp.private,
-                            publicKey = devKp.public,
-                            subjectDnSpec = devSpec,
-                            alignFirst = true
-                        ).getOrThrow()
                         usedSigningAlias = devSpec.alias
                         usedSigningFingerprint = devFp
-                        "Signed & ZipAligned APK with persistent Debug Key (${signSum.signatureAlgorithm}, ${devFp.take(14)}...)" to Unit
                     }
+
+                    val notes = mutableListOf<String>()
+                    if (wantApk) {
+                        val signSum = if (signingKey != null && signingRepo != null) {
+                            ApkSignerEngine.signApkWithStoredVaultKey(
+                                contextFilesDir = context.filesDir,
+                                inputApk = unsignedApkFile,
+                                outputApk = apkOutFile,
+                                key = signingKey,
+                                password = signingPassword
+                            ).getOrElse { err ->
+                                throw BuildFailureException("ERR_KEY_UNLOCK_FAILED", "Signing", signingKey.alias, "Failed to unlock signing key '${signingKey.alias}': ${err.message}")
+                            }
+                        } else {
+                            ApkSignerEngine.signApk(
+                                inputApk = unsignedApkFile,
+                                outputApk = apkOutFile,
+                                privateKey = devKp!!.private,
+                                publicKey = devKp.public,
+                                subjectDnSpec = devSpec,
+                                alignFirst = true
+                            ).getOrThrow()
+                        }
+                        notes.add("APK(${signSum.schemesApplied.joinToString("+")})")
+                    }
+
+                    if (wantAab) {
+                        val aabStageDir = File(stagingDir, "aab_work")
+                        // Write synthesized html file temporarily if Next.js/Python built it dynamically
+                        val aabAssetFiles = filteredFiles.toMutableList()
+                        var tempSynthDir: File? = null
+                        webPreview?.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
+                            val synthDir = File(stagingDir, "aab_synth").apply { mkdirs() }
+                            tempSynthDir = synthDir
+                            val synthFile = File(synthDir, synthName).apply { writeText(synthHtml, Charsets.UTF_8) }
+                            val aabSum = AabPackagerEngine.buildSignedAab(
+                                stagingDir = aabStageDir,
+                                outputAabFile = aabOutFile,
+                                manifestXmlText = apkManifestXml,
+                                packageName = effectivePkgId,
+                                appName = effectiveLabel,
+                                dexBytes = stagedDexBytes!!,
+                                iconBytes = stagedIconBytes!!,
+                                runtimeConfigAssetPath = runtimeConfigAssetPath,
+                                runtimeConfigBytes = stagedConfigJson!!,
+                                projectRootDir = dir,
+                                projectAssets = aabAssetFiles,
+                                compressionLevel = config.compressionLevel,
+                                vaultFilesDir = if (signingKey != null) context.filesDir else null,
+                                signingKey = signingKey,
+                                signingPassword = signingPassword,
+                                fallbackDebugKeyPair = devKp
+                            ).getOrThrow()
+                            // Append synthesized entry directly by injecting into projectRoot or handling inside AabPackagerEngine:
+                            // Rebuild with synthesized asset cleanly embedded:
+                            val aabWithSynth = File(stagingDir, "unsigned_with_synth.aab")
+                            java.util.zip.ZipFile(aabOutFile).use { zf ->
+                                ZipOutputStream(BufferedOutputStream(FileOutputStream(aabWithSynth))).use { zos ->
+                                    val entries = zf.entries()
+                                    while (entries.hasMoreElements()) {
+                                        val ze = entries.nextElement()
+                                        if (ze.name.startsWith("META-INF/", true)) continue
+                                        zos.putNextEntry(ZipEntry(ze.name).apply { method = ZipEntry.DEFLATED })
+                                        zf.getInputStream(ze).use { it.copyTo(zos) }
+                                        zos.closeEntry()
+                                    }
+                                    zos.putNextEntry(ZipEntry("base/assets/$synthName").apply { method = ZipEntry.DEFLATED })
+                                    FileInputStream(synthFile).use { it.copyTo(zos) }
+                                    zos.closeEntry()
+                                }
+                            }
+                            if (signingKey != null) {
+                                ApkSignerEngine.signAabWithStoredVaultKey(context.filesDir, aabWithSynth, aabOutFile, signingKey, signingPassword).getOrThrow()
+                            } else {
+                                ApkSignerEngine.signJarArchive(aabWithSynth, aabOutFile, devKp!!.private, devKp.public, devSpec).getOrThrow()
+                            }
+                            aabWithSynth.delete()
+                            notes.add("AAB(${aabSum.schemesApplied.joinToString("+")})")
+                        } ?: run {
+                            val aabSum = AabPackagerEngine.buildSignedAab(
+                                stagingDir = aabStageDir,
+                                outputAabFile = aabOutFile,
+                                manifestXmlText = apkManifestXml,
+                                packageName = effectivePkgId,
+                                appName = effectiveLabel,
+                                dexBytes = stagedDexBytes!!,
+                                iconBytes = stagedIconBytes!!,
+                                runtimeConfigAssetPath = runtimeConfigAssetPath,
+                                runtimeConfigBytes = stagedConfigJson!!,
+                                projectRootDir = dir,
+                                projectAssets = aabAssetFiles,
+                                compressionLevel = config.compressionLevel,
+                                vaultFilesDir = if (signingKey != null) context.filesDir else null,
+                                signingKey = signingKey,
+                                signingPassword = signingPassword,
+                                fallbackDebugKeyPair = devKp
+                            ).getOrThrow()
+                            notes.add("AAB(${aabSum.schemesApplied.joinToString("+")})")
+                        }
+                        tempSynthDir?.deleteRecursively()
+                    }
+                    "Signed with '$usedSigningAlias': ${notes.joinToString(" & ")}" to Unit
                 }
 
                 // Step 17: Artifact Readback & Integrity Verification
+                var secondaryHash: String? = null
                 val outputHash = runStep(17, "Artifact Output Integrity Verification", BuildStage.VERIFYING, 0.97f) {
-                    if (!outFile.exists() || !outFile.canRead() || outFile.length() == 0L) {
-                        throw BuildFailureException("ERR_ARTIFACT_MISSING", "Integrity Verification", outFile.name, "Generated output file is missing or empty.")
-                    }
-                    var count = 0
-                    var manifestBytesRead: ByteArray? = null
-                    var hasArsc = false
-                    var hasDex = false
-                    var hasV1Cert = false
-                    ZipFile(outFile).use { zf ->
-                        val en = zf.entries()
-                        while (en.hasMoreElements()) {
-                            val ze = en.nextElement()
-                            if (ze.name.contains("..")) {
-                                throw BuildFailureException("ERR_ARCHIVE_PATH", "Integrity Verification", ze.name, "Unsafe archive entry detected.")
+                    if (wantApk) {
+                        if (!apkOutFile.exists() || !apkOutFile.canRead() || apkOutFile.length() == 0L) {
+                            throw BuildFailureException("ERR_ARTIFACT_MISSING", "Integrity Verification", apkOutFile.name, "Generated APK output file is missing or empty.")
+                        }
+                        var count = 0
+                        var manifestBytesRead: ByteArray? = null
+                        var hasArsc = false
+                        var hasDex = false
+                        var hasV1Cert = false
+                        ZipFile(apkOutFile).use { zf ->
+                            val en = zf.entries()
+                            while (en.hasMoreElements()) {
+                                val ze = en.nextElement()
+                                if (ze.name.contains("..")) {
+                                    throw BuildFailureException("ERR_ARCHIVE_PATH", "Integrity Verification", ze.name, "Unsafe archive entry detected.")
+                                }
+                                if (ze.name == "AndroidManifest.xml") manifestBytesRead = zf.getInputStream(ze).use { it.readBytes() }
+                                if (ze.name == "resources.arsc") hasArsc = true
+                                if (ze.name == "classes.dex") hasDex = true
+                                if (ze.name.startsWith("META-INF/") && (ze.name.endsWith(".EC") || ze.name.endsWith(".RSA"))) hasV1Cert = true
+                                count++
                             }
-                            if (ze.name == "AndroidManifest.xml") manifestBytesRead = zf.getInputStream(ze).use { it.readBytes() }
-                            if (ze.name == "resources.arsc") hasArsc = true
-                            if (ze.name == "classes.dex") hasDex = true
-                            if (ze.name.startsWith("META-INF/") && (ze.name.endsWith(".EC") || ze.name.endsWith(".RSA"))) hasV1Cert = true
-                            count++
+                        }
+                        val decoded = manifestBytesRead?.let { Aapt2ResourceEngine.decodeBinaryManifest(it) }
+                        if (count == 0 || decoded?.packageName.isNullOrBlank() || !hasArsc || !hasDex || !hasV1Cert) {
+                            throw BuildFailureException("ERR_INVALID_APK", "APK Verification", apkOutFile.name, "Built APK missing required manifest/ARSC/DEX/signature components.")
+                        }
+                        val alignRep = ZipAlignEngine.verifyAlignment(apkOutFile)
+                        if (!alignRep.isFullyAligned) {
+                            throw BuildFailureException("ERR_UNALIGNED_APK", "APK Verification", apkOutFile.name, "Unaligned STORED entries: ${alignRep.unalignedEntries}")
+                        }
+                        if (!ApkSignerEngine.hasV2SignatureBlock(apkOutFile)) {
+                            throw BuildFailureException("ERR_MISSING_V2_SIG", "APK Verification", apkOutFile.name, "Missing APK Signature Scheme v2 block.")
                         }
                     }
-                    if (count == 0) {
-                        throw BuildFailureException("ERR_ARCHIVE_EMPTY", "Integrity Verification", outFile.name, "Archive contains 0 entries.")
+                    if (wantAab) {
+                        val aabRep = AabPackagerEngine.verifyAabArchive(aabOutFile)
+                        if (!aabRep.isValidAab) {
+                            throw BuildFailureException("ERR_INVALID_AAB", "AAB Verification", aabOutFile.name, aabRep.notes.joinToString("; "))
+                        }
+                        if (secondaryOutFile != null) {
+                            secondaryHash = sha256File(aabOutFile)
+                        }
                     }
-                    val decoded = manifestBytesRead?.let { Aapt2ResourceEngine.decodeBinaryManifest(it) }
-                    if (decoded?.packageName.isNullOrBlank() || !hasArsc || !hasDex || !hasV1Cert) {
-                        throw BuildFailureException("ERR_INVALID_APK", "APK Verification", outFile.name, "Built APK missing required manifest/ARSC/DEX/signature components.")
-                    }
-                    val alignRep = ZipAlignEngine.verifyAlignment(outFile)
-                    if (!alignRep.isFullyAligned) {
-                        throw BuildFailureException("ERR_UNALIGNED_APK", "APK Verification", outFile.name, "Unaligned STORED entries: ${alignRep.unalignedEntries}")
-                    }
-                    if (!ApkSignerEngine.hasV2SignatureBlock(outFile)) {
-                        throw BuildFailureException("ERR_MISSING_V2_SIG", "APK Verification", outFile.name, "Missing APK Signature Scheme v2 block.")
-                    }
-                    val hash = sha256File(outFile)
-                    "Verified $count entries, ZipAlign & v1+v2 SHA-256=${hash.take(16)}..." to hash
+                    val primaryHash = sha256File(outFile)
+                    val aabNote = if (wantAab) " + AAB verified (${aabOutFile.length() / 1024}KB)" else ""
+                    "Verified ${outFile.name}$aabNote SHA-256=${primaryHash.take(16)}..." to primaryHash
                 }
 
                 // Step 18: Commit Cache & Report
@@ -1081,7 +1225,9 @@ class BuildPipelineEngine(private val context: Context) {
                     signingAlias = usedSigningAlias,
                     signingFingerprint = usedSigningFingerprint,
                     minSdk = config.minSdk,
-                    targetSdk = config.targetSdk
+                    targetSdk = config.targetSdk,
+                    secondaryOutputPath = secondaryOutFile?.absolutePath,
+                    secondaryOutputSha256 = secondaryHash
                 )
                 appendHistory(record)
                 record
@@ -1351,6 +1497,8 @@ class BuildPipelineEngine(private val context: Context) {
             put("signingFingerprint", record.signingFingerprint)
             put("minSdk", record.minSdk)
             put("targetSdk", record.targetSdk)
+            put("secondaryOutputPath", record.secondaryOutputPath ?: "")
+            put("secondaryOutputSha256", record.secondaryOutputSha256 ?: "")
             put("steps", stepsArr)
             put("logs", JSONArray(record.logLines))
         }

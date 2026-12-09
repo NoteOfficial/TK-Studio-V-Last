@@ -1,5 +1,7 @@
 package com.example.data.tkgit
 
+import com.example.model.BuildOutputFormat
+
 enum class TkGitBuildMode(val label: String, val description: String) {
     AUTOMATIC("Automatic", "Auto-detects project modules, checks offline readiness, builds, signs & verifies APK"),
     MANUAL("Manual", "Choose target module, Debug/Release variant, signing keystore, and build options"),
@@ -210,7 +212,8 @@ data class TkGitBuildConfig(
     val runLintPrecheck: Boolean = false,
     val overrideMinSdk: Int? = null,
     val overrideTargetSdk: Int? = null,
-    val customFlags: String = "--offline"
+    val customFlags: String = "--offline",
+    val outputFormat: BuildOutputFormat = BuildOutputFormat.APK
 )
 
 data class TkGitBuildExecutionResult(
@@ -234,7 +237,8 @@ data class TkGitBuildExecutionResult(
     val reportFilePath: String?,
     val gradleVersionUsed: String,
     val jdkRuntimeUsed: String,
-    val summaryMessage: String
+    val summaryMessage: String,
+    val outputAabPath: String? = null
 )
 
 data class TkGitTestMatrixEntry(

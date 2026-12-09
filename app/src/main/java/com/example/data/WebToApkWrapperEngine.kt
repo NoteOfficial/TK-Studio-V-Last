@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.model.BuildConfigSpec
 import com.example.model.ProjectMetadata
+import com.example.model.ProjectType
 import com.example.model.WebWrapperPreview
 import java.io.File
 
@@ -56,13 +57,67 @@ object WebToApkWrapperEngine {
         approvedPermissions: List<String> = emptyList()
     ): WebWrapperPreview {
         val resolvedEntry = resolveHtmlEntryFile(projectDir, project.entryFile)
-        val entryFile = resolvedEntry ?: File(projectDir, project.entryFile.ifBlank { "index.html" })
-        val htmlText = if (entryFile.exists()) runCatching { entryFile.readText() }.getOrDefault("") else ""
+        val hasPrebuiltHtml = resolvedEntry != null
+        var synthesizedEntry: Pair<String, String>? = null
+
+        val entryRel: String
+        val htmlText: String
+        val entryDir: File
+
+        if (hasPrebuiltHtml) {
+            val ef = resolvedEntry!!
+            entryDir = ef.parentFile ?: projectDir
+            entryRel = runCatching { ef.relativeTo(projectDir).path.replace(File.separatorChar, '/') }
+                .getOrDefault(project.entryFile.ifBlank { "index.html" })
+            htmlText = runCatching { ef.readText() }.getOrDefault("")
+        } else if (project.type == ProjectType.NEXT_JS || MultiLanguageLiveRuntime.resolveNextJsOrReactEntry(projectDir) != null) {
+            val nextRes = MultiLanguageLiveRuntime.compileNextJsToHtmlBundle(
+                projectDir = projectDir,
+                appTitle = config.appName.ifBlank { project.name }
+            )
+            entryRel = "tk_next_index.html"
+            htmlText = nextRes.generatedHtml ?: ""
+            entryDir = projectDir
+            synthesizedEntry = entryRel to htmlText
+        } else if (project.type == ProjectType.PYTHON) {
+            val pyFile = File(projectDir, project.entryFile).takeIf { it.isFile }
+                ?: projectDir.walkTopDown().firstOrNull { it.isFile && it.extension.equals("py", true) }
+            val pySource = pyFile?.let { runCatching { it.readText() }.getOrDefault("") }.orEmpty()
+            val pyRes = MultiLanguageLiveRuntime.executePython(pySource)
+            val escapedOut = pyRes.outputLines.joinToString("\n")
+                .ifBlank { "(No stdout output)" }
+                .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            val escapedErr = pyRes.diagnostics.joinToString("\n") { "Line ${it.line}: ${it.message}" }
+                .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            val safeTitle = config.appName.ifBlank { project.name }.replace("<", "&lt;")
+            entryRel = "tk_python_index.html"
+            htmlText = """
+                <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+                <title>$safeTitle</title>
+                <style>body{margin:0;background:#07131d;color:#eaf4ff;font-family:monospace;padding:18px;}
+                .card{background:#0f1c2e;border:1px solid #38bdf844;border-radius:16px;padding:16px;}
+                h2{margin:0 0 8px 0;color:#38bdf8;font-family:sans-serif;}
+                pre{background:#050b12;padding:12px;border-radius:10px;white-space:pre-wrap;color:#3be7a7;}
+                .err{color:#fca5a5;}</style></head>
+                <body><div class="card"><h2>$safeTitle</h2>
+                <div>Python Script: ${pyFile?.name ?: "main.py"}</div>
+                <pre>$escapedOut</pre>
+                ${if (escapedErr.isNotBlank()) "<pre class=\"err\">$escapedErr</pre>" else ""}
+                </div></body></html>
+            """.trimIndent()
+            entryDir = projectDir
+            synthesizedEntry = entryRel to htmlText
+        } else {
+            val ef = File(projectDir, project.entryFile.ifBlank { "index.html" })
+            entryDir = ef.parentFile ?: projectDir
+            entryRel = runCatching { ef.relativeTo(projectDir).path.replace(File.separatorChar, '/') }
+                .getOrDefault(project.entryFile.ifBlank { "index.html" })
+            htmlText = if (ef.exists()) runCatching { ef.readText() }.getOrDefault("") else ""
+        }
 
         val assetRefs = mutableListOf<String>()
         val missingAssets = mutableListOf<String>()
         val suggestedPerms = linkedSetOf<String>()
-        val entryDir = entryFile.parentFile ?: projectDir
 
         localAssetRefRegex.findAll(htmlText).forEach { m ->
             val rawRef = m.groupValues[1].trim()
@@ -99,7 +154,7 @@ object WebToApkWrapperEngine {
                 it.isFile &&
                     !it.absolutePath.contains("${File.separator}node_modules") &&
                     !it.absolutePath.contains("${File.separator}builds") &&
-                    it.extension.lowercase() in setOf("html", "htm", "js", "mjs", "css") &&
+                    it.extension.lowercase() in setOf("html", "htm", "js", "mjs", "css", "tsx", "jsx") &&
                     it.length() < 512_000
             }
             .take(80)
@@ -117,9 +172,6 @@ object WebToApkWrapperEngine {
         }
 
         val effectivePermissions = (approvedPermissions.ifEmpty { suggestedPerms.toList() }).distinct().sorted()
-        val entryRel = runCatching {
-            entryFile.relativeTo(projectDir).path.replace(File.separatorChar, '/')
-        }.getOrDefault(project.entryFile.ifBlank { "index.html" })
         val generatedKotlin = generateWrapperMainActivityKotlin(config, entryRel)
         val generatedManifest = generateWrapperManifestXml(config, effectivePermissions)
         val configJson = generateWrapperConfigJson(config, effectivePermissions, entryRel)
@@ -146,7 +198,8 @@ object WebToApkWrapperEngine {
             missingAssets = missingAssets.distinct(),
             securityDefaults = securityDefaults,
             frameworkLimitations = limitations,
-            suggestedPermissions = suggestedPerms.toList()
+            suggestedPermissions = suggestedPerms.toList(),
+            synthesizedHtmlEntry = synthesizedEntry
         )
     }
 
@@ -171,7 +224,7 @@ object WebToApkWrapperEngine {
             if (File(projectDir, "out/index.html").isFile) {
                 out.add("Next.js static export (out/index.html + /_next/) detected and ready for offline WebWrapper APK packaging.")
             } else {
-                out.add("Next.js unbuilt source: configure output: 'export' and build static out/ on Node host or CI before WebView packaging.")
+                out.add("Next.js TSX/JSX source compiled with built-in offline React JSX runtime into tk_next_index.html (Node optional for full SSR).")
             }
         }
         if ((hasVite || hasPkgJson || hasTs) && !hasStaticExport) {

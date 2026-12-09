@@ -7,6 +7,9 @@ enum class ProjectType(val label: String, val badge: String) {
     WEB_APP("Web App", "HTML5"),
     WEB_TO_APK("Web-to-APK", "WAP"),
     ANDROID_KOTLIN("Android Kotlin", "KT"),
+    NEXT_JS("Next.js / React", "NEXT"),
+    JAVA_ANDROID("Java Android", "JAVA"),
+    PYTHON("Python App", "PY"),
     BLANK("Blank Workspace", "DIR")
 }
 
@@ -182,6 +185,12 @@ enum class BuildStage(val label: String) {
     CANCELLED("Cancelled")
 }
 
+enum class BuildOutputFormat(val label: String, val extLabel: String) {
+    APK("Signed APK (.apk)", ".apk"),
+    AAB("App Bundle (.aab)", ".aab"),
+    APK_AND_AAB("APK + AAB Both", ".apk + .aab")
+}
+
 data class BuildConfigSpec(
     val appName: String = "TK App",
     val packageId: String = "com.tkofficial.app",
@@ -198,7 +207,8 @@ data class BuildConfigSpec(
     val signingAlias: String = "",
     val outputFileName: String = "",
     val compressionLevel: Int = 6,
-    val customCompilerFlags: String = "-Xlint:strict"
+    val customCompilerFlags: String = "-Xlint:strict",
+    val outputFormat: BuildOutputFormat = BuildOutputFormat.APK
 )
 
 data class BuildPlanDiffItem(
@@ -262,7 +272,9 @@ data class BuildRecord(
     val signingAlias: String = "",
     val signingFingerprint: String = "",
     val minSdk: Int = 24,
-    val targetSdk: Int = 36
+    val targetSdk: Int = 36,
+    val secondaryOutputPath: String? = null,
+    val secondaryOutputSha256: String? = null
 )
 
 data class TopBannerNotification(
@@ -299,7 +311,8 @@ data class WebWrapperPreview(
     val missingAssets: List<String>,
     val securityDefaults: List<String>,
     val frameworkLimitations: List<String>,
-    val suggestedPermissions: List<String>
+    val suggestedPermissions: List<String>,
+    val synthesizedHtmlEntry: Pair<String, String>? = null
 )
 
 data class NativeCompatIssue(

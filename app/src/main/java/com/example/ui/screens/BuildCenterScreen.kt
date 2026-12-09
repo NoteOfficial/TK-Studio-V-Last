@@ -57,6 +57,7 @@ import com.example.data.ApkToolRepository
 import com.example.data.LocalStrings
 import com.example.model.BuildConfigSpec
 import com.example.model.BuildMode
+import com.example.model.BuildOutputFormat
 import com.example.model.BuildProfile
 import com.example.model.BuildRecord
 import com.example.model.BuildReportFormat
@@ -255,6 +256,33 @@ fun BuildCenterScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )
+            Spacer(Modifier.height(10.dp))
+            Text("Output Format", style = MaterialTheme.typography.titleMedium, color = p.text)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BuildOutputFormat.entries.forEach { fmt ->
+                    SoftChip(
+                        label = fmt.label,
+                        selected = cfg.outputFormat == fmt,
+                        onClick = { onUpdateConfig(cfg.copy(outputFormat = fmt)) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                when (cfg.outputFormat) {
+                    BuildOutputFormat.APK -> "Signed installable Android .apk package"
+                    BuildOutputFormat.AAB -> "Signed Android App Bundle (.aab) with BundleConfig.pb, proto manifest & resources"
+                    BuildOutputFormat.APK_AND_AAB -> "Builds both signed .apk + signed .aab together"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = p.textSecondary
+            )
         }
 
         // Mode-Specific Config Card (Auto Proposal vs Manual/Custom Form)
@@ -313,6 +341,15 @@ fun BuildCenterScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(6.dp))
+                    var versionCodeText by remember(selectedProj?.id, state.selectedBuildMode) {
+                        mutableStateOf(cfg.versionCode.toString())
+                    }
+                    var minSdkText by remember(selectedProj?.id, state.selectedBuildMode) {
+                        mutableStateOf(cfg.minSdk.toString())
+                    }
+                    var targetSdkText by remember(selectedProj?.id, state.selectedBuildMode) {
+                        mutableStateOf(cfg.targetSdk.toString())
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = cfg.versionName,
@@ -322,28 +359,54 @@ fun BuildCenterScreen(
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
-                            value = cfg.versionCode.toString(),
-                            onValueChange = { v -> onUpdateConfig(cfg.copy(versionCode = v.toIntOrNull() ?: cfg.versionCode)) },
+                            value = versionCodeText,
+                            onValueChange = { v ->
+                                val digits = v.filter { it.isDigit() }.take(9)
+                                versionCodeText = digits
+                                digits.toIntOrNull()?.takeIf { it >= 1 }?.let { valid ->
+                                    onUpdateConfig(cfg.copy(versionCode = valid))
+                                }
+                            },
                             label = { Text("Version Code") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("manual_version_code_input")
                         )
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = cfg.minSdk.toString(),
-                            onValueChange = { v -> onUpdateConfig(cfg.copy(minSdk = (v.toIntOrNull() ?: 24).coerceIn(21, 36))) },
-                            label = { Text("minSdk") },
+                            value = minSdkText,
+                            onValueChange = { v ->
+                                val digits = v.filter { it.isDigit() }.take(2)
+                                minSdkText = digits
+                                digits.toIntOrNull()?.takeIf { it in 21..36 }?.let { valid ->
+                                    val fixedTarget = cfg.targetSdk.coerceAtLeast(valid)
+                                    targetSdkText = fixedTarget.toString()
+                                    onUpdateConfig(cfg.copy(minSdk = valid, targetSdk = fixedTarget))
+                                }
+                            },
+                            label = { Text("minSdk (21–36)") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("manual_min_sdk_input")
                         )
                         OutlinedTextField(
-                            value = cfg.targetSdk.toString(),
-                            onValueChange = { v -> onUpdateConfig(cfg.copy(targetSdk = (v.toIntOrNull() ?: 36).coerceIn(24, 36))) },
-                            label = { Text("targetSdk") },
+                            value = targetSdkText,
+                            onValueChange = { v ->
+                                val digits = v.filter { it.isDigit() }.take(2)
+                                targetSdkText = digits
+                                digits.toIntOrNull()?.takeIf { it in 24..36 }?.let { valid ->
+                                    onUpdateConfig(cfg.copy(targetSdk = valid.coerceAtLeast(cfg.minSdk)))
+                                }
+                            },
+                            label = { Text("targetSdk (24–36)") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("manual_target_sdk_input")
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -519,8 +582,10 @@ fun BuildCenterScreen(
 
         if (latestBuilt != null && latestBuilt.outputPath != null && !state.isBuilding) {
             val builtFile = File(latestBuilt.outputPath)
+            val secondaryAabFile = latestBuilt.secondaryOutputPath?.let { File(it) }?.takeIf { it.exists() }
             if (builtFile.exists()) {
                 val isApk = builtFile.extension.equals("apk", ignoreCase = true)
+                val isAab = builtFile.extension.equals("aab", ignoreCase = true)
                 item {
                     GlassCard(glowAccent = p.success, contentPadding = PaddingValues(14.dp)) {
                         Row(
@@ -532,7 +597,12 @@ fun BuildCenterScreen(
                                 Icon(Icons.Rounded.Android, contentDescription = null, tint = p.success)
                                 Column {
                                     Text(
-                                        if (isApk) "Signed APK Ready" else "Verified Bundle Ready",
+                                        when {
+                                            isApk && secondaryAabFile != null -> "Signed APK + AAB Ready"
+                                            isApk -> "Signed APK Ready"
+                                            isAab -> "Signed App Bundle (.aab) Ready"
+                                            else -> "Verified Output Ready"
+                                        },
                                         style = MaterialTheme.typography.titleMedium,
                                         color = p.text
                                     )
@@ -541,11 +611,26 @@ fun BuildCenterScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = p.cyan
                                     )
+                                    if (secondaryAabFile != null) {
+                                        Text(
+                                            "Bundle: ${secondaryAabFile.name} • ${formatBytes(secondaryAabFile.length())}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = p.primary
+                                        )
+                                    }
                                 }
                             }
-                            StatusPill(if (isApk) ".APK" else ".ZIP", p.success)
+                            StatusPill(
+                                when {
+                                    isApk && secondaryAabFile != null -> "APK+AAB"
+                                    isApk -> ".APK"
+                                    isAab -> ".AAB"
+                                    else -> ".ZIP"
+                                },
+                                p.success
+                            )
                         }
-                        if (isApk && state.completedBuildRecord?.id == latestBuilt.id && state.completedBuildSavedPath != null) {
+                        if (state.completedBuildRecord?.id == latestBuilt.id && state.completedBuildSavedPath != null) {
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = "Saved to device storage: ${state.completedBuildSavedPath}",
@@ -575,21 +660,39 @@ fun BuildCenterScreen(
                                     },
                                     modifier = Modifier.testTag("build_install_apk_button")
                                 )
+                            }
+                            SoftChip(
+                                label = when {
+                                    isApk -> "Download APK"
+                                    isAab -> "Download AAB"
+                                    else -> "Download"
+                                },
+                                selected = true,
+                                icon = Icons.Rounded.Download,
+                                onClick = {
+                                    onDownloadArtifactToDownloads(builtFile) {
+                                        pendingSaveFile = builtFile
+                                        if (isApk) saveApkLauncher.launch(builtFile.name) else saveZipLauncher.launch(builtFile.name)
+                                    }
+                                },
+                                modifier = Modifier.testTag("build_download_apk_button")
+                            )
+                            if (secondaryAabFile != null) {
                                 SoftChip(
-                                    label = "Download APK",
+                                    label = "Download AAB",
                                     selected = true,
                                     icon = Icons.Rounded.Download,
                                     onClick = {
-                                        onDownloadArtifactToDownloads(builtFile) {
-                                            pendingSaveFile = builtFile
-                                            saveApkLauncher.launch(builtFile.name)
+                                        onDownloadArtifactToDownloads(secondaryAabFile) {
+                                            pendingSaveFile = secondaryAabFile
+                                            saveZipLauncher.launch(secondaryAabFile.name)
                                         }
                                     },
-                                    modifier = Modifier.testTag("build_download_apk_button")
+                                    modifier = Modifier.testTag("build_download_aab_button")
                                 )
                             }
                             SoftChip(
-                                label = if (isApk) "Save As..." else "Save ZIP",
+                                label = "Save As...",
                                 selected = false,
                                 icon = Icons.Rounded.Download,
                                 onClick = {
@@ -604,17 +707,7 @@ fun BuildCenterScreen(
                                 icon = Icons.Rounded.Share,
                                 onClick = {
                                     runCatching {
-                                        val intent = if (isApk) {
-                                            apkRepo.createShareApkIntent(builtFile)
-                                        } else {
-                                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", builtFile)
-                                            Intent(Intent.ACTION_SEND).apply {
-                                                type = "application/zip"
-                                                putExtra(Intent.EXTRA_STREAM, uri)
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            }
-                                        }
-                                        context.startActivity(Intent.createChooser(intent, "Share ${builtFile.name}"))
+                                        context.startActivity(Intent.createChooser(apkRepo.createShareApkIntent(builtFile), "Share ${builtFile.name}"))
                                     }.onFailure { err ->
                                         onShowMessage("Share unavailable: ${err.message}")
                                     }
@@ -670,7 +763,12 @@ fun BuildCenterScreen(
                     )
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val buttonText = if (state.selectedBuildMode == BuildMode.AUTO) str.planAndBuildLabel else str.buildApkLabel
+                        val buttonText = when {
+                            state.selectedBuildMode == BuildMode.AUTO && cfg.outputFormat == BuildOutputFormat.APK -> str.planAndBuildLabel
+                            cfg.outputFormat == BuildOutputFormat.AAB -> "Build Signed AAB"
+                            cfg.outputFormat == BuildOutputFormat.APK_AND_AAB -> "Build APK + AAB"
+                            else -> str.buildApkLabel
+                        }
                         StudioPrimaryButton(
                             text = buttonText,
                             icon = Icons.Rounded.PlayArrow,
@@ -814,43 +912,60 @@ fun BuildCenterScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (isRecApk && recFile != null) {
+                    if (recFile != null) {
+                        if (isRecApk) {
+                            SoftChip(
+                                label = "Install APK",
+                                selected = true,
+                                icon = Icons.Rounded.InstallMobile,
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(apkRepo.createInstallHandoffIntent(recFile))
+                                    }.onFailure { err -> onShowMessage("Installer unavailable: ${err.message}") }
+                                }
+                            )
+                        }
                         SoftChip(
-                            label = "Install APK",
-                            selected = true,
-                            icon = Icons.Rounded.InstallMobile,
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(apkRepo.createInstallHandoffIntent(recFile))
-                                }.onFailure { err -> onShowMessage("Installer unavailable: ${err.message}") }
-                            }
-                        )
-                        SoftChip(
-                            label = "Download APK",
-                            selected = false,
+                            label = if (isRecApk) "Download APK" else if (recFile.extension.equals("aab", true)) "Download AAB" else "Download",
+                            selected = !isRecApk,
                             icon = Icons.Rounded.Download,
                             onClick = {
                                 onDownloadArtifactToDownloads(recFile) {
                                     pendingSaveFile = recFile
-                                    saveApkLauncher.launch(recFile.name)
+                                    if (isRecApk) saveApkLauncher.launch(recFile.name) else saveZipLauncher.launch(recFile.name)
                                 }
                             }
                         )
+                        rec.secondaryOutputPath?.let { aabPath -> File(aabPath) }?.takeIf { it.exists() }?.let { secFile ->
+                            SoftChip(
+                                label = "Download AAB",
+                                selected = false,
+                                icon = Icons.Rounded.Download,
+                                onClick = {
+                                    onDownloadArtifactToDownloads(secFile) {
+                                        pendingSaveFile = secFile
+                                        saveZipLauncher.launch(secFile.name)
+                                    }
+                                }
+                            )
+                        }
                         SoftChip(
                             label = "Save As...",
                             selected = false,
                             icon = Icons.Rounded.Download,
                             onClick = {
                                 pendingSaveFile = recFile
-                                saveApkLauncher.launch(recFile.name)
+                                if (isRecApk) saveApkLauncher.launch(recFile.name) else saveZipLauncher.launch(recFile.name)
                             }
                         )
-                        SoftChip(
-                            label = "Inspect",
-                            selected = false,
-                            icon = Icons.Rounded.VerifiedUser,
-                            onClick = { onInspectApkFile(recFile) }
-                        )
+                        if (isRecApk) {
+                            SoftChip(
+                                label = "Inspect",
+                                selected = false,
+                                icon = Icons.Rounded.VerifiedUser,
+                                onClick = { onInspectApkFile(recFile) }
+                            )
+                        }
                     }
                     SoftChip(
                         label = "Report",

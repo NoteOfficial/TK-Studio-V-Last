@@ -91,6 +91,7 @@ fun GitCiScreen(
     onTriggerWorkflow: (Long) -> Unit,
     onRerunOrCancelRun: (Long, Boolean) -> Unit,
     onBack: () -> Unit,
+    onUploadZipAndPush: (Uri, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
@@ -248,7 +249,8 @@ fun GitCiScreen(
                     }
                 },
                 onDeleteArtifact = onDeleteArtifact,
-                onRequestReleaseDialog = { showReleaseDialog = true }
+                onRequestReleaseDialog = { showReleaseDialog = true },
+                onUploadZipAndPush = onUploadZipAndPush
             )
         }
     }

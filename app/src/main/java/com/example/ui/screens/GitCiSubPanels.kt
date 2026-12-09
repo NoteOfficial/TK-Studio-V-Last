@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,9 +28,11 @@ import androidx.compose.material.icons.rounded.Commit
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
@@ -40,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +58,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.example.data.GitHubApiDiagnostics
 import com.example.data.WorkflowBuilderEngine
 import com.example.model.AppSettingsState
 import com.example.model.CiArtifactInfo
@@ -528,22 +535,51 @@ fun LazyListScope.githubRemoteCiTabItems(
     onInspectArtifactApk: (File) -> Unit,
     onDownloadLocalArtifact: (File) -> Unit,
     onDeleteArtifact: (DownloadedArtifactRecord) -> Unit,
-    onRequestReleaseDialog: () -> Unit
+    onRequestReleaseDialog: () -> Unit,
+    onUploadZipAndPush: (Uri, String, String, String, String) -> Unit = { _, _, _, _, _ -> }
 ) {
     item {
         val p = StudioTheme.palette
+        val context = LocalContext.current
         val clipboard = LocalClipboardManager.current
+        var connectMode by remember { mutableIntStateOf(0) } // 0 = Account Connect, 1 = Direct Repo URL & Token
         var owner by remember(settings.githubOwner) { mutableStateOf(settings.githubOwner) }
         var repo by remember(settings.githubRepo) { mutableStateOf(settings.githubRepo) }
+        var repoUrlInput by remember(settings.githubOwner, settings.githubRepo) {
+            mutableStateOf(
+                if (settings.githubOwner.isNotBlank() && settings.githubRepo.isNotBlank()) {
+                    "https://github.com/${settings.githubOwner}/${settings.githubRepo}"
+                } else ""
+            )
+        }
         var branch by remember(settings.githubBranch) { mutableStateOf(settings.githubBranch) }
         var clientId by remember(settings.githubClientId) { mutableStateOf(settings.githubClientId) }
         var tokenInput by remember { mutableStateOf("") }
+        var zipCommitMessage by remember { mutableStateOf("Upload extracted project archive from TK Studio") }
+
+        val pickZipForPushLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { zipUri ->
+            if (zipUri != null) {
+                val parsed = GitHubApiDiagnostics.parseGitRepoInput(repoUrlInput)
+                val targetSlug = parsed?.let { "${it.first}/${it.second}" }
+                    ?: listOf(owner.trim(), repo.trim()).filter { it.isNotBlank() }.joinToString("/")
+                onUploadZipAndPush(
+                    zipUri,
+                    targetSlug,
+                    branch.trim().ifBlank { "main" },
+                    tokenInput,
+                    zipCommitMessage
+                )
+                tokenInput = ""
+            }
+        }
 
         GlassCard(glowAccent = if (settings.hasGitHubToken) p.cyan else p.warning) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        if (settings.hasGitHubToken) "Authorized (${state.githubAccount?.login ?: "Keystore Token"})" else "GitHub Not Connected",
+                        if (settings.hasGitHubToken) "Authorized (${state.githubAccount?.login ?: "Keystore Token"})" else "Connect GitHub",
                         style = MaterialTheme.typography.titleMedium,
                         color = p.text
                     )
@@ -554,63 +590,114 @@ fun LazyListScope.githubRemoteCiTabItems(
                 state.githubRateLimitInfo?.let { StatusPill(it, p.cyan) }
             }
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = clientId,
-                onValueChange = { clientId = it },
-                label = { Text("GitHub OAuth App Client ID (Device Flow)") },
-                placeholder = { Text("Ov23li...") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                StudioSecondaryButton(
-                    text = "Start Device Flow",
-                    enabled = clientId.isNotBlank(),
-                    onClick = { onStartDeviceFlow(clientId) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SoftChip(
+                    label = "Account Connect",
+                    selected = connectMode == 0,
+                    onClick = { connectMode = 0 },
+                    modifier = Modifier.weight(1f)
                 )
-                if (settings.hasGitHubToken) {
-                    StudioSecondaryButton(text = "Load Account & Repos", onClick = onFetchAccountRepos)
-                    StudioSecondaryButton(text = "Disconnect", icon = Icons.Rounded.LinkOff, onClick = onDisconnectGitHub)
-                }
-            }
-            state.githubDeviceCode?.let { dc ->
-                Spacer(Modifier.height(8.dp))
-                GlassCard(glowAccent = p.violet, contentPadding = PaddingValues(12.dp)) {
-                    Text("User Code: ${dc.userCode}", style = MaterialTheme.typography.titleLarge, color = p.cyan)
-                    Text("Open ${dc.verificationUri}, enter this code, then tap Check Token.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StudioSecondaryButton(text = "Copy Code", icon = Icons.Rounded.ContentCopy, onClick = { clipboard.setText(AnnotatedString(dc.userCode)) })
-                        StudioPrimaryButton(
-                            text = if (state.isPollingDeviceAuth) "Checking..." else "Check Token",
-                            enabled = !state.isPollingDeviceAuth,
-                            onClick = onPollDeviceToken
-                        )
-                    }
-                }
+                SoftChip(
+                    label = "Repo URL & Token",
+                    selected = connectMode == 1,
+                    onClick = { connectMode = 1 },
+                    modifier = Modifier.weight(1f)
+                )
             }
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = owner, onValueChange = { owner = it }, label = { Text("Owner / Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(value = repo, onValueChange = { repo = it }, label = { Text("Repository") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+            if (connectMode == 0) {
+                OutlinedTextField(
+                    value = clientId,
+                    onValueChange = { clientId = it },
+                    label = { Text("GitHub OAuth App Client ID (Device Flow)") },
+                    placeholder = { Text("Ov23li...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    StudioSecondaryButton(
+                        text = "Start Device Flow",
+                        enabled = clientId.isNotBlank(),
+                        onClick = { onStartDeviceFlow(clientId) }
+                    )
+                    StudioSecondaryButton(
+                        text = "Get Token on GitHub",
+                        icon = Icons.Rounded.OpenInNew,
+                        onClick = {
+                            runCatching {
+                                val uri = Uri.parse("https://github.com/settings/tokens/new?scopes=repo,workflow&description=TK+Studio")
+                                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                            }
+                        }
+                    )
+                    if (settings.hasGitHubToken) {
+                        StudioSecondaryButton(text = "Load Account & Repos", onClick = onFetchAccountRepos)
+                        StudioSecondaryButton(text = "Disconnect", icon = Icons.Rounded.LinkOff, onClick = onDisconnectGitHub)
+                    }
+                }
+                state.githubDeviceCode?.let { dc ->
+                    Spacer(Modifier.height(8.dp))
+                    GlassCard(glowAccent = p.violet, contentPadding = PaddingValues(12.dp)) {
+                        Text("User Code: ${dc.userCode}", style = MaterialTheme.typography.titleLarge, color = p.cyan)
+                        Text("Open ${dc.verificationUri}, enter this code, then tap Check Token.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StudioSecondaryButton(text = "Copy Code", icon = Icons.Rounded.ContentCopy, onClick = { clipboard.setText(AnnotatedString(dc.userCode)) })
+                            StudioPrimaryButton(
+                                text = if (state.isPollingDeviceAuth) "Checking..." else "Check Token",
+                                enabled = !state.isPollingDeviceAuth,
+                                onClick = onPollDeviceToken
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = owner, onValueChange = { owner = it }, label = { Text("Owner / Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = repo, onValueChange = { repo = it }, label = { Text("Repository") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            } else {
+                OutlinedTextField(
+                    value = repoUrlInput,
+                    onValueChange = { raw ->
+                        repoUrlInput = raw
+                        GitHubApiDiagnostics.parseGitRepoInput(raw)?.let { (o, r) ->
+                            owner = o
+                            repo = r
+                        }
+                    },
+                    label = { Text("GitHub Repo URL or owner/repo") },
+                    placeholder = { Text("https://github.com/username/my-repo") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("github_repo_url_input")
+                )
+                val parsedSlug = GitHubApiDiagnostics.parseGitRepoInput(repoUrlInput)
+                if (parsedSlug != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Target: ${parsedSlug.first}/${parsedSlug.second}", style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                }
+            }
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(value = branch, onValueChange = { branch = it }, label = { Text("Branch") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = tokenInput,
                 onValueChange = { tokenInput = it },
-                label = { Text(if (settings.hasGitHubToken) "Replace PAT (Encrypted in Keystore)" else "Or Scoped PAT (repo, workflow)") },
+                label = { Text(if (settings.hasGitHubToken) "Replace PAT (Encrypted in Keystore)" else "GitHub Personal Access Token (repo, workflow)") },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("github_pat_input")
             )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 StudioPrimaryButton(
                     text = "Save",
                     onClick = {
-                        onSaveGitHubConfig(owner, repo, branch, tokenInput, clientId)
+                        val parsed = GitHubApiDiagnostics.parseGitRepoInput(repoUrlInput)
+                        val effOwner = if (connectMode == 1 && parsed != null) parsed.first else owner
+                        val effRepo = if (connectMode == 1 && parsed != null) parsed.second else repo
+                        onSaveGitHubConfig(effOwner, effRepo, branch, tokenInput, clientId)
                         tokenInput = ""
                     }
                 )
@@ -619,7 +706,10 @@ fun LazyListScope.githubRemoteCiTabItems(
                     icon = Icons.Rounded.CloudSync,
                     enabled = owner.isNotBlank() && repo.isNotBlank() && (settings.hasGitHubToken || tokenInput.isNotBlank()),
                     onClick = {
-                        onSaveGitHubConfig(owner, repo, branch, tokenInput, clientId)
+                        val parsed = GitHubApiDiagnostics.parseGitRepoInput(repoUrlInput)
+                        val effOwner = if (connectMode == 1 && parsed != null) parsed.first else owner
+                        val effRepo = if (connectMode == 1 && parsed != null) parsed.second else repo
+                        onSaveGitHubConfig(effOwner, effRepo, branch, tokenInput, clientId)
                         tokenInput = ""
                         onFetchGitHub()
                     }
@@ -637,6 +727,40 @@ fun LazyListScope.githubRemoteCiTabItems(
                     }
                 }
             }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        GlassCard(glowAccent = p.violet) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Upload ZIP -> Extract -> Push to GitHub", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text(
+                        if (owner.isNotBlank() && repo.isNotBlank()) "Target: $owner/$repo (${branch.ifBlank { "main" }})"
+                        else "Connect GitHub or enter Repo URL above first",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.cyan
+                    )
+                }
+                StatusPill("Auto Extract", p.violet)
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = zipCommitMessage,
+                onValueChange = { zipCommitMessage = it },
+                label = { Text("Commit Message") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            StudioPrimaryButton(
+                text = if (state.isPushingOrCloningGit) "Uploading ZIP..." else "Select ZIP, Extract & Push",
+                icon = Icons.Rounded.FolderZip,
+                enabled = !state.isPushingOrCloningGit,
+                onClick = {
+                    pickZipForPushLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+                },
+                modifier = Modifier.fillMaxWidth().testTag("zip_extract_push_github_button")
+            )
         }
     }
 
@@ -841,7 +965,11 @@ private fun DownloadedArtifactCard(
                         runCatching {
                             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
                             val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = if (f.extension == "apk") "application/vnd.android.package-archive" else "application/zip"
+                                type = when (f.extension.lowercase()) {
+                                    "apk" -> "application/vnd.android.package-archive"
+                                    "aab" -> "application/octet-stream"
+                                    else -> "application/zip"
+                                }
                                 putExtra(Intent.EXTRA_STREAM, uri)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }

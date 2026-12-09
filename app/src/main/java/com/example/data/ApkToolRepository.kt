@@ -443,8 +443,13 @@ class ApkToolRepository(private val context: Context) {
 
     fun createShareApkIntent(file: File): Intent {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val mime = when (file.extension.lowercase()) {
+            "apk" -> "application/vnd.android.package-archive"
+            "aab" -> "application/octet-stream"
+            else -> "application/zip"
+        }
         return Intent(Intent.ACTION_SEND).apply {
-            type = "application/vnd.android.package-archive"
+            type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -459,7 +464,7 @@ class ApkToolRepository(private val context: Context) {
     }
 
     /**
-     * Directly downloads/saves a built APK or archive into public `Downloads/TK Studio/` using
+     * Directly downloads/saves a built APK, AAB, or archive into public `Downloads/TK Studio/` using
      * Android's zero-permission MediaStore Downloads API on Android 10+ (API 29+).
      * On API 24–28 where scoped MediaStore.Downloads is unavailable, returns a clear
      * SafFallbackRequired failure so the UI launches Android's SAF CreateDocument picker cleanly.
@@ -473,8 +478,11 @@ class ApkToolRepository(private val context: Context) {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                     throw IllegalStateException("SAF_REQUIRED")
                 }
-                val isApk = sourceFile.extension.equals("apk", ignoreCase = true)
-                val mimeType = if (isApk) "application/vnd.android.package-archive" else "application/zip"
+                val mimeType = when (sourceFile.extension.lowercase()) {
+                    "apk" -> "application/vnd.android.package-archive"
+                    "aab" -> "application/octet-stream"
+                    else -> "application/zip"
+                }
                 val subfolderRel = android.os.Environment.DIRECTORY_DOWNLOADS + "/TK Studio"
                 val rootRel = android.os.Environment.DIRECTORY_DOWNLOADS
                 val resolver = context.contentResolver

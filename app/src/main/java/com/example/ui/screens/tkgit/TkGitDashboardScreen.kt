@@ -428,6 +428,24 @@ fun TkGitDashboardScreen(
                                 }
                             }
 
+                            Spacer(Modifier.height(10.dp))
+                            Text("Output Package Format", style = MaterialTheme.typography.labelLarge, color = p.cyan)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                com.example.model.BuildOutputFormat.entries.forEach { fmt ->
+                                    SoftChip(
+                                        label = fmt.label,
+                                        selected = cfg.outputFormat == fmt,
+                                        onClick = { controller.updateBuildConfig { it.copy(outputFormat = fmt) } }
+                                    )
+                                }
+                            }
+
                             // Manual / Advanced Extra Options
                             if (cfg.mode != TkGitBuildMode.AUTOMATIC) {
                                 Spacer(Modifier.height(10.dp))
@@ -718,6 +736,7 @@ fun TkGitDashboardScreen(
                                                     Text(file.name, style = MaterialTheme.typography.titleSmall, color = p.text, modifier = Modifier.weight(1f))
                                                     Text(formatBytes(file.length()), style = MaterialTheme.typography.labelSmall, color = p.cyan)
                                                 }
+                                                val isOutApk = file.extension.equals("apk", ignoreCase = true)
                                                 Spacer(Modifier.height(6.dp))
                                                 Row(
                                                     modifier = Modifier
@@ -736,14 +755,16 @@ fun TkGitDashboardScreen(
                                                             }
                                                         }
                                                     )
-                                                    SoftChip(
-                                                        label = str.installLabel,
-                                                        selected = false,
-                                                        icon = Icons.Rounded.InstallMobile,
-                                                        onClick = {
-                                                            runCatching { context.startActivity(apkRepo.createInstallHandoffIntent(file)) }
-                                                        }
-                                                    )
+                                                    if (isOutApk) {
+                                                        SoftChip(
+                                                            label = str.installLabel,
+                                                            selected = false,
+                                                            icon = Icons.Rounded.InstallMobile,
+                                                            onClick = {
+                                                                runCatching { context.startActivity(apkRepo.createInstallHandoffIntent(file)) }
+                                                            }
+                                                        )
+                                                    }
                                                     SoftChip(
                                                         label = str.shareLabel,
                                                         selected = false,
@@ -756,20 +777,22 @@ fun TkGitDashboardScreen(
                                                             }
                                                         }
                                                     )
-                                                    SoftChip(
-                                                        label = "Verify",
-                                                        selected = false,
-                                                        icon = Icons.Rounded.VerifiedUser,
-                                                        onClick = {
-                                                            controller.verifyApkFile(file)
-                                                            controller.setSection(3)
-                                                        }
-                                                    )
-                                                    SoftChip(
-                                                        label = "Inspect",
-                                                        selected = false,
-                                                        onClick = { onOpenApkTool(file) }
-                                                    )
+                                                    if (isOutApk) {
+                                                        SoftChip(
+                                                            label = "Verify",
+                                                            selected = false,
+                                                            icon = Icons.Rounded.VerifiedUser,
+                                                            onClick = {
+                                                                controller.verifyApkFile(file)
+                                                                controller.setSection(3)
+                                                            }
+                                                        )
+                                                        SoftChip(
+                                                            label = "Inspect",
+                                                            selected = false,
+                                                            onClick = { onOpenApkTool(file) }
+                                                        )
+                                                    }
                                                     SoftChip(
                                                         label = "Rename",
                                                         selected = false,

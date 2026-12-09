@@ -483,18 +483,21 @@ fun BuildCompletedDialog(
 
             Spacer(Modifier.height(16.dp))
 
-            // Aligned 2-column APK Metadata Table (MT Manager style)
+            // Aligned 2-column Metadata Table
+            val isAab = outFile.extension.equals("aab", ignoreCase = true)
+            val secondaryAab = record.secondaryOutputPath?.let { File(it) }?.takeIf { it.exists() }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 270.dp)
+                    .heightIn(max = 320.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ApkSpecRow("Package name", record.packageId.ifBlank { "com.tkofficial.app" }, p.textSecondary, p.text)
+                ApkSpecRow("Format", if (secondaryAab != null) "APK + AAB" else outFile.extension.uppercase(), p.textSecondary, p.cyan, boldValue = true)
                 ApkSpecRow("Version code", record.versionCode.toString(), p.textSecondary, p.text)
                 ApkSpecRow("File size", formatBytes(outFile.length()), p.textSecondary, p.text)
-                ApkSpecRow("Signature", "v1+v2 Verified", p.textSecondary, p.success, boldValue = true)
+                ApkSpecRow("Signature", if (isAab) "JAR v1 Verified" else "v1+v2 Verified", p.textSecondary, p.success, boldValue = true)
                 ApkSpecRow("Signing key", record.signingAlias.ifBlank { "TK Studio Debug Key" }, p.textSecondary, p.text)
                 ApkSpecRow("Target SDK", androidSdkDisplayLabel(record.targetSdk), p.textSecondary, p.text)
                 ApkSpecRow("Minimum SDK", androidSdkDisplayLabel(record.minSdk), p.textSecondary, p.text)
@@ -540,7 +543,7 @@ fun BuildCompletedDialog(
 
             Spacer(Modifier.height(14.dp))
 
-            // MT-style Bottom Action Row: DOWNLOAD (left)   VIEW   INSTALL (right)
+            // Bottom Action Row: DOWNLOAD (left)   VIEW/SAVE   INSTALL/AAB (right)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -548,9 +551,7 @@ fun BuildCompletedDialog(
             ) {
                 TextButton(
                     enabled = !isDownloading,
-                    onClick = {
-                        if (isApk) onDownloadToDownloads(outFile) else onSaveAs(outFile)
-                    },
+                    onClick = { onDownloadToDownloads(outFile) },
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("dialog_download_apk_button")
@@ -570,6 +571,22 @@ fun BuildCompletedDialog(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (secondaryAab != null) {
+                        TextButton(
+                            enabled = !isDownloading,
+                            onClick = { onDownloadToDownloads(secondaryAab) },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("dialog_download_aab_button")
+                        ) {
+                            Text(
+                                text = "AAB",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = p.cyan
+                            )
+                        }
+                    }
                     if (isApk) {
                         TextButton(
                             onClick = {
@@ -618,17 +635,17 @@ fun BuildCompletedDialog(
                                 color = p.cyan
                             )
                         }
-                        TextButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                        ) {
-                            Text(
-                                text = "CLOSE",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = p.textSecondary
-                            )
-                        }
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text(
+                            text = "CLOSE",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = p.textSecondary
+                        )
                     }
                 }
             }

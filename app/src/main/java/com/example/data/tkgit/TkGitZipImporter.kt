@@ -115,9 +115,15 @@ class TkGitZipImporter(
                 projectName = baseName,
                 projectDir = managedProjectDir
             )
+            val hasNextOrReact = managedProjectDir.walkTopDown().any {
+                it.isFile && (it.name.startsWith("next.config.", true) || it.extension.lowercase() in setOf("tsx", "jsx"))
+            }
+            val hasPython = managedProjectDir.walkTopDown().any { it.isFile && it.extension.equals("py", true) }
             val detectedType = when {
-                analysis.modules.isNotEmpty() || analysis.totalKotlinFiles > 0 || analysis.totalJavaFiles > 0 ->
-                    ProjectType.ANDROID_KOTLIN
+                hasNextOrReact -> ProjectType.NEXT_JS
+                analysis.modules.isNotEmpty() || analysis.totalKotlinFiles > 0 -> ProjectType.ANDROID_KOTLIN
+                analysis.totalJavaFiles > 0 -> ProjectType.JAVA_ANDROID
+                hasPython -> ProjectType.PYTHON
                 analysis.isOnDeviceWebApkSupported -> ProjectType.WEB_TO_APK
                 else -> ProjectType.BLANK
             }

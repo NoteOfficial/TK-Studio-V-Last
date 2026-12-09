@@ -1,5 +1,6 @@
 package com.example.data.tkgit
 
+import com.example.data.MultiLanguageLiveRuntime
 import com.example.data.WebToApkWrapperEngine
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -97,7 +98,12 @@ object TkGitProjectDetector {
             it.name == "CMakeLists.txt" || it.extension.lowercase() in setOf("c", "cpp", "cc", "h", "hpp") || it.name == "Android.mk"
         }
         val resolvedHtmlEntry = WebToApkWrapperEngine.resolveHtmlEntryFile(projectDir)
-        val hasHtml = resolvedHtmlEntry != null || allFiles.any { it.extension.equals("html", true) || it.extension.equals("htm", true) }
+        val hasNextOrReact = MultiLanguageLiveRuntime.resolveNextJsOrReactEntry(projectDir) != null
+        val hasPython = allFiles.any { it.extension.equals("py", true) }
+        val hasHtml = resolvedHtmlEntry != null ||
+            hasNextOrReact ||
+            hasPython ||
+            allFiles.any { it.extension.equals("html", true) || it.extension.equals("htm", true) }
 
         val mainAppModule = modules.firstOrNull { it.isApplication }?.gradlePath ?: modules.firstOrNull()?.gradlePath
         val usesKts = settingsKts != null || rootBuildKts != null || modules.any { it.usesKotlinDsl }

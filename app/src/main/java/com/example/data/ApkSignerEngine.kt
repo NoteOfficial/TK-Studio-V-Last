@@ -192,6 +192,118 @@ object ApkSignerEngine {
         key: SigningKeyInfo,
         password: String
     ): Result<ApkSignSummary> = runCatching {
+        val (privateKey, publicKey) = loadVaultKeyPair(contextFilesDir, key, password)
+        signApk(inputApk, outputApk, privateKey, publicKey, key, alignFirst = true).getOrThrow()
+    }
+
+    /**
+     * JAR Signature (v1 MANIFEST.MF + .SF + PKCS#7 .EC/.RSA) for Android App Bundles (.aab)
+     * without appending APK v2 Signing Block or requiring APK-style zipalign offsets.
+     */
+    fun signJarArchive(
+        inputArchive: File,
+        outputArchive: File,
+        privateKey: PrivateKey,
+        publicKey: PublicKey,
+        subjectDnSpec: SigningKeyInfo? = null,
+        existingCertificate: X509Certificate? = null
+    ): Result<ApkSignSummary> = runCatching {
+        require(inputArchive.exists() && inputArchive.isFile) { "Input archive not found: ${inputArchive.absolutePath}" }
+        val cert = existingCertificate ?: generateSelfSignedX509Cert(
+            privateKey = privateKey,
+            publicKey = publicKey,
+            cn = subjectDnSpec?.commonName ?: "TK Studio Developer",
+            ou = subjectDnSpec?.orgUnit ?: "Mobile",
+            org = subjectDnSpec?.organization ?: "TK OFFICIAL",
+            locality = subjectDnSpec?.locality ?: "Studio",
+            state = subjectDnSpec?.state ?: "Global",
+            country = subjectDnSpec?.country ?: "US",
+            validityYears = subjectDnSpec?.validityYears ?: 25
+        )
+        val certDer = cert.encoded
+        val isEc = privateKey.algorithm.equals("EC", ignoreCase = true)
+        val sigAlgName = if (isEc) "SHA256withECDSA" else "SHA256withRSA"
+        val sfEntryName = if (isEc) "META-INF/TKSTUDIO.EC" else "META-INF/TKSTUDIO.RSA"
+
+        outputArchive.parentFile?.mkdirs()
+        val entryDigests = linkedMapOf<String, String>()
+        val collected = mutableListOf<Pair<String, ByteArray>>()
+        ZipFile(inputArchive).use { zip ->
+            val enumEntries = zip.entries()
+            while (enumEntries.hasMoreElements()) {
+                val ze = enumEntries.nextElement()
+                if (ze.isDirectory) continue
+                if (ze.name.startsWith("META-INF/", ignoreCase = true) &&
+                    (ze.name.endsWith(".SF", true) ||
+                        ze.name.endsWith(".RSA", true) ||
+                        ze.name.endsWith(".DSA", true) ||
+                        ze.name.endsWith(".EC", true) ||
+                        ze.name.equals("META-INF/MANIFEST.MF", true))
+                ) continue
+                if (ze.name.contains("..") || ze.name.startsWith("/")) continue
+                val data = zip.getInputStream(ze).use { it.readBytes() }
+                entryDigests[ze.name] = base64Sha256(data)
+                collected.add(ze.name to data)
+            }
+        }
+
+        val manifestBytes = buildManifestMf(entryDigests).toByteArray(StandardCharsets.UTF_8)
+        val sfBytes = buildSignatureFile(manifestBytes, entryDigests).toByteArray(StandardCharsets.UTF_8)
+        val cmsDer = buildPkcs7SignedData(sfBytes, cert, privateKey)
+
+        val tmpOut = File(outputArchive.parentFile, ".tmp_jarsig_${System.currentTimeMillis()}.aab")
+        try {
+            BufferedOutputStream(FileOutputStream(tmpOut)).use { bos ->
+                ZipOutputStream(bos).use { zos ->
+                    collected.forEach { (name, bytes) ->
+                        zos.putNextEntry(ZipEntry(name).apply { method = ZipEntry.DEFLATED })
+                        zos.write(bytes)
+                        zos.closeEntry()
+                    }
+                    listOf(
+                        "META-INF/MANIFEST.MF" to manifestBytes,
+                        "META-INF/TKSTUDIO.SF" to sfBytes,
+                        sfEntryName to cmsDer
+                    ).forEach { (name, payload) ->
+                        zos.putNextEntry(ZipEntry(name).apply { method = ZipEntry.DEFLATED })
+                        zos.write(payload)
+                        zos.closeEntry()
+                    }
+                }
+            }
+            if (outputArchive.exists()) outputArchive.delete()
+            tmpOut.copyTo(outputArchive, overwrite = true)
+        } finally {
+            tmpOut.delete()
+        }
+
+        val certFp = MessageDigest.getInstance("SHA-256").digest(certDer).joinToString(":") { "%02X".format(it) }
+        ApkSignSummary(
+            outputFile = outputArchive,
+            schemesApplied = listOf("JAR v1 (PKCS#7 Signed AAB)"),
+            signerSubject = cert.subjectX500Principal.name,
+            certSha256Fingerprint = certFp,
+            signatureAlgorithm = sigAlgName,
+            isZipAligned = false
+        )
+    }
+
+    fun signAabWithStoredVaultKey(
+        contextFilesDir: File,
+        inputAab: File,
+        outputAab: File,
+        key: SigningKeyInfo,
+        password: String
+    ): Result<ApkSignSummary> = runCatching {
+        val (privateKey, publicKey) = loadVaultKeyPair(contextFilesDir, key, password)
+        signJarArchive(inputAab, outputAab, privateKey, publicKey, key).getOrThrow()
+    }
+
+    private fun loadVaultKeyPair(
+        contextFilesDir: File,
+        key: SigningKeyInfo,
+        password: String
+    ): Pair<PrivateKey, PublicKey> {
         val keyFile = File(contextFilesDir, "tkstudio/keys/${key.keystoreFileName}")
         require(keyFile.exists()) { "Key vault file missing for '${key.alias}'." }
         val payload = keyFile.readBytes()
@@ -202,7 +314,7 @@ object ApkSignerEngine {
         val kf = KeyFactory.getInstance(key.algorithm)
         val privateKey = kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
         val publicKey = kf.generatePublic(X509EncodedKeySpec(pubBytes))
-        signApk(inputApk, outputApk, privateKey, publicKey, key, alignFirst = true).getOrThrow()
+        return privateKey to publicKey
     }
 
     fun generateQuickDevKeyPair(algorithm: String = "EC"): KeyPair {

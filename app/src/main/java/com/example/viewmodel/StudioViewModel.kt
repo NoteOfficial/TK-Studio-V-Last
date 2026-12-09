@@ -13,8 +13,12 @@ import com.example.data.CodeMapReport
 import com.example.data.CodeMapScannerEngine
 import com.example.data.EnvironmentHealthEngine
 import com.example.data.EnvironmentHealthReport
+import com.example.data.GitHubApiDiagnostics
 import com.example.data.GitHubRepository
+import com.example.data.LanguageExecutionResult
+import com.example.data.LiveCodingLanguage
 import com.example.data.LocalGitEngine
+import com.example.data.MultiLanguageLiveRuntime
 import com.example.data.MyApplicationsEngine
 import com.example.data.NativeCompatibilityAnalyzer
 import com.example.data.ProjectWorkspaceRepository
@@ -31,6 +35,7 @@ import com.example.data.tkgit.TkGitController
 import com.example.data.UtilityToolsEngine
 import com.example.data.WebToApkWrapperEngine
 import com.example.data.WorkflowBuilderEngine
+import com.example.data.WorkspaceSecurityCore
 import com.example.data.ZipInspectSummary
 import com.example.data.db.BuildQueueEntity
 import com.example.data.db.CrashRecoveryEntity
@@ -144,6 +149,9 @@ data class StudioUiState(
     val previewRevision: Int = 0,
     val consoleLogs: List<ConsoleLogEntry> = emptyList(),
     val recoveryDrafts: List<CrashRecoveryEntity> = emptyList(),
+    val hasConfirmedLiveSetup: Boolean = false,
+    val liveSelectedLanguage: LiveCodingLanguage? = null,
+    val liveExecutionResult: LanguageExecutionResult? = null,
 
     // APK Tool
     val primaryApkReport: ApkInspectionReport? = null,
@@ -913,6 +921,44 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // --- Live Coding ---
+    fun markLiveSetupConfirmed(confirmed: Boolean = true) {
+        _uiState.update { it.copy(hasConfirmedLiveSetup = confirmed) }
+    }
+
+    fun selectLiveCodingLanguage(language: LiveCodingLanguage) {
+        _uiState.update { it.copy(liveSelectedLanguage = language, hasConfirmedLiveSetup = true) }
+        evaluateLiveCodingRuntime(logToConsole = false)
+    }
+
+    fun createLiveLanguageProject(
+        language: LiveCodingLanguage,
+        projectName: String,
+        packageId: String = "com.tkofficial.app"
+    ) {
+        val cleanName = projectName.trim().ifBlank { "TK ${language.label.substringBefore(' ')}" }
+        val cleanPkg = packageId.ifBlank {
+            "com.tkofficial." + cleanName.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" }
+        }
+        viewModelScope.launch {
+            val created = workspaceRepo.createProject(cleanName, language.projectType, cleanPkg)
+            val projects = workspaceRepo.loadProjects()
+            val breakdown = envHealthEngine.computeStorageBreakdown()
+            _uiState.update {
+                it.copy(
+                    projects = projects,
+                    storageUsageBytes = breakdown.projectsBytes,
+                    storageBreakdown = breakdown,
+                    selectedBuildProjectId = created.id,
+                    liveSelectedLanguage = language,
+                    hasConfirmedLiveSetup = true
+                )
+            }
+            selectBuildProject(created.id)
+            selectLiveCodingProject(created.id)
+            showMessage("Ready: '${created.name}' (${language.label})", title = "Workspace Ready")
+        }
+    }
+
     fun selectLiveCodingProject(projectId: String) {
         if (_uiState.value.selectedBuildProjectId != projectId) {
             selectBuildProject(projectId)
@@ -921,9 +967,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             flushPendingEditorSave(null)
             val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return@launch
             val files = withContext(Dispatchers.IO) { workspaceRepo.listAllEditableFiles(proj) }
-            _uiState.update { it.copy(liveProjectId = projectId, liveProjectFiles = files) }
+            val detectedLang = MultiLanguageLiveRuntime.detectLanguage(proj.type, proj.entryFile)
+            _uiState.update {
+                it.copy(
+                    liveProjectId = projectId,
+                    liveProjectFiles = files,
+                    liveSelectedLanguage = detectedLang
+                )
+            }
             val entry = files.firstOrNull { it.relativePath == proj.entryFile } ?: files.firstOrNull()
             if (entry != null) openFileInLiveCoding(proj.id, entry)
+            evaluateLiveCodingRuntime(logToConsole = false)
         }
     }
 
@@ -931,7 +985,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val existing = _uiState.value.openTabs.firstOrNull { it.absolutePath == node.absolutePath }
             if (existing != null) {
-                _uiState.update { it.copy(activeTabPath = existing.absolutePath) }
+                val proj = _uiState.value.projects.firstOrNull { it.id == projectId }
+                val lang = if (proj != null) MultiLanguageLiveRuntime.detectLanguage(proj.type, existing.relativePath) else null
+                _uiState.update { it.copy(activeTabPath = existing.absolutePath, liveSelectedLanguage = lang ?: it.liveSelectedLanguage) }
+                evaluateLiveCodingRuntime(logToConsole = false)
                 return@launch
             }
             val text = withContext(Dispatchers.IO) { workspaceRepo.readFileText(node.absolutePath) }
@@ -943,9 +1000,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 content = text,
                 savedContent = text
             )
+            val proj = _uiState.value.projects.firstOrNull { it.id == projectId }
+            val lang = if (proj != null) MultiLanguageLiveRuntime.detectLanguage(proj.type, tab.relativePath) else null
             _uiState.update {
-                it.copy(openTabs = it.openTabs + tab, activeTabPath = tab.absolutePath)
+                it.copy(
+                    openTabs = it.openTabs + tab,
+                    activeTabPath = tab.absolutePath,
+                    liveSelectedLanguage = lang ?: it.liveSelectedLanguage
+                )
             }
+            evaluateLiveCodingRuntime(logToConsole = false)
         }
     }
 
@@ -954,7 +1018,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (currentActive != null && currentActive != absPath) {
             viewModelScope.launch { flushPendingEditorSave(currentActive) }
         }
-        _uiState.update { it.copy(activeTabPath = absPath) }
+        val tab = _uiState.value.openTabs.firstOrNull { it.absolutePath == absPath }
+        val proj = _uiState.value.projects.firstOrNull { it.id == tab?.projectId }
+        val lang = if (proj != null && tab != null) MultiLanguageLiveRuntime.detectLanguage(proj.type, tab.relativePath) else null
+        _uiState.update { it.copy(activeTabPath = absPath, liveSelectedLanguage = lang ?: it.liveSelectedLanguage) }
+        evaluateLiveCodingRuntime(logToConsole = false)
     }
 
     fun closeEditorTab(absPath: String) {
@@ -1030,7 +1098,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             previewReloadJob?.cancel()
             previewReloadJob = viewModelScope.launch {
                 delay(450L)
-                _uiState.update { it.copy(previewRevision = it.previewRevision + 1) }
+                evaluateLiveCodingRuntime(logToConsole = false)
             }
         }
     }
@@ -1133,7 +1201,75 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setSplitRatio(ratio: Float) = _uiState.update { it.copy(splitRatio = ratio.coerceIn(0.25f, 0.75f)) }
     fun setPreviewViewport(vp: PreviewViewport) = _uiState.update { it.copy(previewViewport = vp) }
     fun setFullscreenPreview(full: Boolean) = _uiState.update { it.copy(isFullscreenPreview = full) }
-    fun refreshWebPreview() = _uiState.update { it.copy(previewRevision = it.previewRevision + 1) }
+    fun refreshWebPreview() {
+        evaluateLiveCodingRuntime(logToConsole = true)
+    }
+
+    fun runLiveCodeNow() {
+        evaluateLiveCodingRuntime(logToConsole = true)
+    }
+
+    private fun evaluateLiveCodingRuntime(logToConsole: Boolean) {
+        val state = _uiState.value
+        val proj = state.projects.firstOrNull { it.id == state.liveProjectId }
+        val activeTab = state.openTabs.firstOrNull { it.absolutePath == state.activeTabPath }
+        if (proj == null) {
+            _uiState.update { it.copy(previewRevision = it.previewRevision + 1) }
+            return
+        }
+        val lang = state.liveSelectedLanguage
+            ?: MultiLanguageLiveRuntime.detectLanguage(proj.type, activeTab?.relativePath ?: proj.entryFile)
+        val projectDir = File(proj.directoryPath)
+        val activeSource = activeTab?.content ?: runCatching {
+            File(projectDir, proj.entryFile).takeIf { it.isFile }?.readText()
+        }.getOrNull().orEmpty()
+        val tabsByCanonical = buildMap {
+            state.openTabs.forEach { tab ->
+                val canon = runCatching { File(tab.absolutePath).canonicalPath }.getOrDefault(tab.absolutePath)
+                put(canon, tab.content)
+            }
+        }
+        viewModelScope.launch {
+            val execResult = withContext(Dispatchers.Default) {
+                when (lang) {
+                    LiveCodingLanguage.NEXT_JS -> MultiLanguageLiveRuntime.compileNextJsToHtmlBundle(
+                        projectDir = projectDir,
+                        appTitle = proj.name,
+                        unsavedTabsByCanonicalPath = tabsByCanonical,
+                        preferredSourceFile = activeTab?.let { File(it.absolutePath) }
+                    )
+                    LiveCodingLanguage.JAVA -> MultiLanguageLiveRuntime.executeJava(
+                        source = activeSource,
+                        projectDir = projectDir,
+                        appName = proj.name,
+                        packageId = proj.packageId.ifBlank { "com.tkofficial.javaapp" }
+                    )
+                    LiveCodingLanguage.PYTHON -> MultiLanguageLiveRuntime.executePython(activeSource)
+                    LiveCodingLanguage.KOTLIN, LiveCodingLanguage.HTML5 -> null
+                }
+            }
+            _uiState.update { st ->
+                st.copy(
+                    liveExecutionResult = execResult,
+                    previewRevision = st.previewRevision + 1
+                )
+            }
+            if (logToConsole && execResult != null) {
+                execResult.diagnostics.forEach { d ->
+                    appendConsoleLog(
+                        level = if (d.severity == "ERROR") "ERROR" else "WARN",
+                        message = "Line ${d.line}: ${d.message}",
+                        source = lang.badge
+                    )
+                }
+                execResult.outputLines.forEach { line ->
+                    appendConsoleLog("LOG", line, lang.badge)
+                }
+            } else if (logToConsole) {
+                appendConsoleLog("LOG", "Refreshed ${lang.label} preview for ${proj.name}", lang.badge)
+            }
+        }
+    }
 
     fun appendConsoleLog(level: String, message: String, source: String) {
         val entry = ConsoleLogEntry(
@@ -1358,7 +1494,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             val webPrev = if (proj.type == ProjectType.WEB_APP ||
                 proj.type == ProjectType.WEB_TO_APK ||
-                (proj.type != ProjectType.ANDROID_KOTLIN && hasHtml)
+                proj.type == ProjectType.NEXT_JS ||
+                proj.type == ProjectType.PYTHON ||
+                (proj.type != ProjectType.ANDROID_KOTLIN && proj.type != ProjectType.JAVA_ANDROID && hasHtml)
             ) {
                 withContext(Dispatchers.IO) {
                     WebToApkWrapperEngine.inspectAndGeneratePreview(dir, proj, proposal.proposedConfig)
@@ -1426,12 +1564,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             val selectedKey = _uiState.value.signingKeys.firstOrNull { it.alias == cfg.signingAlias }
 
-            showTopBanner("Build Started", "Building ${proj.name} (${profile.label})...", isProgress = true)
+            showTopBanner("Build Started", "Building ${proj.name} (${cfg.outputFormat.label} • ${profile.label})...", isProgress = true)
             if (settings.value.notifyBuildComplete) {
                 notificationManager.postProgressNotification(
                     id = 1001,
                     title = "Building ${proj.name}",
-                    message = "Running 18-step APK build pipeline (${profile.label})...",
+                    message = "Running 18-step ${cfg.outputFormat.label} pipeline (${profile.label})...",
                     deepLinkRoute = "build"
                 )
             }
@@ -1542,6 +1680,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
                 val statusTag = when {
+                    record.success && record.artifactKind == "SIGNED_APK_AND_AAB" -> "APK + AAB Built"
+                    record.success && record.artifactKind == "SIGNED_AAB" -> "AAB Built"
                     record.success && record.artifactKind == "SIGNED_APK" -> "APK Built"
                     record.success && record.artifactKind == "WEB_TO_APK_WRAPPER_BUNDLE" -> "Web Wrapper Ready"
                     record.success -> "Source Verified"
@@ -1577,21 +1717,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         recoveryDrafts = dao.getAllRecoveryRecords()
                     )
                 }
+                val isBuiltPkg = record.artifactKind in setOf("SIGNED_APK", "SIGNED_AAB", "SIGNED_APK_AND_AAB")
                 val statusMsg = when {
-                    record.success && record.artifactKind == "SIGNED_APK" ->
+                    record.success && isBuiltPkg ->
                         "${File(record.outputPath.orEmpty()).name} (${record.durationMs}ms) — tap Download to save"
                     record.success -> "Verified ${record.artifactKind} (${record.durationMs}ms)"
                     else -> "Build ${record.stage.label}: ${record.errorCode ?: "Check logs"}"
                 }
+                val readyTitle = when (record.artifactKind) {
+                    "SIGNED_AAB" -> "AAB Build Ready"
+                    "SIGNED_APK_AND_AAB" -> "APK + AAB Ready"
+                    else -> "APK Build Ready"
+                }
+                val notifReadyTitle = when (record.artifactKind) {
+                    "SIGNED_AAB" -> "AAB Ready: ${proj.name}"
+                    "SIGNED_APK_AND_AAB" -> "APK + AAB Ready: ${proj.name}"
+                    else -> "APK Ready: ${proj.name}"
+                }
                 showMessage(
                     msg = statusMsg,
                     isError = !record.success,
-                    title = if (record.success) "APK Build Ready" else "Build Failed"
+                    title = if (record.success) readyTitle else "Build Failed"
                 )
                 if (settings.value.notifyBuildComplete) {
                     notificationManager.postTaskNotification(
                         id = 1001,
-                        title = if (record.success) "APK Ready: ${proj.name}" else "Build Failed: ${proj.name}",
+                        title = if (record.success) notifReadyTitle else "Build Failed: ${proj.name}",
                         message = statusMsg,
                         deepLinkRoute = "build"
                     )
@@ -1784,11 +1935,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     st.copy(isDownloadingBuiltApk = true, completedBuildDownloadError = null)
                 } else st
             }
-            showTopBanner("Downloading APK", "Saving ${sourceFile.name} to Downloads...", isProgress = true)
+            val artifactExt = if (sourceFile.extension.equals("aab", true)) "AAB" else "APK"
+            showTopBanner("Downloading $artifactExt", "Saving ${sourceFile.name} to Downloads...", isProgress = true)
             if (settings.value.notifyBuildComplete) {
                 notificationManager.postProgressNotification(
                     id = 1002,
-                    title = "Downloading APK",
+                    title = "Downloading $artifactExt",
                     message = "Saving ${sourceFile.name} to Downloads/TK Studio...",
                     deepLinkRoute = "build"
                 )
@@ -1808,7 +1960,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     if (settings.value.notifyBuildComplete) {
                         notificationManager.postTaskNotification(
                             id = 1002,
-                            title = "APK Downloaded",
+                            title = "$artifactExt Downloaded",
                             message = "Saved ${sourceFile.name} to $savedLabel",
                             deepLinkRoute = "build"
                         )
@@ -2517,6 +2669,96 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     showMessage("Push failed: ${err.message}", isError = true, title = "Push Failed")
                     notificationManager.postTaskNotification(2005, "Push Failed", err.message ?: "Git push error", "git")
                 }
+        }
+    }
+
+    fun uploadZipAndPushToGitHub(
+        zipUri: Uri,
+        repoUrlOrSlug: String,
+        branch: String,
+        tokenOverride: String,
+        commitMessage: String
+    ) {
+        viewModelScope.launch {
+            if (tokenOverride.isNotBlank()) {
+                credentialStore.saveGitHubToken(tokenOverride.trim())
+            }
+            val token = credentialStore.readGitHubToken()
+            val s = settings.value
+            val parsed = GitHubApiDiagnostics.parseGitRepoInput(repoUrlOrSlug)
+            val owner = parsed?.first ?: s.githubOwner.trim()
+            val repo = parsed?.second ?: s.githubRepo.trim()
+            val cleanBranch = branch.trim().ifBlank { s.githubBranch.ifBlank { "main" } }
+            if (owner.isBlank() || repo.isBlank() || token.isBlank()) {
+                showMessage("Connect GitHub account or paste Repo URL + Token first.", isError = true, title = "GitHub Required")
+                return@launch
+            }
+            updateSettings {
+                it.copy(
+                    githubOwner = owner,
+                    githubRepo = repo,
+                    githubBranch = cleanBranch,
+                    hasGitHubToken = true
+                )
+            }
+            showTopBanner("Extracting ZIP", "Preparing archive for $owner/$repo...", isProgress = true)
+            notificationManager.postProgressNotification(
+                id = 2006,
+                title = "Uploading ZIP to GitHub",
+                message = "Extracting archive & pushing to $owner/$repo...",
+                deepLinkRoute = "git"
+            )
+            _uiState.update { it.copy(isPushingOrCloningGit = true, gitCiError = null) }
+
+            val stagingDir = File(getApplication<Application>().cacheDir, "tk_zip_push_${UUID.randomUUID().toString().take(8)}")
+            try {
+                val extractedCount = withContext(Dispatchers.IO) {
+                    stagingDir.mkdirs()
+                    val resolver = getApplication<Application>().contentResolver
+                    val stream = resolver.openInputStream(zipUri)
+                        ?: throw IllegalStateException("Unable to read selected ZIP archive.")
+                    stream.use { input ->
+                        WorkspaceSecurityCore.extractZipSafely(
+                            inputStream = input,
+                            targetDir = stagingDir,
+                            zipSlipGuard = settings.value.zipSlipGuardEnabled
+                        )
+                    }
+                }
+                showTopBanner("Pushing to GitHub", "Uploading $extractedCount extracted file(s) to $owner/$repo...", isProgress = true)
+                val res = githubRepo.pushDirectoryViaGitTreeApi(
+                    owner = owner,
+                    repo = repo,
+                    branch = cleanBranch,
+                    token = token,
+                    rootDir = stagingDir,
+                    commitMessage = commitMessage,
+                    onProgress = { done, total, rel ->
+                        if (done == 1 || done == total || done % 5 == 0) {
+                            showTopBanner("Pushing $done/$total", rel, isProgress = true)
+                        }
+                    }
+                )
+                res.onSuccess { (count, commitSha) ->
+                    _uiState.update { it.copy(isPushingOrCloningGit = false) }
+                    val msg = "Extracted & pushed $count file(s) to $owner/$repo@$cleanBranch ($commitSha)"
+                    showMessage(msg, title = "ZIP Pushed to GitHub")
+                    notificationManager.postTaskNotification(2006, "GitHub Push Complete", msg, "git")
+                    fetchGitHubRemote()
+                }.onFailure { err ->
+                    _uiState.update { it.copy(isPushingOrCloningGit = false, gitCiError = err.message) }
+                    val errMsg = err.message ?: "ZIP push failed"
+                    showMessage(errMsg, isError = true, title = "ZIP Push Failed")
+                    notificationManager.postTaskNotification(2006, "ZIP Push Failed", errMsg, "git")
+                }
+            } catch (err: Throwable) {
+                _uiState.update { it.copy(isPushingOrCloningGit = false, gitCiError = err.message) }
+                val errMsg = err.message ?: "ZIP extraction failed"
+                showMessage(errMsg, isError = true, title = "ZIP Push Failed")
+                notificationManager.postTaskNotification(2006, "ZIP Push Failed", errMsg, "git")
+            } finally {
+                withContext(Dispatchers.IO) { stagingDir.deleteRecursively() }
+            }
         }
     }
 

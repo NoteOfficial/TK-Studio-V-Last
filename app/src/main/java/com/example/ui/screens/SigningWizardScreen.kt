@@ -296,7 +296,7 @@ fun SigningWizardScreen(
             Text("Stored Keys (${state.signingKeys.size})", style = MaterialTheme.typography.titleLarge, color = p.text)
         }
         items(state.signingKeys, key = { it.keystoreFileName }) { key ->
-            GlassCard(contentPadding = PaddingValues(14.dp)) {
+            GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
