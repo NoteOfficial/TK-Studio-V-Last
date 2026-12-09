@@ -54,6 +54,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.data.ApkToolRepository
+import com.example.data.LocalStrings
 import com.example.model.BuildConfigSpec
 import com.example.model.BuildMode
 import com.example.model.BuildProfile
@@ -100,6 +101,7 @@ fun BuildCenterScreen(
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
+    val str = LocalStrings.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     BackHandler { onBack() }
@@ -168,7 +170,7 @@ fun BuildCenterScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack)
                     Column {
-                        Text("Build Center", style = MaterialTheme.typography.headlineSmall, color = p.text)
+                        Text(str.buildCenter, style = MaterialTheme.typography.headlineSmall, color = p.text)
                         Text("18-Step Pipeline • Web-to-APK • Compatibility", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                 }
@@ -179,8 +181,8 @@ fun BuildCenterScreen(
         if (state.projects.isEmpty()) {
             item {
                 EmptyStateView(
-                    title = "No Projects Available",
-                    description = "Create or import a project before running the Build Center pipeline."
+                    title = str.noProjectsTitle,
+                    description = str.noProjectsDesc
                 )
             }
             return@LazyColumn
@@ -668,7 +670,7 @@ fun BuildCenterScreen(
                     )
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val buttonText = if (state.selectedBuildMode == BuildMode.AUTO) "Plan & Build" else "Start Verified Build"
+                        val buttonText = if (state.selectedBuildMode == BuildMode.AUTO) str.planAndBuildLabel else str.buildApkLabel
                         StudioPrimaryButton(
                             text = buttonText,
                             icon = Icons.Rounded.PlayArrow,

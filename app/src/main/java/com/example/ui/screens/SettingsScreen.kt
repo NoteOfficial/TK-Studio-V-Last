@@ -66,6 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -156,10 +157,10 @@ fun SettingsScreen(
             SettingsCategorySpec("Git/GitHub", str.gitAndCi, "Identity, pull strategy, OAuth & PAT", Icons.Rounded.AccountTree),
             SettingsCategorySpec("CI/CD", "CI/CD", "Workflow dispatch, safety & remote run monitoring", Icons.Rounded.CloudUpload),
             SettingsCategorySpec("APK/Signing", "APK / ${str.signingKeys}", "Keystore defaults, install confirm & inspector", Icons.Rounded.Key),
-            SettingsCategorySpec("Permissions", "Permissions", "Declared Android permissions & SAF compliance", Icons.Rounded.VerifiedUser),
+            SettingsCategorySpec("Permissions", str.permissionsLabel, "Declared Android permissions & SAF compliance", Icons.Rounded.VerifiedUser),
             SettingsCategorySpec("Privacy/Security", str.security, "Secret scan, ZIP-slip guard & backup encryption", Icons.Rounded.Security),
             SettingsCategorySpec("Storage", "Storage", "Workspace disk breakdown & safe cache cleanup", Icons.Rounded.Storage),
-            SettingsCategorySpec("Notifications", "Notifications", "Build, toolchain, storage, backup & security alerts", Icons.Rounded.Notifications),
+            SettingsCategorySpec("Notifications", str.notificationsLabel, "Build, toolchain, storage, backup & security alerts", Icons.Rounded.Notifications),
             SettingsCategorySpec("Accessibility", "Accessibility", "High-contrast borders, text scale & 48dp targets", Icons.Rounded.AccessibilityNew),
             SettingsCategorySpec("Language", "Language", "5 languages (EN/BN/AR/ZH/UR) & RTL mirroring", Icons.Rounded.Language),
             SettingsCategorySpec("Advanced", "Advanced", "Diagnostics, settings JSON export, reset & QA", Icons.Rounded.Tune),
@@ -725,21 +726,121 @@ private fun SettingsSubpage(
 
             "Permissions" -> item {
                 val context = LocalContext.current
+                var notifGranted by remember {
+                    mutableStateOf(
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                    )
+                }
+                val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                    notifGranted = granted
+                }
+                var persistedFolders by remember {
+                    mutableStateOf(context.contentResolver.persistedUriPermissions.map { it.uri })
+                }
+                val folderGrantLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                    if (uri != null) {
+                        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+                        persistedFolders = context.contentResolver.persistedUriPermissions.map { it.uri }
+                    }
+                }
                 GlassCard {
-                    Text("Declared App Permissions", style = MaterialTheme.typography.titleMedium, color = p.text)
-                    Spacer(Modifier.height(6.dp))
-                    state.declaredPermissions.forEach { perm ->
-                        val rationale = when {
-                            perm.contains("INTERNET") -> "Opt-in GitHub OAuth / REST API & CI artifact downloads"
-                            perm.contains("ACCESS_NETWORK_STATE") -> "Accurate offline vs online diagnostics"
-                            perm.contains("POST_NOTIFICATIONS") -> "Optional runtime alert for finished builds/CI/security"
-                            else -> "Required Android system capability"
+                    Text("Device & Play-Safe Permissions", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Spacer(Modifier.height(10.dp))
+
+                    // 1. Notifications runtime permission (Android 13+)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("POST_NOTIFICATIONS", style = MaterialTheme.typography.labelLarge, color = p.cyan)
+                            Text(
+                                if (notifGranted) "Granted — alerts enabled for builds, downloads & CI"
+                                else "Needed on Android 13+ for build & download status alerts",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.textSecondary
+                            )
                         }
-                        Text("• $perm", style = MaterialTheme.typography.labelMedium, color = p.cyan)
-                        Text("  $rationale", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            StudioPrimaryButton(
+                                text = "Allow",
+                                onClick = { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                modifier = Modifier.testTag("perm_request_notifications_button")
+                            )
+                        } else {
+                            StatusPill("Granted", p.success)
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    // 2. Persistent SAF Workspace Folder Access (zero READ/WRITE_EXTERNAL_STORAGE)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Device Folder Access (SAF)", style = MaterialTheme.typography.labelLarge, color = p.cyan)
+                            Text(
+                                if (persistedFolders.isEmpty()) "Grant persistent read/write access to Downloads or Projects folder"
+                                else "${persistedFolders.size} folder permission(s) granted via Storage Access Framework",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.textSecondary
+                            )
+                        }
+                        StudioSecondaryButton(
+                            text = str.grantFolderLabel,
+                            onClick = { folderGrantLauncher.launch(null) },
+                            modifier = Modifier.testTag("perm_grant_folder_button")
+                        )
+                    }
+                    persistedFolders.forEach { folderUri ->
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TechnicalLtrText(
+                                text = folderUri.lastPathSegment ?: folderUri.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = p.text,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                    runCatching { context.contentResolver.releasePersistableUriPermission(folderUri, flags) }
+                                    persistedFolders = context.contentResolver.persistedUriPermissions.map { it.uri }
+                                }
+                            ) {
+                                Text("Revoke", color = p.warning)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    state.declaredPermissions.forEach { perm ->
+                        if (!perm.contains("POST_NOTIFICATIONS")) {
+                            val rationale = when {
+                                perm.contains("INTERNET") -> "GitHub OAuth / REST API & CI artifact downloads"
+                                perm.contains("ACCESS_NETWORK_STATE") -> "Offline vs online diagnostics"
+                                perm.contains("FOREGROUND_SERVICE") -> "Active local build pipeline notifications"
+                                else -> "Required Android system capability"
+                            }
+                            Text("• $perm", style = MaterialTheme.typography.labelMedium, color = p.cyan)
+                            Text("  $rationale", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("Media & files use Android Photo Picker & Storage Access Framework (zero READ_EXTERNAL_STORAGE / MANAGE_EXTERNAL_STORAGE / REQUEST_INSTALL_PACKAGES).", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(
+                        "Scoped Storage & Photo Picker compliant: zero broad storage or MANAGE_EXTERNAL_STORAGE permissions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.textSecondary
+                    )
                     Spacer(Modifier.height(10.dp))
                     StudioSecondaryButton(
                         text = "Open Android App Settings",
@@ -751,7 +852,9 @@ private fun SettingsSubpage(
                                 context.startActivity(intent)
                             }
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("perm_open_system_settings_button")
                     )
                 }
             }

@@ -127,7 +127,6 @@ class AutoRepairAndPersistenceTest {
             // Verify manifest XML, Kotlin, JSON & res rename fixes
             val repairedManifest = manifest.readText()
             assertFalse(repairedManifest.contains("<!DOCTYPE"))
-            assertTrue(repairedManifest.contains("""android:usesCleartextTraffic="false""""))
             assertTrue(repairedManifest.contains("""android:exported="true""""))
 
             assertFalse(badRes.exists())
@@ -281,5 +280,72 @@ class AutoRepairAndPersistenceTest {
         composeRule.onNodeWithTag("top_soft_glass_notification").assertIsDisplayed()
         composeRule.onNodeWithText("APK Build Complete").assertIsDisplayed()
         composeRule.onNodeWithTag("top_notification_dismiss").assertIsDisplayed()
+    }
+
+    @Test
+    fun signingFailureDoesNotEmitCleartextFalsePositiveAndAllFiveLocalesAreComplete() {
+        val dir = createTempDirectory("tk_sig_diag").toFile()
+        try {
+            val manifestDir = File(dir, "app/src/main").apply { mkdirs() }
+            File(manifestDir, "AndroidManifest.xml").writeText(
+                """
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.tkofficial.cleartextok">
+                    <application android:usesCleartextTraffic="true">
+                        <activity android:name=".MainActivity" android:exported="true" />
+                    </application>
+                </manifest>
+                """.trimIndent()
+            )
+            val project = ProjectMetadata(
+                id = "sig_proj",
+                name = "SigOk",
+                directoryPath = dir.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 100L,
+                fileCount = 1,
+                entryFile = "app/src/main/AndroidManifest.xml",
+                packageId = "com.tkofficial.cleartextok"
+            )
+            val cfg = BuildConfigSpec(appName = "SigOk", packageId = "com.tkofficial.cleartextok")
+            val failed = BuildRecord(
+                id = "b_sig",
+                projectId = "sig_proj",
+                projectName = "SigOk",
+                mode = BuildMode.AUTO,
+                profile = BuildProfile.AUTO,
+                stage = BuildStage.FAILED,
+                startedAt = 1L,
+                durationMs = 50L,
+                outputPath = null,
+                outputSha256 = null,
+                logLines = emptyList(),
+                success = false,
+                errorCode = "ERR_MISSING_V2_SIG"
+            )
+            val proposal = BuildAutoRepairEngine.diagnoseBuildFailure(project, cfg, failed, "Missing v2 block")
+            assertFalse(
+                "ERR_MISSING_V2_SIG must not trigger false usesCleartextTraffic issue",
+                proposal.issues.any { it.problem.contains("cleartext", ignoreCase = true) || it.errorCode == "ERR_XML_SYNTAX" }
+            )
+            assertTrue(
+                "Expected signing retry issue for ERR_MISSING_V2_SIG",
+                proposal.issues.any { it.id == "cfg:signing_retry" }
+            )
+
+            val auditMap = com.example.data.LocalizationEngine.auditCompleteness()
+            assertEquals(5, auditMap.size)
+            auditMap.values.forEach { rep ->
+                assertEquals(
+                    "Locale ${rep.language.code} has blank keys: ${rep.missingOrBlankKeys}",
+                    100,
+                    rep.coveragePercent
+                )
+                assertTrue(rep.missingOrBlankKeys.isEmpty())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

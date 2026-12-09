@@ -373,8 +373,7 @@ class ToolchainRepository(private val context: Context) {
                     val kp = ApkSignerEngine.generateQuickDevKeyPair("EC")
                     val sum = ApkSignerEngine.signApk(raw, signed, kp.private, kp.public).getOrThrow()
                     val hasV1 = ZipFile(signed).use { it.getEntry("META-INF/TKSTUDIO.EC") != null }
-                    val tail = signed.readBytes().let { b -> String(b, maxOf(0, b.size - 1024), minOf(1024, b.size), Charsets.US_ASCII) }
-                    if (hasV1 && tail.contains("APK Sig Block 42")) {
+                    if (hasV1 && ApkSignerEngine.hasV2SignatureBlock(signed)) {
                         "PASS: v1+v2 signed (${sum.signatureAlgorithm}, ${sum.certSha256Fingerprint.take(14)}...)"
                     } else {
                         "FAIL: Signed APK missing v1/v2 signature block"

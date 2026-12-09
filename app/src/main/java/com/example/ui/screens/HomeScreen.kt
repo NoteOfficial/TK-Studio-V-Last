@@ -156,7 +156,7 @@ fun HomeScreen(
 
     val commandTools = remember(str) {
         listOf(
-            CommandEntry("TK Git", "Offline local APK builder, toolchain & verification", Icons.Rounded.FolderOpen, onNavigateTkGit),
+            CommandEntry(str.tkGitLabel, "Offline local APK builder, toolchain & verification", Icons.Rounded.FolderOpen, onNavigateTkGit),
             CommandEntry(str.buildCenter, "Run pipeline & preflight checks", Icons.Rounded.Build, onNavigateBuildCenter),
             CommandEntry(str.toolchain, "Inspect runtime tools & ABI", Icons.Rounded.Construction, onNavigateToolchain),
             CommandEntry("Git & CI/CD", "Commits, workflow YAML & GitHub Actions", Icons.Rounded.CloudUpload, onNavigateGitCi),

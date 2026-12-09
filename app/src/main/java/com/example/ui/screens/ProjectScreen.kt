@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.LocalStrings
 import com.example.model.ExplorerSortMode
 import com.example.model.ProjectFilter
 import com.example.model.ProjectMetadata
@@ -136,6 +137,7 @@ fun ProjectScreen(
     }
 
     val p = StudioTheme.palette
+    val str = LocalStrings.current
     var showNewDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ProjectMetadata?>(null) }
     var deleteTarget by remember { mutableStateOf<ProjectMetadata?>(null) }
@@ -181,7 +183,7 @@ fun ProjectScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Projects", style = MaterialTheme.typography.headlineSmall, color = p.text)
+                Text(str.navProject, style = MaterialTheme.typography.headlineSmall, color = p.text)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioIconButton(
                         icon = if (state.projectGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
@@ -189,7 +191,7 @@ fun ProjectScreen(
                         onClick = onToggleGridView
                     )
                     StudioPrimaryButton(
-                        text = "New",
+                        text = str.newProject,
                         icon = Icons.Rounded.Add,
                         onClick = { showNewDialog = true }
                     )
@@ -202,11 +204,11 @@ fun ProjectScreen(
                 StudioSearchBar(
                     query = state.projectSearchQuery,
                     onQueryChange = onSetSearch,
-                    placeholder = "Search projects...",
+                    placeholder = str.searchPlaceholder,
                     modifier = Modifier.weight(1f)
                 )
                 StudioSecondaryButton(
-                    text = "Import",
+                    text = str.importZip,
                     icon = Icons.Rounded.FolderOpen,
                     onClick = { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) }
                 )

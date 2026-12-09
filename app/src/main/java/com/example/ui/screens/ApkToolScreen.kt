@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ApkToolRepository
+import com.example.data.LocalStrings
 import com.example.model.ApkInspectionReport
 import com.example.model.SigningKeyInfo
 import com.example.ui.components.EmptyStateView
@@ -83,6 +84,7 @@ fun ApkToolScreen(
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
+    val str = LocalStrings.current
     val context = LocalContext.current
     var inspectorTab by remember { mutableIntStateOf(0) }
     var compareMode by remember { mutableStateOf(false) }
@@ -122,7 +124,7 @@ fun ApkToolScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("APK Tool", style = MaterialTheme.typography.headlineSmall, color = p.text)
+                    Text(str.navApkTool, style = MaterialTheme.typography.headlineSmall, color = p.text)
                     Text("Inspector • Verify • Compare • Extract • Hash", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
                 SoftChip(
@@ -165,8 +167,8 @@ fun ApkToolScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    SoftChip(label = "Build Center", selected = false, onClick = onNavigateBuildCenter)
-                    SoftChip(label = "Sign Keys", selected = false, icon = Icons.Rounded.VerifiedUser, onClick = onNavigateSigningWizard)
+                    SoftChip(label = str.buildCenter, selected = false, onClick = onNavigateBuildCenter)
+                    SoftChip(label = str.signingKeys, selected = false, icon = Icons.Rounded.VerifiedUser, onClick = onNavigateSigningWizard)
                     if (report != null) {
                         SoftChip(
                             label = "ZipAlign",

@@ -20,11 +20,12 @@ object WebToApkWrapperEngine {
         val candidates = listOf(
             File(projectDir, preferredEntry.ifBlank { "index.html" }),
             File(projectDir, "index.html"),
-            File(projectDir, "www/index.html"),
+            File(projectDir, "out/index.html"),
             File(projectDir, "dist/index.html"),
+            File(projectDir, "build/index.html"),
+            File(projectDir, "www/index.html"),
             File(projectDir, "public/index.html"),
-            File(projectDir, "src/index.html"),
-            File(projectDir, "build/index.html")
+            File(projectDir, "src/index.html")
         )
         candidates.firstOrNull { f ->
             f.isFile && (f.extension.equals("html", true) || f.extension.equals("htm", true))
@@ -36,9 +37,15 @@ object WebToApkWrapperEngine {
                     !it.absolutePath.contains("${File.separator}.tkstudio_git") &&
                     !it.absolutePath.contains("${File.separator}builds") &&
                     !it.absolutePath.contains("${File.separator}node_modules") &&
+                    !it.absolutePath.contains("${File.separator}.next${File.separator}server") &&
                     (it.extension.equals("html", true) || it.extension.equals("htm", true))
             }
-            .sortedBy { it.relativeTo(projectDir).path.count { ch -> ch == '/' || ch == File.separatorChar } }
+            .sortedBy {
+                val rel = it.relativeTo(projectDir).path.replace(File.separatorChar, '/')
+                val isIndex = if (it.name.equals("index.html", true)) 0 else 1
+                val depth = rel.count { ch -> ch == '/' }
+                isIndex * 100 + depth
+            }
             .firstOrNull()
     }
 
@@ -55,18 +62,31 @@ object WebToApkWrapperEngine {
         val assetRefs = mutableListOf<String>()
         val missingAssets = mutableListOf<String>()
         val suggestedPerms = linkedSetOf<String>()
+        val entryDir = entryFile.parentFile ?: projectDir
 
         localAssetRefRegex.findAll(htmlText).forEach { m ->
             val rawRef = m.groupValues[1].trim()
-            if (rawRef.isNotBlank() && !rawRef.startsWith("data:") && !rawRef.startsWith("javascript:")) {
+            if (rawRef.isNotBlank() &&
+                !rawRef.startsWith("data:") &&
+                !rawRef.startsWith("blob:") &&
+                !rawRef.startsWith("javascript:")
+            ) {
                 assetRefs.add(rawRef)
-                if (rawRef.startsWith("https://") || rawRef.startsWith("http://")) {
+                if (rawRef.startsWith("https://") || rawRef.startsWith("http://") || rawRef.startsWith("//")) {
                     suggestedPerms.add("android.permission.INTERNET")
                     suggestedPerms.add("android.permission.ACCESS_NETWORK_STATE")
                 } else {
-                    val cleanRel = rawRef.substringBefore('?').substringBefore('#').removePrefix("./")
-                    val resolved = File(entryFile.parentFile ?: projectDir, cleanRel)
-                    if (!resolved.exists()) {
+                    val cleanRel = rawRef.substringBefore('?').substringBefore('#')
+                        .removePrefix("./").removePrefix("/")
+                    val candidates = listOf(
+                        File(entryDir, cleanRel),
+                        File(projectDir, cleanRel),
+                        File(projectDir, "public/$cleanRel"),
+                        File(projectDir, "out/$cleanRel"),
+                        File(projectDir, "dist/$cleanRel"),
+                        File(projectDir, "www/$cleanRel")
+                    )
+                    if (candidates.none { it.exists() }) {
                         missingAssets.add(rawRef)
                     }
                 }
@@ -75,7 +95,14 @@ object WebToApkWrapperEngine {
 
         // Scan JS/HTML for Web APIs that warrant Android permissions
         val allWebText = projectDir.walkTopDown()
-            .filter { it.isFile && it.extension.lowercase() in setOf("html", "htm", "js", "mjs", "css") && it.length() < 512_000 }
+            .filter {
+                it.isFile &&
+                    !it.absolutePath.contains("${File.separator}node_modules") &&
+                    !it.absolutePath.contains("${File.separator}builds") &&
+                    it.extension.lowercase() in setOf("html", "htm", "js", "mjs", "css") &&
+                    it.length() < 512_000
+            }
+            .take(80)
             .joinToString("\n") { runCatching { it.readText() }.getOrDefault("") }
 
         if (allWebText.contains("fetch(") || allWebText.contains("XMLHttpRequest") || allWebText.contains("https://")) {
@@ -102,7 +129,7 @@ object WebToApkWrapperEngine {
             "HTTPS-only navigation enforced; MIXED_CONTENT_NEVER_ALLOW set",
             "onReceivedSslError strictly calls handler.cancel() (unsafe proceed disabled)",
             "allowFileAccess = false, allowFileAccessFromFileURLs = false, allowUniversalAccessFromFileURLs = false",
-            "Local assets served via WebViewAssetLoader (https://appassets.androidplatform.net/assets/)",
+            "Local & root-relative assets served via WebViewAssetLoader (https://appassets.androidplatform.net/assets/)",
             "No unrestricted @JavascriptInterface bridge generated",
             if (config.allowlistDomains.isBlank()) {
                 "Allowlist locked to local appassets origin only"
@@ -126,22 +153,37 @@ object WebToApkWrapperEngine {
     fun detectWebFrameworkLimitations(projectDir: File, combinedSource: String = ""): List<String> {
         val out = mutableListOf<String>()
         val hasPkgJson = File(projectDir, "package.json").exists()
-        val hasTs = projectDir.walkTopDown().any { it.isFile && (it.extension == "ts" || it.extension == "tsx" || it.extension == "jsx") }
+        val hasStaticExport = File(projectDir, "out/index.html").isFile ||
+            File(projectDir, "dist/index.html").isFile ||
+            File(projectDir, "build/index.html").isFile
+        val hasTs = projectDir.walkTopDown().any {
+            it.isFile &&
+                !it.absolutePath.contains("${File.separator}node_modules") &&
+                (it.extension == "ts" || it.extension == "tsx" || it.extension == "jsx")
+        }
         val hasVite = File(projectDir, "vite.config.js").exists() || File(projectDir, "vite.config.ts").exists()
-        val hasNext = File(projectDir, "next.config.js").exists() || File(projectDir, "next.config.mjs").exists()
+        val hasNext = File(projectDir, "next.config.js").exists() ||
+            File(projectDir, "next.config.mjs").exists() ||
+            File(projectDir, "next.config.ts").exists()
         val hasNodeModules = File(projectDir, "node_modules").exists()
 
         if (hasNext) {
-            out.add("Next.js SSR routes / server actions cannot run inside an offline WebView; export static HTML/CSS/JS first ('next export').")
+            if (File(projectDir, "out/index.html").isFile) {
+                out.add("Next.js static export (out/index.html + /_next/) detected and ready for offline WebWrapper APK packaging.")
+            } else {
+                out.add("Next.js unbuilt source: configure output: 'export' and build static out/ on Node host or CI before WebView packaging.")
+            }
         }
-        if (hasVite || hasPkgJson || hasTs) {
-            out.add("Unbundled TypeScript/JSX/Vite projects require pre-building into static dist/ HTML+JS bundles on a Node host or CI before WebView packaging.")
+        if ((hasVite || hasPkgJson || hasTs) && !hasStaticExport) {
+            out.add("Unbundled TypeScript/JSX/Vite source: export static dist/ or out/ HTML+JS bundle before WebView packaging.")
+        } else if (hasStaticExport && !hasNext) {
+            out.add("Static compiled web bundle (dist/ or build/) detected and compatible with offline WebWrapper APK.")
         }
         if (hasNodeModules) {
-            out.add("node_modules directory should be excluded from APK assets; package only built static runtime assets.")
+            out.add("node_modules directory is automatically excluded from APK assets; only runtime assets are packaged.")
         }
         if (combinedSource.contains("process.env") || combinedSource.contains("require(")) {
-            out.add("CommonJS require() / Node process.env APIs are unsupported natively in browser WebView without bundling.")
+            out.add("CommonJS require() / Node process.env APIs require bundling before browser WebView execution.")
         }
         if (out.isEmpty()) {
             out.add("Static HTML5/CSS3/ES6 project is fully compatible with TK Studio WebView Wrapper runtime.")

@@ -596,4 +596,120 @@ class ToolchainEnginesTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun largeCentralDirectoryV2SigCheckGradleMetadataAndNextJsResolutionWork() {
+        val dir = createTempDirectory("tk_large_cd_v2").toFile()
+        try {
+            // 1. APK with >160 entries (Central Directory >> 1 KB) still passes ApkSignerEngine.hasV2SignatureBlock + SDK tools
+            val unsignedLarge = File(dir, "large_unsigned.apk")
+            ZipOutputStream(FileOutputStream(unsignedLarge)).use { zos ->
+                zos.putNextEntry(ZipEntry("AndroidManifest.xml").apply { method = ZipEntry.DEFLATED })
+                zos.write(Aapt2ResourceEngine.compileXmlToBinaryAxml("""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.tkofficial.largecd"><application android:label="LargeCd"/></manifest>"""))
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("classes.dex").apply { method = ZipEntry.DEFLATED })
+                zos.write(DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/largecd/Main;"))
+                zos.closeEntry()
+                for (i in 1..180) {
+                    zos.putNextEntry(ZipEntry("assets/chunks/chunk_module_very_long_filename_$i.js").apply { method = ZipEntry.DEFLATED })
+                    zos.write("console.log($i);".toByteArray())
+                    zos.closeEntry()
+                }
+            }
+            val kp = ApkSignerEngine.generateQuickDevKeyPair("EC")
+            val signedLarge = File(dir, "large_signed.apk")
+            ApkSignerEngine.signApk(unsignedLarge, signedLarge, kp.private, kp.public).getOrThrow()
+            assertTrue(
+                "Expected ApkSignerEngine.hasV2SignatureBlock to detect v2 block before >1KB Central Directory",
+                ApkSignerEngine.hasV2SignatureBlock(signedLarge)
+            )
+            assertFalse(ApkSignerEngine.hasV2SignatureBlock(unsignedLarge))
+
+            val sdkBuildTools = File("/opt/android/sdk/build-tools/36.0.0")
+            if (sdkBuildTools.isDirectory) {
+                val proc = ProcessBuilder(
+                    File(sdkBuildTools, "apksigner").absolutePath,
+                    "verify", "--min-sdk-version", "24", signedLarge.absolutePath
+                ).redirectErrorStream(true).start()
+                val out = proc.inputStream.bufferedReader().readText()
+                assertEquals("apksigner verify failed on >180 entry APK:\n$out", 0, proc.waitFor())
+            }
+
+            // 2. Gradle applicationId/namespace extraction when AndroidManifest omits package attribute + DAO noise filtering
+            val gradleProj = File(dir, "gradle_app").apply { mkdirs() }
+            File(gradleProj, "app/build.gradle.kts").apply {
+                parentFile?.mkdirs()
+                writeText(
+                    """
+                    plugins { id("com.android.application") }
+                    android {
+                        namespace = "com.tkofficial.vdplayer"
+                        defaultConfig {
+                            applicationId = "com.tkofficial.vdplayer.pro"
+                            versionCode = 9
+                            versionName = "3.4.0"
+                        }
+                    }
+                    """.trimIndent()
+                )
+            }
+            File(gradleProj, "app/src/main/AndroidManifest.xml").apply {
+                parentFile?.mkdirs()
+                writeText("""<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application/></manifest>""")
+            }
+            File(gradleProj, "app/src/main/java/App.kt").apply {
+                parentFile?.mkdirs()
+                writeText(
+                    """
+                    package com.tkofficial.vdplayer
+                    class VideoPlayerScreen {
+                        fun render() {
+                            Text("Now Playing ${'$'}{track.title}")
+                            Button(onClick = {}) { Text("Play Video") }
+                        }
+                    }
+                    interface MediaDao {
+                        fun observeAllDownloads()
+                        fun insertHistory()
+                        fun deleteById()
+                    }
+                    """.trimIndent()
+                )
+            }
+            val meta = ProjectMetadata(
+                id = "g1",
+                name = "VDPlayer",
+                directoryPath = gradleProj.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 100L,
+                fileCount = 3,
+                entryFile = "app/src/main/java/App.kt",
+                packageId = ""
+            )
+            val uiRes = KotlinUiAstCompilerEngine.compileProject(
+                gradleProj,
+                meta,
+                BuildConfigSpec(appName = "VDPlayer", packageId = "", versionName = "", versionCode = 0)
+            )
+            assertEquals("com.tkofficial.vdplayer.pro", uiRes.effectivePackageId)
+            assertEquals("3.4.0", uiRes.effectiveVersionName)
+            assertEquals(9, uiRes.effectiveVersionCode)
+            assertFalse("Expected ${'$'}{...} expression noise stripped", uiRes.nodes.any { it.text.contains("\${") })
+            assertTrue(uiRes.nodes.any { it.kind == "button" && it.text == "Play Video" })
+            assertFalse("Expected DAO CRUD methods filtered from symbols", uiRes.declaredSymbols.contains("observeAllDownloads"))
+            assertTrue(uiRes.declaredSymbols.contains("VideoPlayerScreen"))
+
+            // 3. Next.js static export resolution prefers out/index.html over .next/server
+            val nextDir = File(dir, "next_site").apply { mkdirs() }
+            File(nextDir, ".next/server/app/index.html").apply { parentFile?.mkdirs(); writeText("<html>SSR</html>") }
+            File(nextDir, "out/index.html").apply { parentFile?.mkdirs(); writeText("<html>Static Out</html>") }
+            val nextEntry = WebToApkWrapperEngine.resolveHtmlEntryFile(nextDir, "")
+            assertNotNull(nextEntry)
+            assertEquals("out/index.html", nextEntry!!.relativeTo(nextDir).path.replace(File.separatorChar, '/'))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

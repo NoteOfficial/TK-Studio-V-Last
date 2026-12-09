@@ -174,6 +174,8 @@ data class StudioUiState(
     val lastExportedReportPath: String? = null,
     val completedBuildRecord: BuildRecord? = null,
     val completedBuildSavedPath: String? = null,
+    val isDownloadingBuiltApk: Boolean = false,
+    val completedBuildDownloadError: String? = null,
     val autoRepairProposal: BuildRepairProposal? = null,
     val isRunningAutoRepair: Boolean = false,
     val incrementalCacheCount: Int = 0,
@@ -1285,7 +1287,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Build Center + Incremental Cache (#17, #18, #22) ---
     fun dismissCompletedBuildDialog() {
-        _uiState.update { it.copy(completedBuildRecord = null, completedBuildSavedPath = null) }
+        _uiState.update {
+            it.copy(
+                completedBuildRecord = null,
+                completedBuildSavedPath = null,
+                isDownloadingBuiltApk = false,
+                completedBuildDownloadError = null
+            )
+        }
     }
 
     fun selectBuildProject(projectId: String) {
@@ -1559,6 +1568,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         myApplications = apps,
                         completedBuildRecord = if (record.success && record.outputPath != null) record else null,
                         completedBuildSavedPath = null,
+                        isDownloadingBuiltApk = false,
+                        completedBuildDownloadError = null,
                         autoRepairProposal = repairProposal,
                         incrementalCacheCount = dao.countCacheEntries(),
                         storageUsageBytes = breakdown.projectsBytes,
@@ -1718,6 +1729,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun saveArtifactToUri(sourceFile: File, destUri: Uri) {
         viewModelScope.launch {
+            _uiState.update { st ->
+                if (st.completedBuildRecord?.outputPath == sourceFile.absolutePath) {
+                    st.copy(isDownloadingBuiltApk = true, completedBuildDownloadError = null)
+                } else st
+            }
             showTopBanner("Saving APK", "Writing ${sourceFile.name}...", isProgress = true)
             val res = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1730,7 +1746,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             res.onSuccess {
                 _uiState.update { st ->
                     if (st.completedBuildRecord?.outputPath == sourceFile.absolutePath) {
-                        st.copy(completedBuildSavedPath = "Device Storage (${sourceFile.name})")
+                        st.copy(
+                            completedBuildSavedPath = "Device Storage (${sourceFile.name})",
+                            isDownloadingBuiltApk = false,
+                            completedBuildDownloadError = null
+                        )
                     } else st
                 }
                 showMessage("Saved ${sourceFile.name} to device storage", title = "Download Complete")
@@ -1740,8 +1760,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     message = "Saved ${sourceFile.name} to device storage.",
                     deepLinkRoute = "build"
                 )
-            }.onFailure {
-                showMessage("Save failed: ${it.message}", isError = true, title = "Download Failed")
+            }.onFailure { err ->
+                _uiState.update { st ->
+                    if (st.completedBuildRecord?.outputPath == sourceFile.absolutePath) {
+                        st.copy(
+                            isDownloadingBuiltApk = false,
+                            completedBuildDownloadError = err.message ?: "Save failed"
+                        )
+                    } else st
+                }
+                showMessage("Save failed: ${err.message}", isError = true, title = "Download Failed")
             }
         }
     }
@@ -1751,6 +1779,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         onNeedsSafFallback: (() -> Unit)? = null
     ) {
         viewModelScope.launch {
+            _uiState.update { st ->
+                if (st.completedBuildRecord?.outputPath == sourceFile.absolutePath) {
+                    st.copy(isDownloadingBuiltApk = true, completedBuildDownloadError = null)
+                } else st
+            }
             showTopBanner("Downloading APK", "Saving ${sourceFile.name} to Downloads...", isProgress = true)
             if (settings.value.notifyBuildComplete) {
                 notificationManager.postProgressNotification(
@@ -1764,7 +1797,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 .onSuccess { (savedLabel, _) ->
                     _uiState.update { st ->
                         if (st.completedBuildRecord?.outputPath == sourceFile.absolutePath) {
-                            st.copy(completedBuildSavedPath = savedLabel)
+                            st.copy(
+                                completedBuildSavedPath = savedLabel,
+                                isDownloadingBuiltApk = false,
+                                completedBuildDownloadError = null
+                            )
                         } else st
                     }
                     showMessage("Saved to $savedLabel", title = "Download Complete")
@@ -1778,7 +1815,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 .onFailure { err ->
-                    if (err.message == "SAF_REQUIRED" && onNeedsSafFallback != null) {
+                    _uiState.update { st ->
+                        if (st.completedBuildRecord?.outputPath == sourceFile.absolutePath) {
+                            st.copy(
+                                isDownloadingBuiltApk = false,
+                                completedBuildDownloadError = if (onNeedsSafFallback != null) null else (err.message ?: "Unable to save to Downloads")
+                            )
+                        } else st
+                    }
+                    if (onNeedsSafFallback != null) {
                         dismissTopBanner()
                         onNeedsSafFallback()
                     } else {

@@ -72,22 +72,29 @@ object KotlinUiAstCompilerEngine {
         val relFiles = allFiles.map { it.relativeTo(projectDir).path.replace(File.separatorChar, '/') }
         val stringMap = parseStringsXmlMap(allFiles)
         val manifestInfo = parseProjectManifest(allFiles, stringMap)
+        val gradleMeta = parseGradleProjectMetadata(allFiles)
 
-        val effectivePkg = config.packageId.ifBlank {
-            manifestInfo.packageName?.takeIf { it.contains('.') } ?: project.packageId.ifBlank {
-                "com.tkofficial." + project.name.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" }
-            }
-        }
+        val effectivePkg = config.packageId.takeIf { it.isNotBlank() && it != "com.example" }
+            ?: manifestInfo.packageName?.takeIf { it.contains('.') && it != "com.example" }
+            ?: gradleMeta.packageId?.takeIf { it.contains('.') && it != "com.example" }
+            ?: project.packageId.takeIf { it.isNotBlank() && it != "com.example" }
+            ?: ("com.tkofficial." + project.name.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" })
         val effectiveAppName = config.appName.ifBlank {
             manifestInfo.appLabel ?: project.name
         }
-        val effectiveVerName = config.versionName.ifBlank { manifestInfo.versionName ?: "1.0.0" }
-        val effectiveVerCode = if (config.versionCode > 0) config.versionCode else (manifestInfo.versionCode ?: 1)
+        val effectiveVerName = config.versionName.ifBlank {
+            manifestInfo.versionName ?: gradleMeta.versionName ?: "1.0.0"
+        }
+        val effectiveVerCode = if (config.versionCode > 0) {
+            config.versionCode
+        } else {
+            manifestInfo.versionCode ?: gradleMeta.versionCode ?: 1
+        }
 
         val permissions = linkedSetOf<String>()
         permissions.addAll(manifestInfo.permissions)
 
-        val symbols = linkedSetOf<String>()
+        val rawSymbols = linkedSetOf<String>()
         val syntaxErrors = mutableListOf<String>()
         val nodes = mutableListOf<NativeUiNode>()
         var extractedAccent = "#4169FF"
@@ -97,7 +104,7 @@ object KotlinUiAstCompilerEngine {
             val rel = file.relativeTo(projectDir).path.replace(File.separatorChar, '/')
             val text = runCatching { file.readText() }.getOrDefault("")
             val analysis = KotlinSourceAnalyzerEngine.analyzeSource(rel, text)
-            symbols.addAll(analysis.declaredSymbols)
+            rawSymbols.addAll(analysis.declaredSymbols)
             analysis.diagnostics.filter { it.severity == "ERROR" }.forEach { d ->
                 syntaxErrors.add("$rel:${d.line}: ${d.message}")
             }
@@ -137,6 +144,8 @@ object KotlinUiAstCompilerEngine {
             }
         }
 
+        val symbols = filterMeaningfulSymbols(rawSymbols)
+
         // Fallback structured UI for Blank / non-UI workspaces so EVERY built APK launches cleanly with real content
         if (nodes.isEmpty()) {
             nodes.add(NativeUiNode("section", effectiveAppName))
@@ -149,7 +158,7 @@ object KotlinUiAstCompilerEngine {
                 ?: "Packaged ${allFiles.size} workspace file(s) with TK Studio APK Engine."
             nodes.add(NativeUiNode("text", previewExcerpt))
             if (symbols.isNotEmpty()) {
-                nodes.add(NativeUiNode("text", "Declared symbols: ${symbols.take(8).joinToString(", ")}"))
+                nodes.add(NativeUiNode("text", "Key Components: ${symbols.take(8).joinToString(", ")}"))
             }
             nodes.add(NativeUiNode("input", "Workspace input / command"))
             nodes.add(NativeUiNode("button", "Run Workspace Action", "Executed in $effectiveAppName"))
@@ -267,11 +276,10 @@ object KotlinUiAstCompilerEngine {
                 ?: toastRegex.find(bodySnippet)?.groupValues?.get(1)
                 ?: toastMsgs.firstOrNull().orEmpty()
             val lbl = trailingLabel ?: argTextAttr ?: if (toastRegex.containsMatchIn(argsSnippet)) null else Regex("""["']([^"']+)["']""").find(argsSnippet)?.groupValues?.get(1)
-            if (!lbl.isNullOrBlank()) {
-                val resolved = resolveStringRef(lbl, strings)
-                if (buttonLabelsSeen.add(resolved)) {
-                    out.add(NativeUiNode("button", resolved, toastInClick))
-                }
+            val resolved = lbl?.let { sanitizeUiText(resolveStringRef(it, strings)) }
+            if (!resolved.isNullOrBlank() && buttonLabelsSeen.add(resolved)) {
+                val safeToast = sanitizeUiText(toastInClick).orEmpty()
+                out.add(NativeUiNode("button", resolved, safeToast))
             }
         }
 
@@ -279,8 +287,8 @@ object KotlinUiAstCompilerEngine {
         val inputStartRegex = Regex("""\b(?:OutlinedTextField|TextField|BasicTextField)\s*\(""")
         inputStartRegex.findAll(source).forEach { match ->
             val argsSnippet = readBalanced(source, match.range.last, '(', ')')?.first.orEmpty()
-            val lbl = labelTextAttrRegex.find(argsSnippet)?.groupValues?.get(1) ?: "Input ($relPath)"
-            val resolved = resolveStringRef(lbl, strings)
+            val lbl = labelTextAttrRegex.find(argsSnippet)?.groupValues?.get(1) ?: "Input"
+            val resolved = sanitizeUiText(resolveStringRef(lbl, strings)) ?: "Input"
             buttonLabelsSeen.add(resolved) // avoid duplicating label = { Text("...") } as standalone text
             out.add(NativeUiNode("input", resolved))
         }
@@ -288,8 +296,8 @@ object KotlinUiAstCompilerEngine {
         // Extract Text nodes (promoting first text to heading if not already a button label)
         var headingAdded = false
         textCallRegex.findAll(source).forEach { m ->
-            val txt = resolveStringRef(m.groupValues[1], strings)
-            if (txt !in buttonLabelsSeen && txt.isNotBlank()) {
+            val txt = sanitizeUiText(resolveStringRef(m.groupValues[1], strings))
+            if (txt != null && txt !in buttonLabelsSeen) {
                 if (!headingAdded) {
                     out.add(0, NativeUiNode("heading", txt))
                     headingAdded = true
@@ -300,8 +308,8 @@ object KotlinUiAstCompilerEngine {
         }
 
         setTextRegex.findAll(source).forEach { m ->
-            val txt = resolveStringRef(m.groupValues[1], strings)
-            if (txt.isNotBlank()) {
+            val txt = sanitizeUiText(resolveStringRef(m.groupValues[1], strings))
+            if (txt != null) {
                 if (!headingAdded) {
                     out.add(0, NativeUiNode("heading", txt))
                     headingAdded = true
@@ -432,6 +440,77 @@ object KotlinUiAstCompilerEngine {
             }
         }
         return null
+    }
+
+    private data class ParsedGradleMetadata(
+        val packageId: String? = null,
+        val versionName: String? = null,
+        val versionCode: Int? = null
+    )
+
+    private fun parseGradleProjectMetadata(allFiles: List<File>): ParsedGradleMetadata {
+        val gradleFiles = allFiles.filter {
+            it.name.equals("build.gradle.kts", true) || it.name.equals("build.gradle", true)
+        }.sortedBy { if (it.absolutePath.contains("/app/")) 0 else 1 }
+
+        var pkg: String? = null
+        var verName: String? = null
+        var verCode: Int? = null
+        gradleFiles.forEach { file ->
+            val text = runCatching { file.readText() }.getOrNull().orEmpty()
+            if (pkg == null) {
+                pkg = Regex("""applicationId\s*=?\s*["']([A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+)["']""")
+                    .find(text)?.groupValues?.getOrNull(1)
+                    ?: Regex("""namespace\s*=?\s*["']([A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+)["']""")
+                        .find(text)?.groupValues?.getOrNull(1)
+            }
+            if (verName == null) {
+                verName = Regex("""versionName\s*=?\s*["']([^"']+)["']""")
+                    .find(text)?.groupValues?.getOrNull(1)
+            }
+            if (verCode == null) {
+                verCode = Regex("""versionCode\s*=?\s*(\d+)""")
+                    .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            }
+        }
+        return ParsedGradleMetadata(pkg, verName, verCode)
+    }
+
+    private fun sanitizeUiText(raw: String): String? {
+        var text = raw.trim()
+        if (text.isEmpty()) return null
+        if (text.contains("\${") || text.contains("androidx.") || text.contains("java.lang.")) return null
+        text = text.replace(Regex("""\$[A-Za-z_][A-Za-z0-9_]*"""), "").replace(Regex("""\s{2,}"""), " ").trim()
+        if (text.length < 2) return null
+        if (text.all { !it.isLetterOrDigit() }) return null
+        return text
+    }
+
+    private fun filterMeaningfulSymbols(rawSymbols: Collection<String>): List<String> {
+        val noisyPrefixes = listOf(
+            "get", "set", "insert", "update", "delete", "remove", "observe", "find",
+            "query", "migrate", "create", "build", "decode", "encode", "parse", "format",
+            "hash", "compute", "has", "is", "can", "should", "onBind", "onCreateViewHolder"
+        )
+        val cleaned = rawSymbols
+            .asSequence()
+            .filter { s ->
+                s.length >= 3 &&
+                    noisyPrefixes.none { p -> s.startsWith(p) && s != p } &&
+                    s !in setOf("Companion", "Factory", "Builder", "Keys", "Holder", "ViewHolder", "Adapter", "equals", "hashCode", "toString")
+            }
+            .sortedBy { s ->
+                when {
+                    s.endsWith("Activity") || s.endsWith("Screen") || s.endsWith("Fragment") -> 0
+                    s.endsWith("ViewModel") || s.endsWith("Service") || s.endsWith("Engine") -> 1
+                    s.firstOrNull()?.isUpperCase() == true -> 2
+                    else -> 3
+                }
+            }
+            .distinct()
+            .take(36)
+            .toList()
+        return cleaned
     }
 
     private fun resolveStringRef(raw: String, strings: Map<String, String>): String {

@@ -228,8 +228,9 @@ class AuditVerificationTest {
             val secret = File(outside, "secret.txt").apply { writeText("TOP_SECRET") }
 
             assertEquals("text/css", LivePreviewSecurityCore.resolveMimeType("style.css"))
-            assertEquals("application/javascript", LivePreviewSecurityCore.resolveMimeType("bundle.mjs"))
+            assertEquals("text/javascript", LivePreviewSecurityCore.resolveMimeType("bundle.mjs"))
             assertEquals("image/svg+xml", LivePreviewSecurityCore.resolveMimeType("logo.svg"))
+            assertEquals("application/wasm", LivePreviewSecurityCore.resolveMimeType("engine.wasm"))
 
             // Navigation confinement rules
             assertFalse(LivePreviewSecurityCore.isAllowedNavigationUrl("file:///etc/passwd", safeMode = false))
@@ -238,7 +239,15 @@ class AuditVerificationTest {
             assertFalse(LivePreviewSecurityCore.isAllowedNavigationUrl("https://evil.example.com", safeMode = true))
             assertTrue(LivePreviewSecurityCore.isAllowedNavigationUrl("${LivePreviewSecurityCore.PREVIEW_ORIGIN}/index.html", safeMode = true))
 
-            // File path confinement rules
+            // File path confinement rules & Next.js out/ fallback resolution
+            val nextChunk = File(root, "out/_next/static/chunks/app.js").apply {
+                parentFile?.mkdirs()
+                writeText("console.log('next chunk');")
+            }
+            val resolvedNext = LivePreviewSecurityCore.resolveConfinedPreviewFile(www, root, "/_next/static/chunks/app.js")
+            assertNotNull(resolvedNext)
+            assertEquals(nextChunk.canonicalPath, resolvedNext?.canonicalPath)
+
             val resolved = LivePreviewSecurityCore.resolveConfinedPreviewFile(www, root, "/style.css?v=123")
             assertNotNull(resolved)
             assertEquals(css.canonicalPath, resolved?.canonicalPath)

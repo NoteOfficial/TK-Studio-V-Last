@@ -262,6 +262,7 @@ class ProjectWorkspaceRepository(private val context: Context) {
 
             val detectedType = detectProjectType(targetDir)
             val entryFile = findPrimaryEntryFile(targetDir, detectedType)
+            val detectedPkg = detectPackageId(targetDir, baseName)
             val stats = computeDirStats(targetDir)
             val now = System.currentTimeMillis()
             val meta = ProjectMetadata(
@@ -273,7 +274,8 @@ class ProjectWorkspaceRepository(private val context: Context) {
                 updatedAt = now,
                 sizeBytes = stats.first,
                 fileCount = stats.second,
-                entryFile = entryFile
+                entryFile = entryFile,
+                packageId = detectedPkg
             )
             val all = readIndexList().toMutableList().apply { add(0, meta) }
             saveIndexList(all)
@@ -294,19 +296,22 @@ class ProjectWorkspaceRepository(private val context: Context) {
     suspend fun registerClonedWorkspaceDir(dir: File, name: String): ProjectMetadata = withContext(Dispatchers.IO) {
         val detectedType = detectProjectType(dir)
         val entryFile = findPrimaryEntryFile(dir, detectedType)
+        val cleanName = name.trim().ifEmpty { dir.name }
+        val detectedPkg = detectPackageId(dir, cleanName)
         val stats = computeDirStats(dir)
         val now = System.currentTimeMillis()
         val id = UUID.randomUUID().toString().take(8)
         val meta = ProjectMetadata(
             id = id,
-            name = name.trim().ifEmpty { dir.name },
+            name = cleanName,
             directoryPath = dir.absolutePath,
             type = detectedType,
             createdAt = now,
             updatedAt = now,
             sizeBytes = stats.first,
             fileCount = stats.second,
-            entryFile = entryFile
+            entryFile = entryFile,
+            packageId = detectedPkg
         )
         val all = readIndexList().toMutableList().apply { add(0, meta) }
         saveIndexList(all)
@@ -714,12 +719,61 @@ class ProjectWorkspaceRepository(private val context: Context) {
         return size to count
     }
 
+    private fun detectPackageId(dir: File, fallbackName: String): String {
+        val gradleCandidates = listOf(
+            File(dir, "app/build.gradle.kts"),
+            File(dir, "app/build.gradle"),
+            File(dir, "build.gradle.kts"),
+            File(dir, "build.gradle")
+        )
+        for (gf in gradleCandidates) {
+            if (!gf.isFile) continue
+            val txt = runCatching { gf.readText() }.getOrNull().orEmpty()
+            val appId = Regex("""applicationId\s*=?\s*["']([A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+)["']""")
+                .find(txt)?.groupValues?.getOrNull(1)
+            if (!appId.isNullOrBlank()) return appId
+            val ns = Regex("""namespace\s*=?\s*["']([A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+)["']""")
+                .find(txt)?.groupValues?.getOrNull(1)
+            if (!ns.isNullOrBlank()) return ns
+        }
+        val manifest = listOf(
+            File(dir, "app/src/main/AndroidManifest.xml"),
+            File(dir, "AndroidManifest.xml")
+        ).firstOrNull { it.isFile }
+        if (manifest != null) {
+            val xml = runCatching { manifest.readText() }.getOrNull().orEmpty()
+            val pkg = Regex("""package\s*=\s*["']([A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+)["']""")
+                .find(xml)?.groupValues?.getOrNull(1)
+            if (!pkg.isNullOrBlank()) return pkg
+        }
+        val appConfig = File(dir, "app.config.json")
+        if (appConfig.isFile) {
+            val pkg = runCatching { JSONObject(appConfig.readText()).optString("packageId") }.getOrNull()
+            if (!pkg.isNullOrBlank() && pkg.contains('.')) return pkg
+        }
+        val slug = fallbackName.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" }
+        return "com.tkofficial.$slug"
+    }
+
     private fun detectProjectType(dir: File): ProjectType {
         val files = dir.walkTopDown()
-            .filter { it.isFile && !it.absolutePath.contains("${File.separator}.tkstudio_git") && !it.absolutePath.contains("${File.separator}node_modules") }
+            .filter {
+                it.isFile &&
+                    !it.absolutePath.contains("${File.separator}.tkstudio_git") &&
+                    !it.absolutePath.contains("${File.separator}node_modules") &&
+                    !it.absolutePath.contains("${File.separator}.git")
+            }
             .toList()
         val hasAppConfig = files.any { it.name.equals("app.config.json", true) }
         val hasHtml = files.any { it.extension.equals("html", true) || it.extension.equals("htm", true) }
+        val hasModernWeb = files.any {
+            it.name.equals("package.json", true) ||
+                it.name.startsWith("next.config.", true) ||
+                it.name.startsWith("vite.config.", true) ||
+                it.name.startsWith("svelte.config.", true) ||
+                it.name.startsWith("nuxt.config.", true) ||
+                it.extension.lowercase() in setOf("tsx", "jsx", "vue", "svelte", "css")
+        }
         val hasNative = files.any {
             it.name == "AndroidManifest.xml" ||
                 it.extension.equals("kt", true) ||
@@ -730,7 +784,7 @@ class ProjectWorkspaceRepository(private val context: Context) {
         return when {
             hasAppConfig && hasHtml -> ProjectType.WEB_TO_APK
             hasNative -> ProjectType.ANDROID_KOTLIN
-            hasHtml -> ProjectType.WEB_APP
+            hasHtml || hasModernWeb -> ProjectType.WEB_APP
             else -> ProjectType.BLANK
         }
     }
@@ -740,7 +794,19 @@ class ProjectWorkspaceRepository(private val context: Context) {
             ProjectType.WEB_TO_APK -> WebToApkWrapperEngine.resolveHtmlEntryFile(dir, "www/index.html")
                 ?.relativeTo(dir)?.path?.replace(File.separatorChar, '/') ?: "www/index.html"
             ProjectType.WEB_APP -> WebToApkWrapperEngine.resolveHtmlEntryFile(dir, "index.html")
-                ?.relativeTo(dir)?.path?.replace(File.separatorChar, '/') ?: "index.html"
+                ?.relativeTo(dir)?.path?.replace(File.separatorChar, '/')
+                ?: listOf(
+                    "src/app/page.tsx",
+                    "app/page.tsx",
+                    "src/pages/index.tsx",
+                    "pages/index.tsx",
+                    "src/App.tsx",
+                    "src/App.jsx",
+                    "src/main.tsx",
+                    "package.json",
+                    "index.html"
+                ).firstOrNull { File(dir, it).exists() }
+                ?: "index.html"
             ProjectType.ANDROID_KOTLIN -> "app/src/main/java/MainActivity.kt"
             ProjectType.BLANK -> "README.md"
         }

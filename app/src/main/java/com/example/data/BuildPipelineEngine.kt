@@ -774,15 +774,28 @@ class BuildPipelineEngine(private val context: Context) {
                                 checked++
                             }
                             "json" -> {
+                                val fileNameLower = f.name.lowercase()
+                                val isToolingJsonc = fileNameLower.startsWith("tsconfig") ||
+                                    fileNameLower.startsWith("jsconfig") ||
+                                    fileNameLower.startsWith(".eslintrc") ||
+                                    fileNameLower == "package-lock.json"
+                                val rawText = f.readText()
+                                val stripped = if (isToolingJsonc) {
+                                    rawText.replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+                                        .replace(Regex("(?m)^\\s*//.*$"), "")
+                                } else rawText
                                 val parsed = runCatching {
-                                    org.json.JSONTokener(f.readText()).nextValue()
+                                    org.json.JSONTokener(stripped).nextValue()
                                 }
                                 parsed.onFailure { err ->
-                                    if (profile.strictValidation) {
+                                    val isCriticalManifestJson = fileNameLower == "app.config.json" ||
+                                        fileNameLower == "manifest.json" ||
+                                        fileNameLower.startsWith("tk_")
+                                    if (profile.strictValidation && isCriticalManifestJson && !isToolingJsonc) {
                                         throw BuildFailureException("ERR_JSON_SYNTAX", "Source Syntax Check", rel, "Invalid JSON in $rel: ${err.message}")
                                     } else {
                                         warnings.add("$rel: ${err.message}")
-                                        log("[WARN] Non-strict JSON note in $rel: ${err.message}")
+                                        log("[WARN] Non-fatal JSON note in $rel: ${err.message}")
                                     }
                                 }
                                 checked++
@@ -1028,8 +1041,7 @@ class BuildPipelineEngine(private val context: Context) {
                     if (!alignRep.isFullyAligned) {
                         throw BuildFailureException("ERR_UNALIGNED_APK", "APK Verification", outFile.name, "Unaligned STORED entries: ${alignRep.unalignedEntries}")
                     }
-                    val tail = outFile.readBytes().let { b -> String(b, maxOf(0, b.size - 1024), minOf(1024, b.size), Charsets.US_ASCII) }
-                    if (!tail.contains("APK Sig Block 42")) {
+                    if (!ApkSignerEngine.hasV2SignatureBlock(outFile)) {
                         throw BuildFailureException("ERR_MISSING_V2_SIG", "APK Verification", outFile.name, "Missing APK Signature Scheme v2 block.")
                     }
                     val hash = sha256File(outFile)

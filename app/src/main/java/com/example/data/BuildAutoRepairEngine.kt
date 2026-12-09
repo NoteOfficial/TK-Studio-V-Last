@@ -50,12 +50,28 @@ object BuildAutoRepairEngine {
         failedRecord: BuildRecord?,
         errorMessage: String? = null
     ): BuildRepairProposal {
-        val plans = inspectPlannedRepairs(project, config)
         val errCode = failedRecord?.errorCode ?: "BUILD_DIAGNOSIS"
         val errSummary = errorMessage?.takeIf { it.isNotBlank() }
             ?: failedRecord?.logLines?.lastOrNull { it.contains("[FAILED", ignoreCase = true) }
             ?: failedRecord?.failedStage?.let { "Failed at $it" }
             ?: "Build pipeline reported errors."
+
+        val plans = inspectPlannedRepairs(project, config, errCode).toMutableList()
+        if (errCode in setOf("ERR_MISSING_V2_SIG", "ERR_UNALIGNED_APK", "ERR_SIGNING_FAILED") && plans.isEmpty()) {
+            plans.add(
+                PlannedIssue(
+                    issue = BuildRepairIssue(
+                        id = "cfg:signing_retry",
+                        errorCode = errCode,
+                        filePath = "build.config",
+                        line = null,
+                        problem = "APK signing or ZipAlign integrity check failed ($errCode)",
+                        fixSummary = "Reset signing key selection to verified Debug key & enable v2 signing"
+                    ),
+                    action = RepairAction.FixConfig { c -> c.copy(signingAlias = "") }
+                )
+            )
+        }
 
         return BuildRepairProposal(
             projectId = project.id,
@@ -73,7 +89,22 @@ object BuildAutoRepairEngine {
     ): AutoRepairApplyResult {
         val dir = File(project.directoryPath)
         val selectedIds = proposal.issues.filter { it.selected }.map { it.id }.toSet()
-        val allPlans = inspectPlannedRepairs(project, config)
+        val allPlans = inspectPlannedRepairs(project, config, proposal.buildErrorCode).toMutableList()
+        if ("cfg:signing_retry" in selectedIds && allPlans.none { it.issue.id == "cfg:signing_retry" }) {
+            allPlans.add(
+                PlannedIssue(
+                    issue = BuildRepairIssue(
+                        id = "cfg:signing_retry",
+                        errorCode = proposal.buildErrorCode,
+                        filePath = "build.config",
+                        line = null,
+                        problem = "APK signing retry",
+                        fixSummary = "Reset signing key selection to verified Debug key"
+                    ),
+                    action = RepairAction.FixConfig { c -> c.copy(signingAlias = "") }
+                )
+            )
+        }
         val selectedPlans = allPlans.filter { it.issue.id in selectedIds }
 
         var backupDir: File? = null
@@ -206,7 +237,26 @@ object BuildAutoRepairEngine {
         )
     }
 
-    private fun inspectPlannedRepairs(project: ProjectMetadata, config: BuildConfigSpec): List<PlannedIssue> {
+    private fun inspectPlannedRepairs(
+        project: ProjectMetadata,
+        config: BuildConfigSpec,
+        buildErrorCode: String = "BUILD_DIAGNOSIS"
+    ): List<PlannedIssue> {
+        if (buildErrorCode in setOf("ERR_MISSING_V2_SIG", "ERR_UNALIGNED_APK", "ERR_SIGNING_FAILED")) {
+            return listOf(
+                PlannedIssue(
+                    issue = BuildRepairIssue(
+                        id = "cfg:signing_retry",
+                        errorCode = buildErrorCode,
+                        filePath = "build.config",
+                        line = null,
+                        problem = "APK signing or ZipAlign integrity check failed ($buildErrorCode)",
+                        fixSummary = "Reset signing key selection to verified Debug key & enable v2 signing"
+                    ),
+                    action = RepairAction.FixConfig { c -> c.copy(signingAlias = "") }
+                )
+            )
+        }
         val dir = File(project.directoryPath)
         val plans = mutableListOf<PlannedIssue>()
 
@@ -366,8 +416,14 @@ object BuildAutoRepairEngine {
                     if (ktIssue != null) plans.add(ktIssue)
                 }
                 "json" -> {
-                    val jsonIssue = diagnoseJson(rel, text)
-                    if (jsonIssue != null) plans.add(jsonIssue)
+                    val lower = rel.lowercase()
+                    val isJsoncConfig = lower.endsWith("tsconfig.json") ||
+                        lower.endsWith("jsconfig.json") ||
+                        lower.contains(".eslintrc")
+                    if (!isJsoncConfig) {
+                        val jsonIssue = diagnoseJson(rel, text)
+                        if (jsonIssue != null) plans.add(jsonIssue)
+                    }
                 }
                 "html", "htm" -> {
                     if (!text.contains("<", ignoreCase = true)) {
@@ -407,12 +463,11 @@ object BuildAutoRepairEngine {
         val hasXxe = content.contains("<!DOCTYPE", ignoreCase = true) || content.contains("<!ENTITY", ignoreCase = true)
         val xmlParseError = parseXmlError(content)
         val isManifest = relPath.endsWith("AndroidManifest.xml", ignoreCase = true)
-        val hasCleartextTrue = isManifest && content.contains("""android:usesCleartextTraffic="true"""")
         val needsExportedPatch = isManifest &&
             Regex("""<(activity|service|receiver)(?![^>]*android:exported)[^>]*>[\s\S]*?<intent-filter>""")
                 .containsMatchIn(content)
 
-        if (!hasXxe && xmlParseError == null && !hasCleartextTrue && !needsExportedPatch) {
+        if (!hasXxe && xmlParseError == null && !needsExportedPatch) {
             return null
         }
 
@@ -423,14 +478,12 @@ object BuildAutoRepairEngine {
         val problem = when {
             hasXxe -> "Unsafe <!DOCTYPE>/<!ENTITY> declaration"
             xmlParseError != null -> "XML syntax error: ${xmlParseError.second}"
-            needsExportedPatch -> "Missing android:exported attribute on intent-filter component"
-            else -> "Cleartext HTTP traffic enabled in AndroidManifest.xml"
+            else -> "Missing android:exported attribute on intent-filter component"
         }
         val fixDesc = buildList {
             if (hasXxe) add("Remove unsafe DOCTYPE/ENTITY")
             if (xmlParseError != null) add("Escape stray '&' and balance unclosed XML tags")
             if (needsExportedPatch) add("Add android:exported to intent-filter components")
-            if (hasCleartextTrue) add("Disable android:usesCleartextTraffic")
         }.joinToString("; ")
 
         return PlannedIssue(
@@ -507,7 +560,6 @@ object BuildAutoRepairEngine {
         }
 
         if (isManifest) {
-            text = text.replace("""android:usesCleartextTraffic="true"""", """android:usesCleartextTraffic="false"""")
             if (Regex("""<(activity|service|receiver)(?![^>]*android:exported)[^>]*>[\s\S]*?<intent-filter>""").containsMatchIn(text)) {
                 text = text.replace(
                     Regex("""(<(activity|service|receiver))((?![^>]*android:exported)[^>]*>)([\s\S]*?<intent-filter>[\s\S]*?</\2>)""")

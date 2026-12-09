@@ -73,6 +73,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ApkToolRepository
+import com.example.data.LocalStrings
 import com.example.data.db.TkGitBuildHistoryEntity
 import com.example.data.tkgit.TkGitBuildConfig
 import com.example.data.tkgit.TkGitBuildMode
@@ -147,6 +148,7 @@ fun TkGitDashboardScreen(
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
+    val str = LocalStrings.current
     val context = LocalContext.current
     var keystorePasswordInput by remember { mutableStateOf("") }
     var renameApkTarget by remember { mutableStateOf<File?>(null) }
@@ -205,7 +207,7 @@ fun TkGitDashboardScreen(
                 TkGitFolderBadgeIcon()
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "TK Git",
+                        text = str.tkGitLabel,
                         style = MaterialTheme.typography.headlineSmall,
                         color = p.text,
                         maxLines = 1,
@@ -313,7 +315,7 @@ fun TkGitDashboardScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 StudioPrimaryButton(
-                                    text = "Import ZIP",
+                                    text = str.importZip,
                                     icon = Icons.Rounded.FolderOpen,
                                     onClick = { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
                                     modifier = Modifier
@@ -321,7 +323,7 @@ fun TkGitDashboardScreen(
                                         .testTag("tk_git_import_zip_button")
                                 )
                                 StudioSecondaryButton(
-                                    text = "Projects (${projects.size})",
+                                    text = "${str.navProject} (${projects.size})",
                                     onClick = { controller.setSection(1) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -353,6 +355,23 @@ fun TkGitDashboardScreen(
                                     text = "Platform Notice: ${report.platformBlockerDetail}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.warning
+                                )
+                            }
+                            val canOfferUiAstSwitch = selectedProject != null &&
+                                !tkGitState.isBuilding &&
+                                !tkGitState.buildConfig.allowOnDeviceUiAstFallback &&
+                                (tkGitState.analysis?.isOnDeviceUiAstSupported == true) &&
+                                (readiness == TkGitOfflineReadiness.MISSING_REQUIRED_COMPONENTS ||
+                                    tkGitState.lastResult?.blockedByPlatformLimit == true)
+                            if (canOfferUiAstSwitch && selectedProject != null) {
+                                Spacer(Modifier.height(10.dp))
+                                StudioSecondaryButton(
+                                    text = "Build On-Device UI-AST APK Instead",
+                                    icon = Icons.Rounded.Build,
+                                    onClick = { controller.enableOnDeviceUiAstAndBuild(selectedProject, keystorePasswordInput) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tk_git_enable_ui_ast_button")
                                 )
                             }
                         }
@@ -470,8 +489,25 @@ fun TkGitDashboardScreen(
                                 )
                             }
 
-                            if (cfg.mode == TkGitBuildMode.ADVANCED) {
+                            if (cfg.mode != TkGitBuildMode.AUTOMATIC) {
                                 Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Allow On-Device UI-AST Packaging", style = MaterialTheme.typography.titleSmall, color = p.text)
+                                        Text("Compiles Kotlin/Java UI screens & Web layouts locally into a signed APK using built-in AXML + DEX runtime.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                                    }
+                                    SoftSwitch(
+                                        checked = cfg.allowOnDeviceUiAstFallback,
+                                        onCheckedChange = { c -> controller.updateBuildConfig { it.copy(allowOnDeviceUiAstFallback = c) } }
+                                    )
+                                }
+                            }
+                            if (cfg.mode == TkGitBuildMode.ADVANCED) {
+                                Spacer(Modifier.height(6.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -486,21 +522,6 @@ fun TkGitDashboardScreen(
                                         onCheckedChange = { c -> controller.updateBuildConfig { it.copy(strictOfflineMode = c) } }
                                     )
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Allow On-Device UI-AST Packaging", style = MaterialTheme.typography.titleSmall, color = p.text)
-                                        Text("Compiles supported Kotlin/Java UI AST & Web layouts using built-in AXML + DEX runtime instead of failing on absent Gradle daemon.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                                    }
-                                    SoftSwitch(
-                                        checked = cfg.allowOnDeviceUiAstFallback,
-                                        onCheckedChange = { c -> controller.updateBuildConfig { it.copy(allowOnDeviceUiAstFallback = c) } }
-                                    )
-                                }
                             }
 
                             Spacer(Modifier.height(14.dp))
@@ -510,7 +531,7 @@ fun TkGitDashboardScreen(
                             ) {
                                 if (!tkGitState.isBuilding) {
                                     StudioPrimaryButton(
-                                        text = "BUILD APK",
+                                        text = str.buildApkLabel.uppercase(),
                                         icon = Icons.Rounded.PlayArrow,
                                         enabled = selectedProject != null,
                                         onClick = {
@@ -705,7 +726,7 @@ fun TkGitDashboardScreen(
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
                                                     SoftChip(
-                                                        label = "Download",
+                                                        label = str.downloadLabel,
                                                         selected = true,
                                                         icon = Icons.Rounded.Download,
                                                         onClick = {
@@ -716,7 +737,7 @@ fun TkGitDashboardScreen(
                                                         }
                                                     )
                                                     SoftChip(
-                                                        label = "Install",
+                                                        label = str.installLabel,
                                                         selected = false,
                                                         icon = Icons.Rounded.InstallMobile,
                                                         onClick = {
@@ -724,7 +745,7 @@ fun TkGitDashboardScreen(
                                                         }
                                                     )
                                                     SoftChip(
-                                                        label = "Share",
+                                                        label = str.shareLabel,
                                                         selected = false,
                                                         icon = Icons.Rounded.Share,
                                                         onClick = {

@@ -250,6 +250,25 @@ object ApkSignerEngine {
         return kp to fp
     }
 
+    /**
+     * Checks whether the APK contains a valid APK Signature Scheme v2 ("APK Sig Block 42")
+     * immediately preceding the ZIP Central Directory (independent of Central Directory size).
+     */
+    fun hasV2SignatureBlock(file: File): Boolean {
+        if (!file.isFile || file.length() < 48L) return false
+        return runCatching {
+            val bytes = file.readBytes()
+            val eocdOffset = ZipAlignEngine.findEocdOffset(bytes)
+            if (eocdOffset <= 0) return@runCatching false
+            val (cdOffset, _) = ZipAlignEngine.readEocdCdInfo(bytes, eocdOffset)
+            if (cdOffset < 24 || cdOffset > bytes.size) return@runCatching false
+            val magicOffset = cdOffset - APK_SIG_BLOCK_MAGIC.size
+            if (magicOffset < 8) return@runCatching false
+            val actualMagic = bytes.copyOfRange(magicOffset, cdOffset)
+            actualMagic.contentEquals(APK_SIG_BLOCK_MAGIC)
+        }.getOrDefault(false)
+    }
+
     // --- APK v2 Signing Block ---
     internal fun appendApkSignatureSchemeV2Block(
         zipBytes: ByteArray,

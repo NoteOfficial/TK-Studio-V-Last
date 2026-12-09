@@ -1,5 +1,6 @@
 package com.example.data.tkgit
 
+import com.example.data.WebToApkWrapperEngine
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.File
@@ -12,7 +13,7 @@ import java.io.StringReader
  */
 object TkGitProjectDetector {
 
-    private val ignoredDirs = setOf(".git", ".tkstudio_git", ".tkstudio_repair_backups", ".gradle", "build", "builds", ".idea", "node_modules")
+    private val ignoredDirs = setOf(".git", ".tkstudio_git", ".tkstudio_repair_backups", ".gradle", "build", "builds", ".idea", "node_modules", ".next")
 
     fun analyzeProjectDirectory(
         projectId: String,
@@ -89,13 +90,14 @@ object TkGitProjectDetector {
         val totalXml = allFiles.count { it.extension.equals("xml", true) }
         val totalAssets = allFiles.count {
             val rel = it.relativeTo(projectDir).path.replace('\\', '/')
-            rel.contains("/assets/") || rel.startsWith("assets/") || rel.startsWith("www/")
+            rel.contains("/assets/") || rel.startsWith("assets/") || rel.startsWith("www/") ||
+                rel.startsWith("out/") || rel.startsWith("dist/") || rel.startsWith("public/")
         }
         val hasNdk = allFiles.any {
             it.name == "CMakeLists.txt" || it.extension.lowercase() in setOf("c", "cpp", "cc", "h", "hpp") || it.name == "Android.mk"
         }
-        val hasHtml = File(projectDir, "index.html").exists() || File(projectDir, "www/index.html").exists() ||
-            allFiles.any { it.extension.equals("html", true) || it.extension.equals("htm", true) }
+        val resolvedHtmlEntry = WebToApkWrapperEngine.resolveHtmlEntryFile(projectDir)
+        val hasHtml = resolvedHtmlEntry != null || allFiles.any { it.extension.equals("html", true) || it.extension.equals("htm", true) }
 
         val mainAppModule = modules.firstOrNull { it.isApplication }?.gradlePath ?: modules.firstOrNull()?.gradlePath
         val usesKts = settingsKts != null || rootBuildKts != null || modules.any { it.usesKotlinDsl }
@@ -104,6 +106,9 @@ object TkGitProjectDetector {
             usesKts && usesGroovy -> "Mixed Kotlin DSL + Groovy"
             usesKts -> "Kotlin DSL (.kts)"
             usesGroovy -> "Groovy (.gradle)"
+            File(projectDir, "next.config.js").exists() || File(projectDir, "next.config.mjs").exists() || File(projectDir, "next.config.ts").exists() -> "Next.js Web"
+            File(projectDir, "vite.config.ts").exists() || File(projectDir, "vite.config.js").exists() -> "Vite Web"
+            File(projectDir, "package.json").exists() -> "Web / Node Workspace"
             else -> "No Gradle Scripts"
         }
 
@@ -142,7 +147,9 @@ object TkGitProjectDetector {
             mainAppModule = mainAppModule,
             isMultiModule = modules.size > 1,
             hasAndroidManifest = mainManifest != null,
-            manifestPackageId = parsedManifest?.packageId ?: modules.firstOrNull { it.isApplication }?.namespaceOrAppId,
+            manifestPackageId = parsedManifest?.packageId
+                ?: modules.firstOrNull { it.isApplication }?.namespaceOrAppId
+                ?: modules.firstOrNull { !it.namespaceOrAppId.isNullOrBlank() }?.namespaceOrAppId,
             manifestPermissions = parsedManifest?.permissions ?: emptyList(),
             totalKotlinFiles = totalKt,
             totalJavaFiles = totalJava,

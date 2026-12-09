@@ -91,6 +91,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.LocalStrings
 import com.example.data.LocalizationEngine
 import com.example.data.StudioLanguage
 import com.example.ui.components.GlassCard
@@ -292,7 +293,10 @@ fun TKStudioAppRoot(
         )
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+    CompositionLocalProvider(
+        LocalLayoutDirection provides layoutDirection,
+        LocalStrings provides strings
+    ) {
         TKStudioTheme(
             themeId = settings.themeId,
             brightnessMode = settings.brightnessMode,
@@ -874,6 +878,8 @@ fun TKStudioAppRoot(
                     BuildCompletedDialog(
                         record = builtRec,
                         savedPublicPath = uiState.completedBuildSavedPath,
+                        isDownloading = uiState.isDownloadingBuiltApk,
+                        downloadError = uiState.completedBuildDownloadError,
                         apkRepo = viewModel.apkRepo,
                         onSaveAs = { file ->
                             pendingSaveApkFile = file

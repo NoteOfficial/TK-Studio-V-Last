@@ -369,6 +369,18 @@ class TkGitController(
         TkGitBuildService.stop(app)
     }
 
+    fun enableOnDeviceUiAstAndBuild(project: ProjectMetadata, keystorePassword: String = "") {
+        _state.update { st ->
+            st.copy(
+                buildConfig = st.buildConfig.copy(
+                    mode = TkGitBuildMode.ADVANCED,
+                    allowOnDeviceUiAstFallback = true
+                )
+            )
+        }
+        requestOrStartBuild(project, keystorePassword)
+    }
+
     fun generateKeystore(
         alias: String,
         commonName: String,

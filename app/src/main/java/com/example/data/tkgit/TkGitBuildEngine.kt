@@ -447,12 +447,15 @@ class TkGitBuildEngine(
                         zos.closeEntry()
                         entryCount++
 
+                        val skipSegments = setOf(".tkstudio_git", ".tkstudio_repair_backups", ".git", ".gradle", "node_modules", "builds", ".next")
                         dir.walkTopDown()
+                            .onEnter { d -> d.name !in skipSegments }
                             .filter { it.isFile && !it.absolutePath.contains("${File.separator}.tkstudio") }
-                            .take(250)
+                            .take(5000)
                             .forEach { file ->
                                 coroutineContext.ensureActive()
                                 val rel = file.relativeTo(dir).path.replace(File.separatorChar, '/')
+                                if (rel == "tk_wrapper_config.json" || rel == "tk_native_ui.json") return@forEach
                                 zos.putNextEntry(ZipEntry("assets/$rel").apply { method = ZipEntry.DEFLATED })
                                 FileInputStream(file).use { it.copyTo(zos) }
                                 zos.closeEntry()

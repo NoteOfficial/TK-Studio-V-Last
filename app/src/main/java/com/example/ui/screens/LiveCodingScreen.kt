@@ -118,21 +118,36 @@ object LivePreviewSecurityCore {
         return when (ext) {
             "html", "htm" -> "text/html"
             "css" -> "text/css"
-            "js", "mjs" -> "application/javascript"
-            "json" -> "application/json"
+            "js", "mjs", "cjs" -> "text/javascript"
+            "json", "map" -> "application/json"
+            "wasm" -> "application/wasm"
             "svg" -> "image/svg+xml"
             "png" -> "image/png"
             "jpg", "jpeg" -> "image/jpeg"
             "webp" -> "image/webp"
+            "avif" -> "image/avif"
             "gif" -> "image/gif"
+            "ico" -> "image/x-icon"
             "woff" -> "font/woff"
             "woff2" -> "font/woff2"
             "ttf" -> "font/ttf"
             "otf" -> "font/otf"
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            "ogg" -> "audio/ogg"
+            "mp4" -> "video/mp4"
+            "webm" -> "video/webm"
             "xml" -> "application/xml"
             "txt", "md" -> "text/plain"
             else -> "application/octet-stream"
         }
+    }
+
+    fun isTextMimeType(mime: String): Boolean {
+        return mime.startsWith("text/") ||
+            mime == "application/json" ||
+            mime == "image/svg+xml" ||
+            mime == "application/xml"
     }
 
     fun isAllowedNavigationUrl(url: String?, safeMode: Boolean): Boolean {
@@ -162,13 +177,20 @@ object LivePreviewSecurityCore {
         if (segments.any { it == ".." || it.isEmpty() }) return null
 
         val prefix = rootCanonical.path + File.separator
-        val fromBase = runCatching { File(baseCanonical, trimmed).canonicalFile }.getOrNull()
-        if (fromBase != null && fromBase.path.startsWith(prefix) && fromBase.exists() && fromBase.isFile) {
-            return fromBase
-        }
-        val fromRoot = runCatching { File(rootCanonical, trimmed).canonicalFile }.getOrNull()
-        if (fromRoot != null && fromRoot.path.startsWith(prefix) && fromRoot.exists() && fromRoot.isFile) {
-            return fromRoot
+        val searchBases = listOf(
+            baseCanonical,
+            rootCanonical,
+            File(rootCanonical, "public"),
+            File(rootCanonical, "out"),
+            File(rootCanonical, "dist"),
+            File(rootCanonical, "www"),
+            File(rootCanonical, "build")
+        )
+        for (base in searchBases) {
+            val candidate = runCatching { File(base, trimmed).canonicalFile }.getOrNull() ?: continue
+            if ((candidate.path.startsWith(prefix) || candidate == rootCanonical) && candidate.exists() && candidate.isFile) {
+                return candidate
+            }
         }
         return null
     }
@@ -178,6 +200,7 @@ private data class LivePreviewSnapshot(
     val projectRoot: File,
     val entryBaseDir: File,
     val entryFileRel: String,
+    val entryContent: String,
     val openTabsByCanonicalPath: Map<String, String>
 )
 
@@ -1038,6 +1061,7 @@ private fun PreviewPane(
                     projectRoot = projectRoot,
                     entryBaseDir = entryBaseDir,
                     entryFileRel = entryFile,
+                    entryContent = entryContent,
                     openTabsByCanonicalPath = tabsMap
                 )
             )
@@ -1047,6 +1071,7 @@ private fun PreviewPane(
                 projectRoot = projectRoot,
                 entryBaseDir = entryBaseDir,
                 entryFileRel = entryFile,
+                entryContent = entryContent,
                 openTabsByCanonicalPath = tabsMap
             )
         )
@@ -1074,8 +1099,16 @@ private fun PreviewPane(
                 modifier = widthMod.testTag("live_webview_preview"),
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
                         settings.javaScriptEnabled = enableJs
                         settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        settings.setSupportZoom(true)
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         disableLegacyFileUrlAccess(settings)
@@ -1113,24 +1146,48 @@ private fun PreviewPane(
                                 if (url.host.equals(LivePreviewSecurityCore.PREVIEW_HOST, ignoreCase = true)) {
                                     val snap = snapshotRef.get()
                                     val reqPath = url.path.orEmpty()
-                                    val resolved = if (reqPath.isBlank() || reqPath == "/") {
-                                        File(snap.projectRoot, snap.entryFileRel).canonicalFile
-                                    } else {
-                                        LivePreviewSecurityCore.resolveConfinedPreviewFile(snap.entryBaseDir, snap.projectRoot, reqPath)
+                                    val headers = mapOf(
+                                        "Access-Control-Allow-Origin" to "*",
+                                        "Cache-Control" to "no-cache"
+                                    )
+                                    if (reqPath.isBlank() || reqPath == "/") {
+                                        return WebResourceResponse(
+                                            "text/html",
+                                            "UTF-8",
+                                            200,
+                                            "OK",
+                                            headers,
+                                            ByteArrayInputStream(snap.entryContent.toByteArray(Charsets.UTF_8))
+                                        )
                                     }
+                                    val resolved = LivePreviewSecurityCore.resolveConfinedPreviewFile(snap.entryBaseDir, snap.projectRoot, reqPath)
                                     if (resolved != null) {
                                         val unsaved = snap.openTabsByCanonicalPath[resolved.canonicalPath]
                                         val mime = LivePreviewSecurityCore.resolveMimeType(resolved.name)
-                                        val encoding = if (mime.startsWith("text/") || mime == "application/javascript" || mime == "application/json" || mime == "image/svg+xml" || mime == "application/xml") "UTF-8" else null
+                                        val encoding = if (LivePreviewSecurityCore.isTextMimeType(mime)) "UTF-8" else null
                                         if (unsaved != null) {
-                                            return WebResourceResponse(mime, "UTF-8", ByteArrayInputStream(unsaved.toByteArray(Charsets.UTF_8)))
+                                            return WebResourceResponse(mime, "UTF-8", 200, "OK", headers, ByteArrayInputStream(unsaved.toByteArray(Charsets.UTF_8)))
                                         }
                                         val stream = runCatching { FileInputStream(resolved) }.getOrNull()
                                         if (stream != null) {
-                                            return WebResourceResponse(mime, encoding, stream)
+                                            return WebResourceResponse(mime, encoding, 200, "OK", headers, stream)
                                         }
                                     }
-                                    return WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                                    // Clean-URL Next.js / SPA fallback for extensionless routes
+                                    if (!reqPath.substringAfterLast('/').contains('.')) {
+                                        val htmlSibling = LivePreviewSecurityCore.resolveConfinedPreviewFile(
+                                            snap.entryBaseDir,
+                                            snap.projectRoot,
+                                            "${reqPath.trimEnd('/')}.html"
+                                        )
+                                        if (htmlSibling != null) {
+                                            val stream = runCatching { FileInputStream(htmlSibling) }.getOrNull()
+                                            if (stream != null) {
+                                                return WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, stream)
+                                            }
+                                        }
+                                    }
+                                    return WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, ByteArrayInputStream(ByteArray(0)))
                                 }
                                 return super.shouldInterceptRequest(view, request)
                             }
@@ -1156,13 +1213,7 @@ private fun PreviewPane(
                         webView.settings.allowFileAccess = false
                         webView.settings.allowContentAccess = false
                         disableLegacyFileUrlAccess(webView.settings)
-                        webView.loadDataWithBaseURL(
-                            "${LivePreviewSecurityCore.PREVIEW_ORIGIN}/",
-                            entryContent,
-                            "text/html",
-                            "UTF-8",
-                            null
-                        )
+                        webView.loadUrl("${LivePreviewSecurityCore.PREVIEW_ORIGIN}/?rev=$revision&safe=$safeMode")
                     }
                 },
                 onRelease = { webView ->

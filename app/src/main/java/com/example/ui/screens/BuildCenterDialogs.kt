@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.data.ApkToolRepository
+import com.example.data.LocalStrings
 import com.example.model.AutoBuildProposal
 import com.example.model.BuildRecord
 import com.example.model.BuildRepairProposal
@@ -388,6 +389,8 @@ private fun rememberApkIconBitmap(apkFile: File): ImageBitmap? {
 fun BuildCompletedDialog(
     record: BuildRecord,
     savedPublicPath: String?,
+    isDownloading: Boolean = false,
+    downloadError: String? = null,
     apkRepo: ApkToolRepository,
     onSaveAs: (File) -> Unit,
     onDownloadToDownloads: (File) -> Unit,
@@ -396,6 +399,7 @@ fun BuildCompletedDialog(
     onDismiss: () -> Unit
 ) {
     val p = StudioTheme.palette
+    val str = LocalStrings.current
     val context = LocalContext.current
     val outFile = record.outputPath?.let { File(it) }?.takeIf { it.exists() } ?: return
     val isApk = outFile.extension.equals("apk", ignoreCase = true)
@@ -494,12 +498,47 @@ fun BuildCompletedDialog(
                 ApkSpecRow("Signing key", record.signingAlias.ifBlank { "TK Studio Debug Key" }, p.textSecondary, p.text)
                 ApkSpecRow("Target SDK", androidSdkDisplayLabel(record.targetSdk), p.textSecondary, p.text)
                 ApkSpecRow("Minimum SDK", androidSdkDisplayLabel(record.minSdk), p.textSecondary, p.text)
-                if (savedPublicPath != null) {
-                    ApkSpecRow("Saved to", savedPublicPath, p.textSecondary, p.success, boldValue = true)
+            }
+
+            if (isDownloading || savedPublicPath != null || downloadError != null) {
+                Spacer(Modifier.height(12.dp))
+                val statusTint = when {
+                    downloadError != null -> p.error
+                    savedPublicPath != null -> p.success
+                    else -> p.cyan
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(statusTint.copy(alpha = 0.14f))
+                        .border(1.dp, statusTint.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = when {
+                            isDownloading -> "Saving ${outFile.name} to device Downloads..."
+                            savedPublicPath != null -> "Saved to $savedPublicPath"
+                            else -> downloadError ?: "Download error"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = statusTint,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (downloadError != null) {
+                        TextButton(
+                            onClick = { onSaveAs(outFile) },
+                            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                        ) {
+                            Text("Save As", color = p.cyan, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             // MT-style Bottom Action Row: DOWNLOAD (left)   VIEW   INSTALL (right)
             Row(
@@ -508,6 +547,7 @@ fun BuildCompletedDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
+                    enabled = !isDownloading,
                     onClick = {
                         if (isApk) onDownloadToDownloads(outFile) else onSaveAs(outFile)
                     },
@@ -516,7 +556,11 @@ fun BuildCompletedDialog(
                         .testTag("dialog_download_apk_button")
                 ) {
                     Text(
-                        text = if (savedPublicPath != null) "DOWNLOADED" else "DOWNLOAD",
+                        text = when {
+                            isDownloading -> "..."
+                            savedPublicPath != null -> str.downloadedLabel.uppercase()
+                            else -> str.downloadLabel.uppercase()
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = if (savedPublicPath != null) p.success else p.cyan
@@ -537,7 +581,7 @@ fun BuildCompletedDialog(
                                 .testTag("dialog_inspect_apk_button")
                         ) {
                             Text(
-                                text = "VIEW",
+                                text = str.inspectLabel.uppercase(),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = p.cyan
@@ -556,7 +600,7 @@ fun BuildCompletedDialog(
                                 .testTag("dialog_install_apk_button")
                         ) {
                             Text(
-                                text = "INSTALL",
+                                text = str.installLabel.uppercase(),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = p.primary
