@@ -463,11 +463,57 @@ class ApkToolRepository(private val context: Context) {
         }
     }
 
+    fun formatSafTreeLabel(treeUri: Uri): String {
+        val seg = treeUri.lastPathSegment.orEmpty()
+        val afterColon = if (':' in seg) seg.substringAfter(':') else seg
+        return afterColon.trim('/').ifBlank { "Device Folder" }
+    }
+
+    private fun saveToPersistedSafTree(
+        sourceFile: File,
+        treeUri: Uri,
+        mimeType: String
+    ): Pair<String, Uri>? {
+        val resolver = context.contentResolver
+        val treeDocId = android.provider.DocumentsContract.getTreeDocumentId(treeUri) ?: return null
+        val parentUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+        val stamp = java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(java.util.Date())
+        val ext = sourceFile.extension.takeIf { it.isNotBlank() }?.let { ".$it" } ?: ""
+        val createdUri = runCatching {
+            android.provider.DocumentsContract.createDocument(resolver, parentUri, mimeType, sourceFile.name)
+                ?: android.provider.DocumentsContract.createDocument(
+                    resolver,
+                    parentUri,
+                    mimeType,
+                    "${sourceFile.nameWithoutExtension}_$stamp$ext"
+                )
+        }.getOrNull() ?: return null
+
+        var bytesCopied = 0L
+        return try {
+            resolver.openOutputStream(createdUri)?.use { out ->
+                FileInputStream(sourceFile).use { input ->
+                    bytesCopied = input.copyTo(out, bufferSize = 32 * 1024)
+                }
+                out.flush()
+            } ?: return null
+            if (bytesCopied <= 0L) {
+                runCatching { android.provider.DocumentsContract.deleteDocument(resolver, createdUri) }
+                null
+            } else {
+                val createdName = queryDisplayName(createdUri) ?: sourceFile.name
+                "${formatSafTreeLabel(treeUri)}/$createdName" to createdUri
+            }
+        } catch (_: Throwable) {
+            runCatching { android.provider.DocumentsContract.deleteDocument(resolver, createdUri) }
+            null
+        }
+    }
+
     /**
-     * Directly downloads/saves a built APK, AAB, or archive into public `Downloads/TK Studio/` using
-     * Android's zero-permission MediaStore Downloads API on Android 10+ (API 29+).
-     * On API 24–28 where scoped MediaStore.Downloads is unavailable, returns a clear
-     * SafFallbackRequired failure so the UI launches Android's SAF CreateDocument picker cleanly.
+     * Directly downloads/saves a built APK, AAB, or archive into the user's granted SAF folder (if any)
+     * or public `Downloads/TK Studio/` using Android's zero-permission MediaStore Downloads API on API 29+.
+     * On API 24–28 without a persisted SAF folder, returns SAF_REQUIRED so the UI launches CreateDocument.
      */
     suspend fun downloadArtifactToPublicDownloads(sourceFile: File): Result<Pair<String, Uri?>> =
         withContext(Dispatchers.IO) {
@@ -475,13 +521,27 @@ class ApkToolRepository(private val context: Context) {
                 require(sourceFile.exists() && sourceFile.isFile && sourceFile.length() > 0L) {
                     "Artifact not found or empty: ${sourceFile.name}"
                 }
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                    throw IllegalStateException("SAF_REQUIRED")
-                }
                 val mimeType = when (sourceFile.extension.lowercase()) {
                     "apk" -> "application/vnd.android.package-archive"
                     "aab" -> "application/octet-stream"
                     else -> "application/zip"
+                }
+
+                // 1. Prefer user-authorized persistent device folder (SAF OpenDocumentTree) when granted
+                val writableTree = runCatching {
+                    context.contentResolver.persistedUriPermissions
+                        .firstOrNull { it.isWritePermission }
+                        ?.uri
+                }.getOrNull()
+                if (writableTree != null) {
+                    val savedSaf = saveToPersistedSafTree(sourceFile, writableTree, mimeType)
+                    if (savedSaf != null) {
+                        return@runCatching savedSaf
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    throw IllegalStateException("SAF_REQUIRED")
                 }
                 val subfolderRel = android.os.Environment.DIRECTORY_DOWNLOADS + "/TK Studio"
                 val rootRel = android.os.Environment.DIRECTORY_DOWNLOADS

@@ -83,6 +83,10 @@ object KotlinSourceAnalyzerEngine {
                     while (i < n) {
                         if (content[i] == '"' && i + 2 < n && content[i + 1] == '"' && content[i + 2] == '"') {
                             i += 3; col += 3
+                            // Consume extra trailing quotes (e.g. """value"""" in Kotlin raw strings)
+                            while (i < n && content[i] == '"') {
+                                i++; col++
+                            }
                             closed = true
                             break
                         }

@@ -661,13 +661,21 @@ class BuildPipelineEngine(private val context: Context) {
                     msg to eval
                 }
 
+                val isWebApkBuild = project.type == ProjectType.WEB_APP ||
+                    project.type == ProjectType.WEB_TO_APK ||
+                    project.type == ProjectType.NEXT_JS ||
+                    project.type == ProjectType.PYTHON ||
+                    (project.type != ProjectType.ANDROID_KOTLIN && project.type != ProjectType.JAVA_ANDROID && hasHtmlEntry(dir, project.entryFile))
+
                 // Step 8: AndroidManifest Validation
                 runStep(8, "Manifest Merge & Schema Validation", BuildStage.VALIDATING, 0.46f) {
                     val manifest = File(dir, "app/src/main/AndroidManifest.xml").takeIf { it.exists() }
                         ?: File(dir, "AndroidManifest.xml")
-                    if (manifest.exists()) {
+                    if (manifest.exists() && !isWebApkBuild) {
                         validateXmlWithLine(manifest.relativeTo(dir).path, manifest.readText())
                         "Validated existing ${manifest.name}" to Unit
+                    } else if (manifest.exists()) {
+                        "Web/hybrid workspace detected; generating dedicated WebWrapper manifest for ${config.packageId}" to Unit
                     } else {
                         "No raw AndroidManifest.xml in source; generated safe wrapper manifest for ${config.packageId}" to Unit
                     }
@@ -687,11 +695,6 @@ class BuildPipelineEngine(private val context: Context) {
                 }
 
                 // Step 10: Web/Next/Python WebWrapper OR Native Kotlin/Java UI AST Compilation Scan
-                val isWebApkBuild = project.type == ProjectType.WEB_APP ||
-                    project.type == ProjectType.WEB_TO_APK ||
-                    project.type == ProjectType.NEXT_JS ||
-                    project.type == ProjectType.PYTHON ||
-                    (project.type != ProjectType.ANDROID_KOTLIN && project.type != ProjectType.JAVA_ANDROID && hasHtmlEntry(dir, project.entryFile))
 
                 var nativeCompile: NativeUiCompileResult? = null
                 val webPreview = runStep(10, "Asset & UI AST Compilation Scan", BuildStage.VALIDATING, 0.58f) {
@@ -737,7 +740,7 @@ class BuildPipelineEngine(private val context: Context) {
                 // Step 12: XML & Resource Naming Lint (Aapt2ResourceEngine)
                 runStep(12, "Resource Naming & XML Lint", BuildStage.VALIDATING, 0.70f) {
                     val resIssues = Aapt2ResourceEngine.lintResourcesInDirectory(dir)
-                    if (resIssues.isNotEmpty()) {
+                    if (resIssues.isNotEmpty() && !isWebApkBuild) {
                         throw BuildFailureException(
                             "ERR_INVALID_RES_NAME",
                             "Resource Naming Lint",
@@ -746,10 +749,14 @@ class BuildPipelineEngine(private val context: Context) {
                         )
                     }
                     val xmlWarnings = mutableListOf<String>()
+                    resIssues.forEach { issue ->
+                        xmlWarnings.add(issue)
+                        log("[WARN] Non-fatal resource naming note for web assets: $issue")
+                    }
                     sourceFiles.forEach { f ->
                         val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
                         if (f.extension.equals("xml", true)) {
-                            if (profile.strictValidation || rel.endsWith("AndroidManifest.xml", ignoreCase = true)) {
+                            if (!isWebApkBuild && (profile.strictValidation || rel.endsWith("AndroidManifest.xml", ignoreCase = true))) {
                                 validateXmlWithLine(rel, f.readText())
                             } else {
                                 runCatching { validateXmlWithLine(rel, f.readText()) }.onFailure { err ->
@@ -777,7 +784,7 @@ class BuildPipelineEngine(private val context: Context) {
                                 val analysis = KotlinSourceAnalyzerEngine.analyzeSource(rel, f.readText())
                                 val firstErr = analysis.diagnostics.firstOrNull { it.severity == "ERROR" }
                                 if (firstErr != null) {
-                                    if (profile.strictValidation) {
+                                    if (profile.strictValidation && !isWebApkBuild) {
                                         throw BuildFailureException(
                                             "ERR_KOTLIN_SYNTAX",
                                             "Source Syntax Check",
@@ -787,7 +794,7 @@ class BuildPipelineEngine(private val context: Context) {
                                     } else {
                                         val note = "$rel:${firstErr.line}: ${firstErr.message}"
                                         warnings.add(note)
-                                        log("[WARN] Kotlin/Java diagnostic ($note); continuing with NativeApp UI AST build")
+                                        log("[WARN] Kotlin/Java diagnostic ($note); continuing with on-device build")
                                     }
                                 }
                                 checked++

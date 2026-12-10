@@ -81,9 +81,10 @@ public class NativeAppActivity extends Activity {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         }
 
-        final int bgColor = darkTheme ? Color.parseColor("#080A12") : Color.parseColor("#F5F7FC");
-        final int surfaceColor = darkTheme ? Color.parseColor("#131A2A") : Color.WHITE;
-        final int borderColor = darkTheme ? Color.parseColor("#2A3552") : Color.parseColor("#D5DDF0");
+        final int bgColor = darkTheme ? Color.parseColor("#0B101D") : Color.parseColor("#EEF2FA");
+        final int surfaceColor = darkTheme ? Color.parseColor("#141D2F") : Color.parseColor("#FFFFFF");
+        final int insetColor = darkTheme ? Color.parseColor("#0E1524") : Color.parseColor("#E6ECF7");
+        final int borderColor = darkTheme ? Color.parseColor("#2A3958") : Color.parseColor("#CFD9EC");
         final int textColor = darkTheme ? Color.parseColor("#F4F7FF") : Color.parseColor("#101828");
         final int mutedColor = darkTheme ? Color.parseColor("#9BA8C7") : Color.parseColor("#475467");
         final int accentColor = parseSafeColor(accentHex, Color.parseColor("#4169FF"));
@@ -132,7 +133,8 @@ public class NativeAppActivity extends Activity {
         modeToggleBtn.setAllCaps(false);
         modeToggleBtn.setTextColor(Color.WHITE);
         modeToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        modeToggleBtn.setBackground(makeRoundedBg(accentColor, borderColor, dp(10)));
+        modeToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        modeToggleBtn.setBackground(makeRoundedBg(accentColor, borderColor, dp(12)));
         modeToggleBtn.setPadding(p12, dp(6), p12, dp(6));
         modeToggleBtn.setMinHeight(dp(40));
         modeToggleBtn.setOnClickListener(new View.OnClickListener() {
@@ -165,7 +167,7 @@ public class NativeAppActivity extends Activity {
         statusBanner.setTextColor(cyanColor);
         statusBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         statusBanner.setPadding(p12, dp(8), p12, dp(8));
-        statusBanner.setBackground(makeRoundedBg(surfaceColor, borderColor, dp(10)));
+        statusBanner.setBackground(makeRoundedBg(surfaceColor, accentColor, dp(12)));
         statusBanner.setVisibility(View.GONE);
         LinearLayout.LayoutParams bannerLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -176,7 +178,7 @@ public class NativeAppActivity extends Activity {
         // Main Rendered UI Container
         mainUiContainer = new LinearLayout(this);
         mainUiContainer.setOrientation(LinearLayout.VERTICAL);
-        renderNodes(config.optJSONArray("nodes"), surfaceColor, borderColor, textColor, mutedColor, accentColor, cyanColor);
+        renderNodes(config.optJSONArray("nodes"), surfaceColor, insetColor, borderColor, textColor, mutedColor, accentColor, cyanColor);
         contentHost.addView(mainUiContainer);
 
         // Code / Symbol Inspector Container
@@ -247,6 +249,7 @@ public class NativeAppActivity extends Activity {
     private void renderNodes(
         JSONArray nodes,
         int surfaceColor,
+        int insetColor,
         int borderColor,
         int textColor,
         int mutedColor,
@@ -282,7 +285,8 @@ public class NativeAppActivity extends Activity {
         }
 
         LinearLayout currentCard = createCard(surfaceColor, borderColor);
-        boolean cardHasContent = false;
+        boolean cardHasBodyContent = false;
+        String pendingSectionTitle = null;
 
         for (int i = 0; i < nodes.length(); i++) {
             JSONObject node = nodes.optJSONObject(i);
@@ -292,22 +296,27 @@ public class NativeAppActivity extends Activity {
             String secondary = node.optString("detail", "").trim();
 
             if ("section".equals(kind)) {
-                if (cardHasContent) {
+                if (cardHasBodyContent) {
                     mainUiContainer.addView(currentCard);
                     currentCard = createCard(surfaceColor, borderColor);
-                    cardHasContent = false;
+                    cardHasBodyContent = false;
                 }
-                if (!label.isEmpty()) {
-                    TextView secTitle = new TextView(this);
-                    secTitle.setText(label);
-                    secTitle.setTextColor(cyanColor);
-                    secTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-                    secTitle.setTypeface(Typeface.DEFAULT_BOLD);
-                    secTitle.setPadding(0, 0, 0, dp(6));
-                    currentCard.addView(secTitle);
-                    cardHasContent = true;
-                }
-            } else if ("heading".equals(kind)) {
+                pendingSectionTitle = label.isEmpty() ? null : label;
+                continue;
+            }
+
+            if (pendingSectionTitle != null) {
+                TextView secTitle = new TextView(this);
+                secTitle.setText(pendingSectionTitle);
+                secTitle.setTextColor(cyanColor);
+                secTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                secTitle.setTypeface(Typeface.DEFAULT_BOLD);
+                secTitle.setPadding(0, 0, 0, dp(6));
+                currentCard.addView(secTitle);
+                pendingSectionTitle = null;
+            }
+
+            if ("heading".equals(kind)) {
                 TextView tv = new TextView(this);
                 tv.setText(label.isEmpty() ? appName : label);
                 tv.setTextColor(textColor);
@@ -315,7 +324,7 @@ public class NativeAppActivity extends Activity {
                 tv.setTypeface(Typeface.DEFAULT_BOLD);
                 tv.setPadding(0, dp(4), 0, dp(6));
                 currentCard.addView(tv);
-                cardHasContent = true;
+                cardHasBodyContent = true;
             } else if ("text".equals(kind)) {
                 if (!label.isEmpty()) {
                     TextView tv = new TextView(this);
@@ -324,7 +333,7 @@ public class NativeAppActivity extends Activity {
                     tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
                     tv.setPadding(0, dp(3), 0, dp(6));
                     currentCard.addView(tv);
-                    cardHasContent = true;
+                    cardHasBodyContent = true;
                 }
             } else if ("input".equals(kind)) {
                 EditText et = new EditText(this);
@@ -333,8 +342,8 @@ public class NativeAppActivity extends Activity {
                 et.setTextColor(textColor);
                 et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
                 et.setInputType(InputType.TYPE_CLASS_TEXT);
-                et.setPadding(dp(12), dp(10), dp(12), dp(10));
-                et.setBackground(makeRoundedBg(Color.TRANSPARENT, borderColor, dp(10)));
+                et.setPadding(dp(14), dp(12), dp(14), dp(12));
+                et.setBackground(makeRoundedBg(insetColor, borderColor, dp(12)));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 );
@@ -342,13 +351,13 @@ public class NativeAppActivity extends Activity {
                 lp.bottomMargin = dp(8);
                 currentCard.addView(et, lp);
                 inputFields.add(et);
-                cardHasContent = true;
+                cardHasBodyContent = true;
             } else if ("switch".equals(kind)) {
                 Switch sw = new Switch(this);
                 sw.setText(label.isEmpty() ? "Toggle Option" : label);
                 sw.setTextColor(textColor);
                 sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-                sw.setPadding(0, dp(6), 0, dp(6));
+                sw.setPadding(dp(4), dp(8), dp(4), dp(8));
                 sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
                     @Override
                     public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
@@ -356,7 +365,7 @@ public class NativeAppActivity extends Activity {
                     }
                 });
                 currentCard.addView(sw);
-                cardHasContent = true;
+                cardHasBodyContent = true;
             } else if ("button".equals(kind)) {
                 final String btnLabel = label.isEmpty() ? "Action" : label;
                 final String toastMsg = secondary.isEmpty() ? (btnLabel + " executed") : secondary;
@@ -381,11 +390,11 @@ public class NativeAppActivity extends Activity {
                 lp.topMargin = dp(6);
                 lp.bottomMargin = dp(6);
                 currentCard.addView(btn, lp);
-                cardHasContent = true;
+                cardHasBodyContent = true;
             }
         }
 
-        if (cardHasContent) {
+        if (cardHasBodyContent) {
             mainUiContainer.addView(currentCard);
         }
     }
@@ -481,8 +490,8 @@ public class NativeAppActivity extends Activity {
     private LinearLayout createCard(int surfaceColor, int borderColor) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(14), dp(14), dp(14));
-        card.setBackground(makeRoundedBg(surfaceColor, borderColor, dp(16)));
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setBackground(makeRoundedBg(surfaceColor, borderColor, dp(18)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );

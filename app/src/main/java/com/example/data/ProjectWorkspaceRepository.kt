@@ -272,6 +272,8 @@ class ProjectWorkspaceRepository(private val context: Context) {
                 )
             } ?: throw IllegalStateException("Unable to read selected archive URI.")
 
+            unwrapSingleRootDirectory(targetDir)
+
             val detectedType = detectProjectType(targetDir)
             val entryFile = findPrimaryEntryFile(targetDir, detectedType)
             val detectedPkg = detectPackageId(targetDir, baseName)
@@ -767,6 +769,27 @@ class ProjectWorkspaceRepository(private val context: Context) {
         return "com.tkofficial.$slug"
     }
 
+    private fun unwrapSingleRootDirectory(targetDir: File) {
+        File(targetDir, "__MACOSX").takeIf { it.exists() }?.deleteRecursively()
+        repeat(2) {
+            val entries = targetDir.listFiles()
+                ?.filter { it.name != "__MACOSX" && !it.name.equals(".DS_Store", true) }
+                .orEmpty()
+            if (entries.size != 1 || !entries[0].isDirectory) return
+            val wrapper = entries[0]
+            val renamedWrapper = File(targetDir, "__tk_unwrap_${System.nanoTime()}")
+            if (!wrapper.renameTo(renamedWrapper)) return
+            renamedWrapper.listFiles()?.forEach { child ->
+                val dest = File(targetDir, child.name)
+                if (!child.renameTo(dest)) {
+                    child.copyRecursively(dest, overwrite = true)
+                    child.deleteRecursively()
+                }
+            }
+            renamedWrapper.deleteRecursively()
+        }
+    }
+
     private fun detectProjectType(dir: File): ProjectType {
         val files = dir.walkTopDown()
             .filter {
@@ -778,6 +801,8 @@ class ProjectWorkspaceRepository(private val context: Context) {
             .toList()
         val hasAppConfig = files.any { it.name.equals("app.config.json", true) }
         val hasHtml = files.any { it.extension.equals("html", true) || it.extension.equals("htm", true) }
+        val pkgJsonText = File(dir, "package.json").takeIf { it.isFile }
+            ?.let { runCatching { it.readText() }.getOrNull() }.orEmpty()
         val hasModernWeb = files.any {
             it.name.equals("package.json", true) ||
                 it.name.startsWith("next.config.", true) ||
@@ -787,10 +812,12 @@ class ProjectWorkspaceRepository(private val context: Context) {
                 it.extension.lowercase() in setOf("tsx", "jsx", "vue", "svelte", "css")
         }
         val hasPython = files.any { it.extension.equals("py", true) || it.name.equals("requirements.txt", true) }
-        val hasNextOrReact = files.any {
-            it.name.startsWith("next.config.", true) ||
-                it.extension.lowercase() in setOf("tsx", "jsx")
-        }
+        val hasNextOrReact = pkgJsonText.contains("\"next\"") ||
+            pkgJsonText.contains("\"react\"") ||
+            files.any {
+                it.name.startsWith("next.config.", true) ||
+                    it.extension.lowercase() in setOf("tsx", "jsx")
+            }
         val hasKotlin = files.any { it.extension.equals("kt", true) }
         val hasJava = files.any { it.extension.equals("java", true) }
         val hasNative = files.any {

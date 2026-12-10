@@ -7,6 +7,8 @@ import com.example.data.ApkSignerEngine
 import com.example.data.ApkToolRepository
 import com.example.data.BuildPipelineEngine
 import com.example.data.GitHubApiDiagnostics
+import com.example.data.KotlinSourceAnalyzerEngine
+import com.example.data.KotlinUiAstCompilerEngine
 import com.example.data.LiveCodingLanguage
 import com.example.data.MultiLanguageLiveRuntime
 import com.example.data.SigningRepository
@@ -418,5 +420,115 @@ class UpgradeFeaturesTest {
         assertNull(GitHubApiDiagnostics.parseGitRepoInput(""))
         assertNull(GitHubApiDiagnostics.parseGitRepoInput("singleword"))
         assertNull(GitHubApiDiagnostics.parseGitRepoInput("https://github.com/onlyowner"))
+    }
+
+    @Test
+    fun multiFileNextJsWithInterfacesIconsAndApostrophesBundlesCleanly() {
+        val nextDir = createTempDirectory("tk_next_multi").toFile()
+        try {
+            File(nextDir, "src/components").mkdirs()
+            File(nextDir, "src/app").mkdirs()
+            File(nextDir, "package.json").writeText("""{"name":"store","dependencies":{"next":"15.0.0","react":"19.0.0","lucide-react":"0.400.0"}}""")
+            File(nextDir, "src/components/Navbar.tsx").writeText(
+                """
+                'use client';
+                import React from 'react';
+                import { ShoppingBag, Search } from 'lucide-react';
+                export interface NavProps {
+                  title: string;
+                  count?: number;
+                }
+                export default function Navbar({ title }: NavProps) {
+                  return (
+                    <header className="flex items-center justify-between p-4">
+                      <span>{title}</span>
+                      <ShoppingBag className="w-5 h-5" />
+                      <Search className="w-4 h-4" />
+                    </header>
+                  );
+                }
+                """.trimIndent()
+            )
+            File(nextDir, "src/app/page.tsx").writeText(
+                """
+                import Navbar from '@/components/Navbar';
+                type BannerMode = 'promo' | 'default';
+                export default function Page() {
+                  const mode: BannerMode = 'promo';
+                  return (
+                    <main>
+                      <Navbar title="TK Store" />
+                      <p>Don't miss Men's drops in {mode} mode!</p>
+                    </main>
+                  );
+                }
+                """.trimIndent()
+            )
+            val res = MultiLanguageLiveRuntime.compileNextJsToHtmlBundle(nextDir, "TK Store")
+            assertTrue("Expected Next.js bundle to succeed: ${res.diagnostics}", res.success)
+            val html = res.generatedHtml.orEmpty()
+            assertTrue(html.contains("__tkRequire"))
+            assertTrue(html.contains("function Navbar"))
+            assertTrue(html.contains("Don't miss Men's drops"))
+        } finally {
+            nextDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun kotlinAnalyzerHandlesFourQuoteRawStringsAndAstResolvesStringsXml() {
+        val source = "val s = \"\"\"hello \"world\"\"\"\"\nfun ok() = true"
+        val analysis = KotlinSourceAnalyzerEngine.analyzeSource("MainActivity.kt", source)
+        assertFalse("Expected no unclosed string error, got: ${analysis.diagnostics}", analysis.hasErrors)
+
+        val projDir = createTempDirectory("tk_ast_proj").toFile()
+        try {
+            File(projDir, "app/src/main/res/values").mkdirs()
+            File(projDir, "app/src/main/java/com/demo").mkdirs()
+            File(projDir, "app/src/main/res/values/strings.xml").writeText(
+                """<resources><string name="welcome_msg">Welcome Home</string></resources>"""
+            )
+            File(projDir, "app/src/main/java/com/demo/VaComponents.kt").writeText(
+                """
+                @Composable fun HelperBadge() { Card { Box {} } }
+                """.trimIndent()
+            )
+            File(projDir, "app/src/main/java/com/demo/MainActivity.kt").writeText(
+                """
+                @Composable fun MainScreen() {
+                  Text(stringResource(R.string.welcome_msg))
+                  OutlinedTextField(value = searchQueryInput, onValueChange = {})
+                  Button(onClick = {}) { Text("Go") }
+                }
+                """.trimIndent()
+            )
+            val meta = ProjectMetadata(
+                id = "demo_ast",
+                name = "DemoApp",
+                directoryPath = projDir.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                createdAt = 1000L,
+                updatedAt = 1000L,
+                sizeBytes = 1024L,
+                fileCount = 3,
+                entryFile = "app/src/main/java/com/demo/MainActivity.kt",
+                packageId = "com.demo.app"
+            )
+            val plan = KotlinUiAstCompilerEngine.compileProject(projDir, meta, BuildConfigSpec(appName = "DemoApp", packageId = "com.demo.app"))
+            assertTrue("Expected non-empty AST screen nodes", plan.nodes.isNotEmpty())
+            assertFalse("Must not emit fake placeholder card", plan.nodes.any { it.text.contains("Compose Screen compiled by TK Studio") })
+            assertTrue("Should resolve strings.xml string", plan.nodes.any { it.text.contains("Welcome Home") })
+            assertTrue("Should infer readable input label", plan.nodes.any { it.kind == "input" && it.text.contains("Search Query", ignoreCase = true) })
+        } finally {
+            projDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun apkRepoFormatsSafTreeLabelsCleanly() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val repo = ApkToolRepository(ctx)
+        assertEquals("Download/TK", repo.formatSafTreeLabel(android.net.Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADownload%2FTK")))
+        assertEquals("Device Folder", repo.formatSafTreeLabel(android.net.Uri.parse("content://com.android.externalstorage.documents/tree/primary%3A")))
     }
 }

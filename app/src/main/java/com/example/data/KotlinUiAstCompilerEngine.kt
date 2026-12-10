@@ -99,7 +99,24 @@ object KotlinUiAstCompilerEngine {
         val nodes = mutableListOf<NativeUiNode>()
         var extractedAccent = "#4169FF"
 
-        val codeFiles = allFiles.filter { it.extension.lowercase() in setOf("kt", "java") }
+        val codeFiles = allFiles
+            .filter { it.extension.lowercase() in setOf("kt", "java") }
+            .sortedWith(
+                compareBy<File>(
+                    { f ->
+                        val n = f.nameWithoutExtension.lowercase()
+                        when {
+                            n.endsWith("activity") -> 0
+                            n.contains("home") || n.contains("main") -> 1
+                            n.contains("screen") || n.contains("fragment") -> 2
+                            n.contains("theme") || n.contains("color") || n.contains("type") ||
+                                n.contains("component") || n.contains("util") || n.contains("model") -> 4
+                            else -> 3
+                        }
+                    },
+                    { it.relativeTo(projectDir).path }
+                )
+            )
         codeFiles.forEach { file ->
             val rel = file.relativeTo(projectDir).path.replace(File.separatorChar, '/')
             val text = runCatching { file.readText() }.getOrDefault("")
@@ -301,11 +318,20 @@ object KotlinUiAstCompilerEngine {
             }
         }
 
-        // 2. Balanced Input fields extraction
+        // 2. Balanced Input fields extraction (inferring placeholder/label/R.string or camelCase value var)
         val inputStartRegex = Regex("""\b(?:OutlinedTextField|TextField|BasicTextField)\s*\(""")
+        val stringResCallRegex = Regex("""(?:stringResource|getString)\s*\(\s*R\.string\.([A-Za-z0-9_]+)\s*\)""")
+        val valueVarRegex = Regex("""value\s*=\s*([A-Za-z_][A-Za-z0-9_]*)""")
         inputStartRegex.findAll(source).forEach { match ->
             val argsSnippet = readBalanced(source, match.range.last, '(', ')')?.first.orEmpty()
-            val lbl = labelTextAttrRegex.find(argsSnippet)?.groupValues?.get(1) ?: "Input"
+            var nextPos = (readBalanced(source, match.range.last, '(', ')')?.second ?: argsSnippet.length)
+            while (nextPos < source.length && source[nextPos].isWhitespace()) nextPos++
+            val directLbl = labelTextAttrRegex.find(argsSnippet)?.groupValues?.get(1)
+            val resLbl = stringResCallRegex.find(argsSnippet)?.groupValues?.get(1)?.let { strings[it] ?: humanizeIdentifier(it) }
+            val inferredVarLbl = valueVarRegex.find(argsSnippet)?.groupValues?.get(1)
+                ?.takeIf { it !in setOf("it", "text", "value", "state", "str", "input") }
+                ?.let { humanizeIdentifier(it) }
+            val lbl = directLbl ?: resLbl ?: inferredVarLbl ?: "Input"
             val resolved = sanitizeUiText(resolveStringRef(lbl, strings)) ?: "Input"
             buttonLabelsSeen.add(resolved) // avoid duplicating label = { Text("...") } as standalone text
             out.add(NativeUiNode("input", resolved))
@@ -321,6 +347,19 @@ object KotlinUiAstCompilerEngine {
                     headingAdded = true
                 } else {
                     out.add(NativeUiNode("text", txt))
+                }
+            }
+        }
+
+        // Also resolve Text(stringResource(R.string.key)) calls
+        Regex("""\bText\s*\(\s*(?:text\s*=\s*)?stringResource\s*\(\s*R\.string\.([A-Za-z0-9_]+)\s*\)""").findAll(source).forEach { m ->
+            val resolved = sanitizeUiText(strings[m.groupValues[1]] ?: humanizeIdentifier(m.groupValues[1]))
+            if (resolved != null && resolved !in buttonLabelsSeen) {
+                if (!headingAdded) {
+                    out.add(0, NativeUiNode("heading", resolved))
+                    headingAdded = true
+                } else {
+                    out.add(NativeUiNode("text", resolved))
                 }
             }
         }
@@ -341,10 +380,6 @@ object KotlinUiAstCompilerEngine {
             out.add(NativeUiNode("switch", "Enable Feature Toggle"))
         }
 
-        if (out.isEmpty() && cardOrScaffoldRegex.containsMatchIn(source)) {
-            out.add(NativeUiNode("heading", relPath.substringAfterLast('/')))
-            out.add(NativeUiNode("text", "Compose Screen compiled by TK Studio."))
-        }
         return out
     }
 
@@ -438,13 +473,24 @@ object KotlinUiAstCompilerEngine {
     }
 
     private fun parseStringsXmlMap(allFiles: List<File>): Map<String, String> {
-        val stringsFile = allFiles.firstOrNull { it.name == "strings.xml" } ?: return emptyMap()
+        val stringFiles = allFiles.filter { it.name == "strings.xml" }
+            .sortedBy { if (it.absolutePath.contains("values${File.separator}strings.xml")) 0 else 1 }
+        if (stringFiles.isEmpty()) return emptyMap()
         val map = linkedMapOf<String, String>()
-        runCatching {
-            val xml = stringsFile.readText()
-            val regex = Regex("""<string\s+name=["']([A-Za-z0-9_]+)["'][^>]*>([^<]*)</string>""")
-            regex.findAll(xml).forEach { m ->
-                map[m.groupValues[1]] = m.groupValues[2].trim()
+        val regex = Regex("""<string\s+name=["']([A-Za-z0-9_]+)["'][^>]*>([\s\S]*?)</string>""")
+        stringFiles.forEach { stringsFile ->
+            runCatching {
+                val xml = stringsFile.readText()
+                regex.findAll(xml).forEach { m ->
+                    val key = m.groupValues[1]
+                    val cleanedVal = m.groupValues[2]
+                        .replace("\\'", "'")
+                        .replace("\\\"", "\"")
+                        .trim()
+                    if (!map.containsKey(key) && cleanedVal.isNotEmpty()) {
+                        map[key] = cleanedVal
+                    }
+                }
             }
         }
         return map
@@ -532,8 +578,26 @@ object KotlinUiAstCompilerEngine {
     }
 
     private fun resolveStringRef(raw: String, strings: Map<String, String>): String {
-        val m = stringResourceRefRegex.matchEntire(raw.trim())
-        return if (m != null) strings[m.groupValues[1]] ?: raw else raw
+        val trimmed = raw.trim()
+        val m = stringResourceRefRegex.matchEntire(trimmed)
+        if (m != null) return strings[m.groupValues[1]] ?: humanizeIdentifier(m.groupValues[1])
+        val rMatch = Regex("""R\.string\.([A-Za-z0-9_]+)""").find(trimmed)
+        if (rMatch != null && trimmed == rMatch.value) {
+            return strings[rMatch.groupValues[1]] ?: humanizeIdentifier(rMatch.groupValues[1])
+        }
+        return raw
+    }
+
+    private fun humanizeIdentifier(raw: String): String {
+        val spaced = raw
+            .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
+            .replace('_', ' ')
+            .replace('-', ' ')
+            .trim()
+        if (spaced.isEmpty()) return "Input"
+        return spaced.split(Regex("\\s+")).joinToString(" ") { w ->
+            w.replaceFirstChar { c -> c.uppercase() }
+        }
     }
 
     private fun escapeXml(s: String): String =

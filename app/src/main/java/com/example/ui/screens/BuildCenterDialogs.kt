@@ -77,6 +77,14 @@ import com.example.ui.components.StudioSecondaryButton
 import com.example.ui.components.formatBytes
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StudioTheme
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.ui.window.DialogProperties
+import com.example.ui.components.NeuSurfaceCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -385,6 +393,7 @@ private fun rememberApkIconBitmap(apkFile: File): ImageBitmap? {
     return iconState
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BuildCompletedDialog(
     record: BuildRecord,
@@ -403,190 +412,216 @@ fun BuildCompletedDialog(
     val context = LocalContext.current
     val outFile = record.outputPath?.let { File(it) }?.takeIf { it.exists() } ?: return
     val isApk = outFile.extension.equals("apk", ignoreCase = true)
+    val isAab = outFile.extension.equals("aab", ignoreCase = true)
+    val secondaryAab = record.secondaryOutputPath?.let { File(it) }?.takeIf { it.exists() }
     val apkIcon = if (isApk) rememberApkIconBitmap(outFile) else null
 
-    Dialog(onDismissRequest = onDismiss) {
-        GlassCard(
-            cornerRadius = 22.dp,
-            glowAccent = p.primary,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        NeuSurfaceCard(
+            cornerRadius = 24.dp,
+            accent = p.primary,
+            contentPadding = PaddingValues(16.dp),
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 500.dp)
                 .testTag("build_completed_dialog")
         ) {
-            // MT-style Top Header: Rounded App Icon + App Name + Version Name + subtle Share button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(p.elevated)
-                        .border(1.dp, p.border, RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (apkIcon != null) {
-                        Image(
-                            bitmap = apkIcon,
-                            contentDescription = record.appName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                        )
-                    } else {
-                        StudioBrandMark(size = 44.dp)
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = record.appName.ifBlank { record.projectName },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = p.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = record.versionName.ifBlank { "1.0.0" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = p.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent.createChooser(apkRepo.createShareApkIntent(outFile), "Share ${outFile.name}")
-                            )
-                        }.onFailure { err ->
-                            onShowMessage("Share unavailable: ${err.message}")
-                        }
-                    },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("dialog_share_apk_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Share,
-                        contentDescription = "Share APK",
-                        tint = p.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // Aligned 2-column Metadata Table
-            val isAab = outFile.extension.equals("aab", ignoreCase = true)
-            val secondaryAab = record.secondaryOutputPath?.let { File(it) }?.takeIf { it.exists() }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
-                ApkSpecRow("Package name", record.packageId.ifBlank { "com.tkofficial.app" }, p.textSecondary, p.text)
-                ApkSpecRow("Format", if (secondaryAab != null) "APK + AAB" else outFile.extension.uppercase(), p.textSecondary, p.cyan, boldValue = true)
-                ApkSpecRow("Version code", record.versionCode.toString(), p.textSecondary, p.text)
-                ApkSpecRow("File size", formatBytes(outFile.length()), p.textSecondary, p.text)
-                ApkSpecRow("Signature", if (isAab) "JAR v1 Verified" else "v1+v2 Verified", p.textSecondary, p.success, boldValue = true)
-                ApkSpecRow("Signing key", record.signingAlias.ifBlank { "TK Studio Debug Key" }, p.textSecondary, p.text)
-                ApkSpecRow("Target SDK", androidSdkDisplayLabel(record.targetSdk), p.textSecondary, p.text)
-                ApkSpecRow("Minimum SDK", androidSdkDisplayLabel(record.minSdk), p.textSecondary, p.text)
-            }
-
-            if (isDownloading || savedPublicPath != null || downloadError != null) {
-                Spacer(Modifier.height(12.dp))
-                val statusTint = when {
-                    downloadError != null -> p.error
-                    savedPublicPath != null -> p.success
-                    else -> p.cyan
-                }
+                // Soft-Neumorphic + Glass Header
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(statusTint.copy(alpha = 0.14f))
-                        .border(1.dp, statusTint.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = when {
-                            isDownloading -> "Saving ${outFile.name} to device Downloads..."
-                            savedPublicPath != null -> "Saved to $savedPublicPath"
-                            else -> downloadError ?: "Download error"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = statusTint,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (downloadError != null) {
-                        TextButton(
-                            onClick = { onSaveAs(outFile) },
-                            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
-                        ) {
-                            Text("Save As", color = p.cyan, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(p.card)
+                            .border(1.dp, p.primary.copy(alpha = 0.38f), RoundedCornerShape(15.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (apkIcon != null) {
+                            Image(
+                                bitmap = apkIcon,
+                                contentDescription = record.appName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(RoundedCornerShape(15.dp))
+                            )
+                        } else {
+                            StudioBrandMark(size = 38.dp)
                         }
                     }
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Bottom Action Row: DOWNLOAD (left)   VIEW/SAVE   INSTALL/AAB (right)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    enabled = !isDownloading,
-                    onClick = { onDownloadToDownloads(outFile) },
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("dialog_download_apk_button")
-                ) {
-                    Text(
-                        text = when {
-                            isDownloading -> "..."
-                            savedPublicPath != null -> str.downloadedLabel.uppercase()
-                            else -> str.downloadLabel.uppercase()
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (savedPublicPath != null) p.success else p.cyan
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (secondaryAab != null) {
-                        TextButton(
-                            enabled = !isDownloading,
-                            onClick = { onDownloadToDownloads(secondaryAab) },
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("dialog_download_aab_button")
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = record.appName.ifBlank { record.projectName },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = p.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "AAB",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = p.cyan
+                                text = "v${record.versionName.ifBlank { "1.0.0" }} • ${formatBytes(outFile.length())}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            StatusPill(
+                                text = if (isAab) "AAB Verified" else "v1+v2 Verified",
+                                color = p.success
                             )
                         }
                     }
+                    IconButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent.createChooser(apkRepo.createShareApkIntent(outFile), "Share ${outFile.name}")
+                                )
+                            }.onFailure { err ->
+                                onShowMessage("Share unavailable: ${err.message}")
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("dialog_share_apk_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share Artifact",
+                            tint = p.cyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Inset Neumorphic Metadata Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.background.copy(alpha = if (p.isDark) 0.55f else 0.72f))
+                        .border(1.dp, p.border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ApkSpecRow("Package", record.packageId.ifBlank { "com.tkofficial.app" }, p.textSecondary, p.text)
+                    ApkSpecRow("Format", if (secondaryAab != null) "APK + AAB" else outFile.extension.uppercase(), p.textSecondary, p.cyan, boldValue = true)
+                    ApkSpecRow("Version", "${record.versionName} (${record.versionCode})", p.textSecondary, p.text)
+                    ApkSpecRow("Signing key", record.signingAlias.ifBlank { "TK Studio Debug Key" }, p.textSecondary, p.text)
+                    ApkSpecRow("Target SDK", androidSdkDisplayLabel(record.targetSdk), p.textSecondary, p.text)
+                    ApkSpecRow("Minimum SDK", androidSdkDisplayLabel(record.minSdk), p.textSecondary, p.text)
+                }
+
+                if (isDownloading || savedPublicPath != null || downloadError != null) {
+                    Spacer(Modifier.height(10.dp))
+                    val statusTint = when {
+                        downloadError != null -> p.error
+                        savedPublicPath != null -> p.success
+                        else -> p.cyan
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(statusTint.copy(alpha = 0.13f))
+                            .border(1.dp, statusTint.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = when {
+                                isDownloading -> "Saving ${outFile.name} to device Downloads..."
+                                savedPublicPath != null -> "Saved to $savedPublicPath"
+                                else -> downloadError ?: "Download error"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = statusTint,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (downloadError != null) {
+                            TextButton(
+                                onClick = { onSaveAs(outFile) },
+                                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                            ) {
+                                Text("Save As", color = p.cyan, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                // Primary Action Row (Install + Download)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StudioSecondaryButton(
+                        text = when {
+                            isDownloading -> "Saving..."
+                            savedPublicPath != null -> str.downloadedLabel
+                            else -> str.downloadLabel
+                        },
+                        icon = Icons.Rounded.Download,
+                        enabled = !isDownloading,
+                        onClick = { onDownloadToDownloads(outFile) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dialog_download_apk_button")
+                    )
+                    if (isApk) {
+                        StudioPrimaryButton(
+                            text = str.installLabel,
+                            icon = Icons.Rounded.InstallMobile,
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(apkRepo.createInstallHandoffIntent(outFile))
+                                }.onFailure { err ->
+                                    onShowMessage("System installer failed: ${err.message}")
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dialog_install_apk_button")
+                        )
+                    } else {
+                        StudioPrimaryButton(
+                            text = "Save As...",
+                            icon = Icons.Rounded.Download,
+                            onClick = { onSaveAs(outFile) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                // Secondary Clean Action Strip
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.Center
+                ) {
                     if (isApk) {
                         TextButton(
                             onClick = {
@@ -597,55 +632,31 @@ fun BuildCompletedDialog(
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("dialog_inspect_apk_button")
                         ) {
-                            Text(
-                                text = str.inspectLabel.uppercase(),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = p.cyan
-                            )
+                            Text(str.inspectLabel, color = p.cyan, fontWeight = FontWeight.SemiBold)
                         }
-                        TextButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(apkRepo.createInstallHandoffIntent(outFile))
-                                }.onFailure { err ->
-                                    onShowMessage("System installer failed: ${err.message}")
-                                }
-                            },
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("dialog_install_apk_button")
-                        ) {
-                            Text(
-                                text = str.installLabel.uppercase(),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = p.primary
-                            )
-                        }
-                    } else {
                         TextButton(
                             onClick = { onSaveAs(outFile) },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
-                            Text(
-                                text = "SAVE AS",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = p.cyan
-                            )
+                            Text("Save As...", color = p.textSecondary, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    if (secondaryAab != null) {
+                        TextButton(
+                            enabled = !isDownloading,
+                            onClick = { onDownloadToDownloads(secondaryAab) },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("dialog_download_aab_button")
+                        ) {
+                            Text("Download AAB", color = p.cyan, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     TextButton(
                         onClick = onDismiss,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text(
-                            text = "CLOSE",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = p.textSecondary
-                        )
+                        Text("Close", color = p.textSecondary, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -668,15 +679,15 @@ private fun ApkSpecRow(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = labelColor,
-            modifier = Modifier.width(108.dp),
+            modifier = Modifier.width(88.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             fontWeight = if (boldValue) FontWeight.SemiBold else FontWeight.Normal,
             color = valueColor,
             modifier = Modifier.weight(1f)
@@ -693,13 +704,17 @@ fun AutoFixBuildErrorDialog(
     onCancelNo: () -> Unit
 ) {
     val p = StudioTheme.palette
-    Dialog(onDismissRequest = onCancelNo) {
-        GlassCard(
+    Dialog(
+        onDismissRequest = onCancelNo,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        NeuSurfaceCard(
             cornerRadius = 24.dp,
-            glowAccent = p.warning,
+            accent = p.warning,
             contentPadding = PaddingValues(20.dp),
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 500.dp)
                 .testTag("autofix_build_dialog")
         ) {
             Row(

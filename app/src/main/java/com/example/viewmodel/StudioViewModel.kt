@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -243,8 +244,11 @@ data class StudioUiState(
     val resourceAuditItems: List<ResourceAuditItem> = emptyList(),
     val lastSettingsExportPath: String? = null,
 
-    // Storage & Notifications
+    // Storage & Notifications & Device Permissions
     val storageUsageBytes: Long = 0L,
+    val isNotificationPermissionGranted: Boolean = false,
+    val persistedFolderUris: List<String> = emptyList(),
+    val activeDownloadFolderLabel: String? = null,
     val notifications: List<TaskNotification> = emptyList(),
     val topBanner: TopBannerNotification? = null,
     val snackbarMessage: String? = null
@@ -318,6 +322,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         notificationManager.ensureChannels()
+        refreshDevicePermissionsStatus()
         tkGit
         refreshAll()
     }
@@ -1447,6 +1452,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         packageId = proj.packageId.ifBlank {
                             "com.tkofficial." + proj.name.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" }
                         },
+                        versionName = "1.0.0",
+                        versionCode = 1,
                         outputFileName = ""
                     )
                 } else st.buildConfigSpec
@@ -3081,6 +3088,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun checkAutoLockOnResume() {
+        refreshDevicePermissionsStatus()
         val s = settings.value
         if (!s.pinLockEnabled || !credentialStore.hasAppPin()) return
         val timeoutSec = s.autoLockSeconds
@@ -3088,6 +3096,79 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(isAppLocked = true, pinLockError = null) }
         }
         lastBackgroundTimestampMs = 0L
+    }
+
+    fun refreshDevicePermissionsStatus() {
+        val notifGranted = notificationManager.hasNotificationPermission()
+        val app = getApplication<Application>()
+        val persisted = runCatching {
+            app.contentResolver.persistedUriPermissions
+                .filter { it.isReadPermission || it.isWritePermission }
+                .map { it.uri }
+        }.getOrDefault(emptyList())
+        val primaryWritable = runCatching {
+            app.contentResolver.persistedUriPermissions
+                .firstOrNull { it.isWritePermission }
+                ?.uri
+        }.getOrNull() ?: persisted.firstOrNull()
+        val label = primaryWritable?.let { apkRepo.formatSafTreeLabel(it) }
+        _uiState.update {
+            it.copy(
+                isNotificationPermissionGranted = notifGranted,
+                persistedFolderUris = persisted.map { u -> u.toString() },
+                activeDownloadFolderLabel = label
+            )
+        }
+    }
+
+    fun onNotificationPermissionResult(granted: Boolean) {
+        refreshDevicePermissionsStatus()
+        if (granted) {
+            showMessage("Notification alerts enabled", title = "Notifications Ready")
+        } else {
+            showMessage("Notifications denied — enable anytime in Settings > Permissions", isError = true)
+        }
+    }
+
+    fun onFolderPermissionGranted(uri: Uri?) {
+        if (uri == null) return
+        val app = getApplication<Application>()
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { app.contentResolver.takePersistableUriPermission(uri, flags) }
+            .onSuccess {
+                refreshDevicePermissionsStatus()
+                val label = apkRepo.formatSafTreeLabel(uri)
+                showMessage("Granted persistent folder access: $label", title = "Folder Permission Granted")
+                if (settings.value.notifyStorageAlerts) {
+                    notificationManager.postTaskNotification(
+                        id = 5001,
+                        title = "Device Folder Connected",
+                        message = "Built APKs & AABs can now save directly to $label.",
+                        deepLinkRoute = "settings"
+                    )
+                }
+            }
+            .onFailure { err ->
+                showMessage("Folder access failed: ${err.message}", isError = true)
+            }
+    }
+
+    fun revokeFolderPermission(uriString: String) {
+        val app = getApplication<Application>()
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching {
+            app.contentResolver.releasePersistableUriPermission(Uri.parse(uriString), flags)
+        }
+        refreshDevicePermissionsStatus()
+        showMessage("Folder permission revoked")
+    }
+
+    fun dismissPermissionsSetupPrompt() {
+        updateSettings { it.copy(permissionsSetupDismissed = true) }
+    }
+
+    fun resetPermissionsSetupPrompt() {
+        updateSettings { it.copy(permissionsSetupDismissed = false) }
     }
 
     // --- Backup & Revision ---

@@ -94,6 +94,7 @@ class SettingsDataStore(private val context: Context) {
         val GLASS_OPACITY = floatPreferencesKey("glass_opacity")
         val COMPACT_MODE = booleanPreferencesKey("compact_mode")
         val TEXT_SCALE = floatPreferencesKey("text_scale")
+        val PERMISSIONS_SETUP_DISMISSED = booleanPreferencesKey("permissions_setup_dismissed")
     }
 
     private fun decodePrefs(prefs: Preferences): AppSettingsState = AppSettingsState(
@@ -161,7 +162,8 @@ class SettingsDataStore(private val context: Context) {
         glowIntensity = (prefs[Keys.GLOW_INTENSITY] ?: 1.0f).coerceIn(0.4f, 1.5f),
         glassOpacity = (prefs[Keys.GLASS_OPACITY] ?: 0.88f).coerceIn(0.55f, 1.0f),
         compactMode = prefs[Keys.COMPACT_MODE] ?: false,
-        textScale = (prefs[Keys.TEXT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.25f)
+        textScale = (prefs[Keys.TEXT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.25f),
+        permissionsSetupDismissed = prefs[Keys.PERMISSIONS_SETUP_DISMISSED] ?: false
     )
 
     val settingsFlow: Flow<AppSettingsState> = context.studioDataStore.data.map { prefs ->
@@ -207,7 +209,8 @@ class SettingsDataStore(private val context: Context) {
             glowIntensity = sp.getFloat("glow_intensity", 1.0f).coerceIn(0.4f, 1.5f),
             glassOpacity = sp.getFloat("glass_opacity", 0.88f).coerceIn(0.55f, 1.0f),
             compactMode = sp.getBoolean("compact_mode", false),
-            textScale = sp.getFloat("text_scale", 1.0f).coerceIn(0.85f, 1.25f)
+            textScale = sp.getFloat("text_scale", 1.0f).coerceIn(0.85f, 1.25f),
+            permissionsSetupDismissed = sp.getBoolean("permissions_setup_dismissed", false)
         )
     }
 
@@ -242,6 +245,7 @@ class SettingsDataStore(private val context: Context) {
             .putFloat("glass_opacity", next.glassOpacity.coerceIn(0.55f, 1.0f))
             .putBoolean("compact_mode", next.compactMode)
             .putFloat("text_scale", next.textScale.coerceIn(0.85f, 1.25f))
+            .putBoolean("permissions_setup_dismissed", next.permissionsSetupDismissed)
         if (commitSync) editor.commit() else editor.apply()
     }
 
@@ -329,6 +333,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.GLASS_OPACITY] = next.glassOpacity.coerceIn(0.55f, 1.0f)
             prefs[Keys.COMPACT_MODE] = next.compactMode
             prefs[Keys.TEXT_SCALE] = next.textScale.coerceIn(0.85f, 1.25f)
+            prefs[Keys.PERMISSIONS_SETUP_DISMISSED] = next.permissionsSetupDismissed
         }
         committedState?.let { next ->
             withContext(Dispatchers.IO) { writeSyncMirror(next, commitSync = true) }

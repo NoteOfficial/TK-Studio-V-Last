@@ -723,5 +723,6 @@ data class AppSettingsState(
     val glowIntensity: Float = 1.0f,
     val glassOpacity: Float = 0.88f,
     val compactMode: Boolean = false,
-    val textScale: Float = 1.0f
+    val textScale: Float = 1.0f,
+    val permissionsSetupDismissed: Boolean = false
 )

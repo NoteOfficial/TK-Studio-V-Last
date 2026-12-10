@@ -137,6 +137,10 @@ fun SettingsScreen(
     onExportSettingsJson: () -> Unit = {},
     onSaveGitHubConfig: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
     onDisconnectGitHub: () -> Unit = {},
+    onNotificationPermissionResult: (Boolean) -> Unit = {},
+    onGrantFolderUri: (Uri?) -> Unit = {},
+    onRevokeFolderUri: (String) -> Unit = {},
+    onResetPermissionsPrompt: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -196,6 +200,10 @@ fun SettingsScreen(
             onExportSettingsJson = onExportSettingsJson,
             onSaveGitHubConfig = onSaveGitHubConfig,
             onDisconnectGitHub = onDisconnectGitHub,
+            onNotificationPermissionResult = onNotificationPermissionResult,
+            onGrantFolderUri = onGrantFolderUri,
+            onRevokeFolderUri = onRevokeFolderUri,
+            onResetPermissionsPrompt = onResetPermissionsPrompt,
             onBack = { selectedCategory = null },
             modifier = modifier
         )
@@ -291,6 +299,10 @@ private fun SettingsSubpage(
     onExportSettingsJson: () -> Unit,
     onSaveGitHubConfig: (String, String, String, String, String) -> Unit,
     onDisconnectGitHub: () -> Unit,
+    onNotificationPermissionResult: (Boolean) -> Unit,
+    onGrantFolderUri: (Uri?) -> Unit,
+    onRevokeFolderUri: (String) -> Unit,
+    onResetPermissionsPrompt: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -726,24 +738,15 @@ private fun SettingsSubpage(
 
             "Permissions" -> item {
                 val context = LocalContext.current
-                var notifGranted by remember {
-                    mutableStateOf(
-                        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                    )
-                }
+                val notifGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    state.isNotificationPermissionGranted ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                 val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-                    notifGranted = granted
+                    onNotificationPermissionResult(granted)
                 }
-                var persistedFolders by remember {
-                    mutableStateOf(context.contentResolver.persistedUriPermissions.map { it.uri })
-                }
+                val persistedFolders = state.persistedFolderUris
                 val folderGrantLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-                    if (uri != null) {
-                        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                        runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
-                        persistedFolders = context.contentResolver.persistedUriPermissions.map { it.uri }
-                    }
+                    if (uri != null) onGrantFolderUri(uri)
                 }
                 GlassCard {
                     Text("Device & Play-Safe Permissions", style = MaterialTheme.typography.titleMedium, color = p.text)
@@ -786,7 +789,7 @@ private fun SettingsSubpage(
                             Text("Device Folder Access (SAF)", style = MaterialTheme.typography.labelLarge, color = p.cyan)
                             Text(
                                 if (persistedFolders.isEmpty()) "Grant persistent read/write access to Downloads or Projects folder"
-                                else "${persistedFolders.size} folder permission(s) granted via Storage Access Framework",
+                                else "${persistedFolders.size} folder(s) granted • Active: ${state.activeDownloadFolderLabel ?: "Device Folder"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
@@ -797,7 +800,8 @@ private fun SettingsSubpage(
                             modifier = Modifier.testTag("perm_grant_folder_button")
                         )
                     }
-                    persistedFolders.forEach { folderUri ->
+                    persistedFolders.forEach { folderUriStr ->
+                        val parsedUri = remember(folderUriStr) { folderUriStr.toUri() }
                         Spacer(Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -805,21 +809,26 @@ private fun SettingsSubpage(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             TechnicalLtrText(
-                                text = folderUri.lastPathSegment ?: folderUri.toString(),
+                                text = parsedUri.lastPathSegment ?: folderUriStr,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = p.text,
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(
-                                onClick = {
-                                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                                    runCatching { context.contentResolver.releasePersistableUriPermission(folderUri, flags) }
-                                    persistedFolders = context.contentResolver.persistedUriPermissions.map { it.uri }
-                                }
+                                onClick = { onRevokeFolderUri(folderUriStr) }
                             ) {
                                 Text("Revoke", color = p.warning)
                             }
                         }
+                    }
+
+                    if (settings.permissionsSetupDismissed && (!notifGranted || persistedFolders.isEmpty())) {
+                        Spacer(Modifier.height(8.dp))
+                        StudioSecondaryButton(
+                            text = "Show Permissions Setup on Home",
+                            onClick = onResetPermissionsPrompt,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     Spacer(Modifier.height(10.dp))
@@ -913,14 +922,11 @@ private fun SettingsSubpage(
 
             "Notifications" -> item {
                 val context = LocalContext.current
-                var notifGranted by remember {
-                    mutableStateOf(
-                        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                    )
-                }
+                val notifGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    state.isNotificationPermissionGranted ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                 val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-                    notifGranted = granted
+                    onNotificationPermissionResult(granted)
                 }
                 GlassCard {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

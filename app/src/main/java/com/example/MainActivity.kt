@@ -221,9 +221,12 @@ fun TKStudioAppRoot(
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* handled gracefully by StudioNotificationManager checks */ }
+    ) { granted ->
+        viewModel.onNotificationPermissionResult(granted)
+    }
 
     LaunchedEffect(Unit) {
+        viewModel.refreshDevicePermissionsStatus()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -239,6 +242,23 @@ fun TKStudioAppRoot(
             viewModel.saveArtifactToUri(file, uri)
         }
         pendingSaveApkFile = null
+    }
+    val saveBuiltAabLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val file = pendingSaveApkFile
+        if (uri != null && file != null) {
+            viewModel.saveArtifactToUri(file, uri)
+        }
+        pendingSaveApkFile = null
+    }
+    fun launchSaveAsArtifact(file: java.io.File) {
+        pendingSaveApkFile = file
+        if (file.extension.equals("aab", ignoreCase = true)) {
+            saveBuiltAabLauncher.launch(file.name)
+        } else {
+            saveBuiltApkLauncher.launch(file.name)
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -456,7 +476,10 @@ fun TKStudioAppRoot(
                                         onQuickBuild = { viewModel.startBuild() },
                                         apkRepo = viewModel.apkRepo,
                                         onDownloadApk = viewModel::downloadApkToDownloads,
-                                        onSaveApkToUri = viewModel::saveArtifactToUri
+                                        onSaveApkToUri = viewModel::saveArtifactToUri,
+                                        onNotificationPermissionResult = viewModel::onNotificationPermissionResult,
+                                        onFolderPermissionGranted = viewModel::onFolderPermissionGranted,
+                                        onDismissPermissionsPrompt = viewModel::dismissPermissionsSetupPrompt
                                     )
                                 }
 
@@ -623,6 +646,10 @@ fun TKStudioAppRoot(
                                         onExportSettingsJson = viewModel::exportSanitizedSettingsJsonFile,
                                         onSaveGitHubConfig = viewModel::saveGitHubConfig,
                                         onDisconnectGitHub = viewModel::disconnectGitHub,
+                                        onNotificationPermissionResult = viewModel::onNotificationPermissionResult,
+                                        onGrantFolderUri = viewModel::onFolderPermissionGranted,
+                                        onRevokeFolderUri = viewModel::revokeFolderPermission,
+                                        onResetPermissionsPrompt = viewModel::resetPermissionsSetupPrompt,
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
@@ -887,13 +914,11 @@ fun TKStudioAppRoot(
                         downloadError = uiState.completedBuildDownloadError,
                         apkRepo = viewModel.apkRepo,
                         onSaveAs = { file ->
-                            pendingSaveApkFile = file
-                            saveBuiltApkLauncher.launch(file.name)
+                            launchSaveAsArtifact(file)
                         },
                         onDownloadToDownloads = { file ->
                             viewModel.downloadApkToDownloads(file) {
-                                pendingSaveApkFile = file
-                                saveBuiltApkLauncher.launch(file.name)
+                                launchSaveAsArtifact(file)
                             }
                         },
                         onInspectApk = { file ->

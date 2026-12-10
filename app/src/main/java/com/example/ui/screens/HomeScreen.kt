@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -9,11 +11,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +73,7 @@ import com.example.model.ProjectMetadata
 import com.example.model.ProjectType
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GlassCard
+import com.example.ui.components.NeuSurfaceCard
 import com.example.ui.components.SoftChip
 import com.example.ui.components.SoftControl
 import com.example.ui.components.StatusPill
@@ -115,6 +121,9 @@ fun HomeScreen(
     apkRepo: ApkToolRepository? = null,
     onDownloadApk: (File, () -> Unit) -> Unit = { _, _ -> },
     onSaveApkToUri: (File, Uri) -> Unit = { _, _ -> },
+    onNotificationPermissionResult: (Boolean) -> Unit = {},
+    onFolderPermissionGranted: (Uri?) -> Unit = {},
+    onDismissPermissionsPrompt: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
@@ -127,6 +136,16 @@ fun HomeScreen(
         val file = pendingSaveHomeApk
         if (uri != null && file != null) onSaveApkToUri(file, uri)
         pendingSaveHomeApk = null
+    }
+    val homeNotifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onNotificationPermissionResult(granted)
+    }
+    val homeFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) onFolderPermissionGranted(uri)
     }
 
     var showSearch by remember { mutableStateOf(false) }
@@ -504,6 +523,104 @@ fun HomeScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compact Device Permissions Setup Strip (Notifications + Persistent SAF Download/File Folder)
+        val needsNotifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !state.isNotificationPermissionGranted
+        val needsFolderAccess = state.persistedFolderUris.isEmpty()
+        if ((needsNotifications || needsFolderAccess) && !settings.permissionsSetupDismissed) {
+            item {
+                val readyCount = (if (!needsNotifications) 1 else 0) + (if (!needsFolderAccess) 1 else 0)
+                NeuSurfaceCard(
+                    cornerRadius = 18.dp,
+                    accent = p.cyan,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_permissions_setup_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VerifiedUser,
+                                contentDescription = "Device Permissions",
+                                tint = p.cyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Device Permissions",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = p.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            StatusPill(
+                                text = "$readyCount/2",
+                                color = if (readyCount == 2) p.success else p.warning
+                            )
+                        }
+                        TextButton(
+                            onClick = onDismissPermissionsPrompt,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("home_perm_dismiss_button")
+                        ) {
+                            Text("Later", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (needsNotifications) {
+                            StudioSecondaryButton(
+                                text = "Allow Alerts",
+                                icon = Icons.Rounded.Notifications,
+                                onClick = { homeNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_perm_notifications_button")
+                            )
+                        } else {
+                            SoftChip(
+                                label = "Alerts Ready",
+                                selected = true,
+                                icon = Icons.Rounded.CheckCircle,
+                                onClick = {},
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (needsFolderAccess) {
+                            StudioPrimaryButton(
+                                text = "Grant Folder",
+                                icon = Icons.Rounded.FolderOpen,
+                                onClick = { homeFolderLauncher.launch(null) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_perm_folder_button")
+                            )
+                        } else {
+                            SoftChip(
+                                label = state.activeDownloadFolderLabel ?: "Folder Ready",
+                                selected = true,
+                                icon = Icons.Rounded.CheckCircle,
+                                onClick = { homeFolderLauncher.launch(null) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }

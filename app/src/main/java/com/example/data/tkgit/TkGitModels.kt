@@ -207,7 +207,7 @@ data class TkGitBuildConfig(
     val selectedFlavor: String = "default",
     val selectedKeystoreId: String? = null,
     val strictOfflineMode: Boolean = true,
-    val allowOnDeviceUiAstFallback: Boolean = false,
+    val allowOnDeviceUiAstFallback: Boolean = true,
     val runUnitTestPrecheck: Boolean = false,
     val runLintPrecheck: Boolean = false,
     val overrideMinSdk: Int? = null,

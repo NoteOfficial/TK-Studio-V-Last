@@ -37,15 +37,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * Pure Android-SDK WebView Wrapper Runtime compiled into assets/webwrapper/classes.dex
- * and packaged into user-built Web / Web-to-APK applications by TK Studio.
+ * and packaged into user-built Web / Next.js / Web-to-APK applications by TK Studio.
  */
 public class WebWrapperActivity extends Activity {
 
@@ -59,6 +61,7 @@ public class WebWrapperActivity extends Activity {
     private final Set<String> allowedHosts = new HashSet<>();
     private String appName = "TK App";
     private String entryFile = "index.html";
+    private String entryBaseDir = "";
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -83,6 +86,8 @@ public class WebWrapperActivity extends Activity {
                 appName = cfg.optString("appName", appName);
                 entryFile = cleanRelativePath(cfg.optString("entryFile", entryFile));
                 if (entryFile.isEmpty()) entryFile = "index.html";
+                int slashIdx = entryFile.lastIndexOf('/');
+                entryBaseDir = slashIdx >= 0 ? entryFile.substring(0, slashIdx + 1) : "";
                 orientation = cfg.optString("orientation", "unspecified").toLowerCase(Locale.US);
                 statusBarDarkText = cfg.optBoolean("statusBarDarkText", false);
                 JSONObject wv = cfg.optJSONObject("webView");
@@ -122,6 +127,7 @@ public class WebWrapperActivity extends Activity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(jsEnabled);
         settings.setDomStorageEnabled(domStorageEnabled);
+        settings.setDatabaseEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
@@ -132,7 +138,8 @@ public class WebWrapperActivity extends Activity {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         }
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setSupportZoom(false);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
@@ -143,18 +150,20 @@ public class WebWrapperActivity extends Activity {
                 Uri url = request.getUrl();
                 if (url != null && APP_ASSETS_HOST.equalsIgnoreCase(url.getHost())) {
                     String path = url.getPath();
-                    if (path != null && path.startsWith(APP_ASSETS_PREFIX)) {
-                        String rel = cleanRelativePath(path.substring(APP_ASSETS_PREFIX.length()));
-                        if (rel.isEmpty()) rel = entryFile;
-                        try {
-                            InputStream is = getAssets().open(rel);
-                            String mime = guessMimeType(rel);
-                            Map<String, String> headers = new HashMap<>();
-                            headers.put("Access-Control-Allow-Origin", "https://" + APP_ASSETS_HOST);
-                            return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, is);
-                        } catch (IOException ignored) {
-                            return null;
+                    String rawRel = "";
+                    if (path != null) {
+                        if (path.startsWith(APP_ASSETS_PREFIX)) {
+                            rawRel = path.substring(APP_ASSETS_PREFIX.length());
+                        } else {
+                            rawRel = path;
                         }
+                    }
+                    String rel = cleanRelativePath(rawRel);
+                    if (rel.isEmpty()) rel = entryFile;
+
+                    WebResourceResponse resolved = openAssetResponse(rel, request.isForMainFrame());
+                    if (resolved != null) {
+                        return resolved;
                     }
                 }
                 return super.shouldInterceptRequest(view, request);
@@ -166,6 +175,13 @@ public class WebWrapperActivity extends Activity {
                 if (uri == null) return true;
                 String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.US);
                 String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.US);
+                if ("mailto".equals(scheme) || "tel".equals(scheme)) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    } catch (Throwable ignored) {
+                    }
+                    return true;
+                }
                 if (!"https".equals(scheme)) {
                     return true;
                 }
@@ -260,6 +276,46 @@ public class WebWrapperActivity extends Activity {
         root.requestApplyInsets();
 
         webView.loadUrl("https://" + APP_ASSETS_HOST + APP_ASSETS_PREFIX + entryFile);
+    }
+
+    private WebResourceResponse openAssetResponse(String rel, boolean isMainFrame) {
+        List<String> candidates = new ArrayList<>();
+        candidates.add(rel);
+        if (!entryBaseDir.isEmpty()) {
+            candidates.add(entryBaseDir + rel);
+        }
+        candidates.add("public/" + rel);
+        candidates.add("out/" + rel);
+        candidates.add("dist/" + rel);
+        candidates.add("www/" + rel);
+        candidates.add("assets/" + rel);
+        if (!rel.contains(".")) {
+            candidates.add(rel + ".html");
+            candidates.add(rel + "/index.html");
+            if (!entryBaseDir.isEmpty()) {
+                candidates.add(entryBaseDir + rel + ".html");
+                candidates.add(entryBaseDir + rel + "/index.html");
+            }
+            candidates.add("out/" + rel + ".html");
+            if (isMainFrame) {
+                candidates.add(entryFile);
+            }
+        }
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Access-Control-Allow-Origin", "https://" + APP_ASSETS_HOST);
+
+        for (String candidate : candidates) {
+            if (candidate == null || candidate.isEmpty()) continue;
+            try {
+                InputStream is = getAssets().open(candidate);
+                String mime = guessMimeType(candidate);
+                return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, is);
+            } catch (IOException ignored) {
+                // Try next asset resolution path
+            }
+        }
+        return null;
     }
 
     @SuppressWarnings("deprecation")
@@ -387,17 +443,23 @@ public class WebWrapperActivity extends Activity {
     private static String guessMimeType(String path) {
         String lower = path.toLowerCase(Locale.US);
         if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
-        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "application/javascript";
         if (lower.endsWith(".css")) return "text/css";
-        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".json") || lower.endsWith(".webmanifest")) return "application/json";
         if (lower.endsWith(".svg")) return "image/svg+xml";
         if (lower.endsWith(".png")) return "image/png";
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
         if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".avif")) return "image/avif";
+        if (lower.endsWith(".ico")) return "image/x-icon";
         if (lower.endsWith(".gif")) return "image/gif";
         if (lower.endsWith(".woff2")) return "font/woff2";
         if (lower.endsWith(".woff")) return "font/woff";
         if (lower.endsWith(".ttf")) return "font/ttf";
+        if (lower.endsWith(".otf")) return "font/otf";
+        if (lower.endsWith(".mp3")) return "audio/mpeg";
+        if (lower.endsWith(".mp4")) return "video/mp4";
+        if (lower.endsWith(".webm")) return "video/webm";
         if (lower.endsWith(".wasm")) return "application/wasm";
         return "application/octet-stream";
     }

@@ -93,10 +93,11 @@ object MultiLanguageLiveRuntime {
     ): LanguageExecutionResult {
         val started = System.currentTimeMillis()
         val diagnostics = mutableListOf<LanguageDiagnostic>()
+        val ignoredDirs = setOf("node_modules", ".next", ".git", ".tkstudio_git", "build", "builds", ".gradle")
 
         // Collect all project CSS files
         val cssFiles = projectDir.walkTopDown()
-            .onEnter { dir -> dir.name !in setOf("node_modules", ".next", ".git", ".tkstudio_git", "build", "builds", ".gradle") }
+            .onEnter { dir -> dir.name !in ignoredDirs }
             .filter { it.isFile && it.extension.equals("css", true) }
             .sortedBy { it.name }
             .toList()
@@ -104,9 +105,12 @@ object MultiLanguageLiveRuntime {
             cssFiles.forEach { cssFile ->
                 val raw = unsavedTabsByCanonicalPath[runCatching { cssFile.canonicalPath }.getOrNull()]
                     ?: runCatching { cssFile.readText() }.getOrDefault("")
-                // Strip Tailwind @tailwind directives that aren't valid raw CSS outside PostCSS
+                // Strip Tailwind @tailwind / @import directives that aren't valid raw CSS outside PostCSS
                 val cleaned = raw.lines()
-                    .filterNot { it.trim().startsWith("@tailwind") || it.trim().startsWith("@import") }
+                    .filterNot {
+                        val t = it.trim()
+                        t.startsWith("@tailwind") || t.startsWith("@import") || t.startsWith("@theme")
+                    }
                     .joinToString("\n")
                 if (cleaned.isNotBlank()) {
                     appendLine("/* ${cssFile.name} */")
@@ -130,19 +134,83 @@ object MultiLanguageLiveRuntime {
             )
         }
 
-        val rawSource = unsavedTabsByCanonicalPath[runCatching { entryFile.canonicalPath }.getOrNull()]
-            ?: runCatching { entryFile.readText() }.getOrDefault("")
+        // Index all project JS/TS/JSX/TSX modules for multi-file bundling
+        val allModuleFiles = projectDir.walkTopDown()
+            .onEnter { dir -> dir.name !in ignoredDirs }
+            .filter {
+                it.isFile &&
+                    it.extension.lowercase() in setOf("tsx", "ts", "jsx", "js", "mjs", "cjs") &&
+                    !it.name.endsWith(".d.ts") &&
+                    !it.name.startsWith("next.config.") &&
+                    !it.name.startsWith("tailwind.config.") &&
+                    !it.name.startsWith("postcss.config.") &&
+                    !it.name.startsWith("eslint")
+            }
+            .associateBy {
+                runCatching { it.relativeTo(projectDir).path.replace(File.separatorChar, '/') }.getOrDefault(it.name)
+            }
 
-        // Basic bracket/brace sanity check for immediate feedback
-        checkBalancedDelimiters(rawSource).forEach { diagnostics.add(it) }
+        val entryRel = runCatching { entryFile.relativeTo(projectDir).path.replace(File.separatorChar, '/') }
+            .getOrDefault(entryFile.name)
 
-        val preparedJsSource = preprocessTypeScriptReactSource(rawSource)
-        val escapedCode = preparedJsSource
+        // Recursively collect reachable local modules + precomputed import resolution table
+        val hasSrcRoot = File(projectDir, "src").isDirectory
+        val collectedModules = linkedMapOf<String, String>()
+        val resolveTable = linkedMapOf<String, String>()
+        val queue = ArrayDeque<String>()
+        queue.addLast(entryRel)
+
+        val importSpecRegex = Regex("""(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']""")
+
+        while (queue.isNotEmpty() && collectedModules.size < 120) {
+            val curRel = queue.removeFirst()
+            if (collectedModules.containsKey(curRel)) continue
+            val modFile = allModuleFiles[curRel] ?: File(projectDir, curRel).takeIf { it.isFile } ?: continue
+            val rawModSource = unsavedTabsByCanonicalPath[runCatching { modFile.canonicalPath }.getOrNull()]
+                ?: runCatching { modFile.readText() }.getOrDefault("")
+            if (curRel == entryRel) {
+                checkBalancedDelimiters(rawModSource, ignoreJsxApostrophes = true).forEach { diagnostics.add(it) }
+            }
+            collectedModules[curRel] = preprocessTypeScriptReactSource(rawModSource, setDefaultMarker = (curRel == entryRel))
+
+            importSpecRegex.findAll(rawModSource).forEach { m ->
+                val spec = m.groupValues[1].trim()
+                val resolvedRel = resolveLocalModuleRel(curRel, spec, allModuleFiles, hasSrcRoot)
+                if (resolvedRel != null) {
+                    resolveTable["$curRel::$spec"] = resolvedRel
+                    if (!collectedModules.containsKey(resolvedRel)) {
+                        queue.addLast(resolvedRel)
+                    }
+                }
+            }
+        }
+
+        fun escapeJsTemplate(s: String): String = s
             .replace("\\", "\\\\")
             .replace("`", "\\`")
             .replace("\${", "\\\${")
             .replace("</script>", "<\\/script>")
 
+        val modulesMapJs = buildString {
+            appendLine("{")
+            val entriesList = collectedModules.entries.toList()
+            entriesList.forEachIndexed { idx, (relPath, code) ->
+                val comma = if (idx < entriesList.lastIndex) "," else ""
+                appendLine("      ${jsonQuote(relPath)}: `${escapeJsTemplate(code)}` $comma")
+            }
+            append("    }")
+        }
+        val resolveMapJs = buildString {
+            append("{")
+            val entriesList = resolveTable.entries.toList()
+            entriesList.forEachIndexed { idx, (k, v) ->
+                val comma = if (idx < entriesList.lastIndex) "," else ""
+                append("${jsonQuote(k)}: ${jsonQuote(v)}$comma")
+            }
+            append("}")
+        }
+
+        val escapedEntryRel = jsonQuote(entryRel)
         val escapedTitle = appTitle.replace("<", "&lt;").replace(">", "&gt;")
 
         val html = """
@@ -155,22 +223,55 @@ object MultiLanguageLiveRuntime {
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #07131d; color: #eaf4ff; min-height: 100vh; }
+    body { margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; background: #07131d; color: #eaf4ff; min-height: 100vh; }
+    img { max-width: 100%; height: auto; display: block; }
+    a { color: inherit; text-decoration: none; }
     .min-h-screen { min-height: 100vh; }
-    .flex { display: flex; }
-    .flex-col { flex-direction: column; }
-    .items-center { align-items: center; }
-    .justify-center { justify-content: center; }
-    .justify-between { justify-content: space-between; }
-    .gap-2 { gap: 8px; } .gap-3 { gap: 12px; } .gap-4 { gap: 16px; }
-    .p-4 { padding: 16px; } .p-6 { padding: 24px; } .px-4 { padding-left: 16px; padding-right: 16px; } .py-2 { padding-top: 8px; padding-bottom: 8px; }
-    .rounded-xl { border-radius: 14px; } .rounded-2xl { border-radius: 18px; } .rounded-full { border-radius: 9999px; }
-    .text-xl { font-size: 20px; } .text-2xl { font-size: 24px; font-weight: 700; } .text-sm { font-size: 13px; }
-    .font-bold { font-weight: 700; } .font-semibold { font-weight: 600; }
+    .w-full { width: 100%; } .h-full { height: 100%; }
+    .max-w-7xl { max-width: 1280px; } .max-w-6xl { max-width: 1152px; } .max-w-5xl { max-width: 1024px; } .max-w-4xl { max-width: 896px; }
+    .mx-auto { margin-left: auto; margin-right: auto; }
+    .relative { position: relative; } .absolute { position: absolute; } .sticky { position: sticky; top: 0; z-index: 20; } .fixed { position: fixed; z-index: 30; }
+    .inset-0 { inset: 0; }
+    .block { display: block; } .inline-block { display: inline-block; } .inline-flex { display: inline-flex; }
+    .flex { display: flex; } .flex-1 { flex: 1 1 0%; } .flex-wrap { flex-wrap: wrap; } .flex-col { flex-direction: column; } .flex-row { flex-direction: row; }
+    .grid { display: grid; }
+    .grid-cols-1 { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+    .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    @media (min-width: 640px) {
+      .sm\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .sm\:flex-row { flex-direction: row; }
+    }
+    @media (min-width: 768px) {
+      .md\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .md\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .md\:grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .md\:flex { display: flex; }
+      .md\:flex-row { flex-direction: row; }
+    }
+    .items-center { align-items: center; } .items-start { align-items: flex-start; }
+    .justify-center { justify-content: center; } .justify-between { justify-content: space-between; }
+    .gap-1 { gap: 4px; } .gap-2 { gap: 8px; } .gap-3 { gap: 12px; } .gap-4 { gap: 16px; } .gap-6 { gap: 24px; } .gap-8 { gap: 32px; }
+    .space-y-2 > * + * { margin-top: 8px; } .space-y-4 > * + * { margin-top: 16px; } .space-y-6 > * + * { margin-top: 24px; }
+    .p-2 { padding: 8px; } .p-3 { padding: 12px; } .p-4 { padding: 16px; } .p-5 { padding: 20px; } .p-6 { padding: 24px; } .p-8 { padding: 32px; }
+    .px-3 { padding-left: 12px; padding-right: 12px; } .px-4 { padding-left: 16px; padding-right: 16px; } .px-6 { padding-left: 24px; padding-right: 24px; }
+    .py-1 { padding-top: 4px; padding-bottom: 4px; } .py-2 { padding-top: 8px; padding-bottom: 8px; } .py-3 { padding-top: 12px; padding-bottom: 12px; } .py-4 { padding-top: 16px; padding-bottom: 16px; } .py-8 { padding-top: 32px; padding-bottom: 32px; } .py-12 { padding-top: 48px; padding-bottom: 48px; }
+    .mt-2 { margin-top: 8px; } .mt-4 { margin-top: 16px; } .mb-2 { margin-bottom: 8px; } .mb-4 { margin-bottom: 16px; }
+    .rounded-lg { border-radius: 10px; } .rounded-xl { border-radius: 14px; } .rounded-2xl { border-radius: 18px; } .rounded-full { border-radius: 9999px; }
+    .border { border: 1px solid rgba(148,163,184,0.22); }
+    .shadow-md { box-shadow: 0 6px 18px rgba(0,0,0,0.24); } .shadow-lg { box-shadow: 0 14px 32px rgba(0,0,0,0.34); }
+    .text-xs { font-size: 11px; } .text-sm { font-size: 13px; } .text-base { font-size: 15px; }
+    .text-lg { font-size: 18px; } .text-xl { font-size: 20px; } .text-2xl { font-size: 24px; font-weight: 700; } .text-3xl { font-size: 30px; font-weight: 800; } .text-4xl { font-size: 36px; font-weight: 800; }
+    .font-medium { font-weight: 500; } .font-semibold { font-weight: 600; } .font-bold { font-weight: 700; }
+    .text-center { text-align: center; } .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .overflow-hidden { overflow: hidden; }
+    .object-cover { object-fit: cover; } .aspect-square { aspect-ratio: 1 / 1; }
+    .text-white { color: #ffffff; } .text-slate-300 { color: #cbd5e1; } .text-slate-400 { color: #94a3b8; }
+    .bg-slate-900 { background-color: #0f172a; } .bg-slate-950 { background-color: #020617; } .bg-gray-900 { background-color: #111827; }
     button { cursor: pointer; font: inherit; border: 1px solid rgba(56,189,248,0.45); background: #0284c7; color: #fff; padding: 9px 16px; border-radius: 12px; }
     button:active { opacity: 0.85; }
     input, textarea, select { font: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(148,163,184,0.35); background: rgba(15,23,42,0.85); color: #f8fafc; }
-    .tk-next-card { background: rgba(15,28,46,0.92); border: 1px solid rgba(56,189,248,0.28); border-radius: 18px; padding: 18px; margin: 14px; box-shadow: 0 12px 30px rgba(0,0,0,0.35); }
+    .tk-next-card { background: rgba(15,28,46,0.94); border: 1px solid rgba(56,189,248,0.28); border-radius: 18px; padding: 18px; margin: 14px; box-shadow: 0 12px 30px rgba(0,0,0,0.35); }
     $cssBundle
   </style>
 </head>
@@ -184,6 +285,8 @@ object MultiLanguageLiveRuntime {
     var __effectCursor = 0;
     var __rootComponent = null;
     var __renderScheduled = false;
+    var __SVG_TAGS = { svg:1, path:1, circle:1, rect:1, line:1, polyline:1, polygon:1, ellipse:1, g:1, defs:1, linearGradient:1, stop:1, text:1 };
+    var __SVG_ATTR_MAP = { strokeWidth:'stroke-width', strokeLinecap:'stroke-linecap', strokeLinejoin:'stroke-linejoin', fillRule:'fill-rule', clipRule:'clip-rule', stopColor:'stop-color', stopOpacity:'stop-opacity', strokeDasharray:'stroke-dasharray' };
 
     function __rerender() {
       if (__renderScheduled) return;
@@ -227,15 +330,66 @@ object MultiLanguageLiveRuntime {
 
     function useMemo(fn) { return fn(); }
     function useCallback(fn) { return fn; }
+    function useContext(ctx) { return ctx && '_val' in ctx ? ctx._val : (ctx ? ctx._defaultValue : undefined); }
+    function createContext(defVal) {
+      var ctx = { _defaultValue: defVal, _val: defVal };
+      ctx.Provider = function(props) { ctx._val = props ? props.value : defVal; return props ? props.children : null; };
+      ctx.Consumer = function(props) { return props && typeof props.children === 'function' ? props.children(ctx._val) : null; };
+      return ctx;
+    }
 
     var Fragment = function(props) { return props && props.children ? props.children : []; };
     var Link = function(props) {
       return __h('a', Object.assign({}, props || {}, { href: (props && props.href) || '#' }), props && props.children);
     };
     var Image = function(props) {
-      return __h('img', Object.assign({ alt: (props && props.alt) || 'image' }, props || {}));
+      var src = props && props.src && typeof props.src === 'object' ? props.src.src : (props && props.src);
+      return __h('img', Object.assign({ alt: (props && props.alt) || 'image' }, props || {}, { src: src || '' }));
     };
     var Head = function() { return null; };
+
+    function __cn() {
+      var out = [];
+      for (var i = 0; i < arguments.length; i++) {
+        var a = arguments[i];
+        if (!a) continue;
+        if (typeof a === 'string') out.push(a);
+        else if (Array.isArray(a)) out.push(a.filter(Boolean).join(' '));
+        else if (typeof a === 'object') {
+          Object.keys(a).forEach(function(k) { if (a[k]) out.push(k); });
+        }
+      }
+      return out.join(' ');
+    }
+
+    function __makeIconProxy() {
+      if (typeof Proxy === 'undefined') return {};
+      return new Proxy({}, {
+        get: function(_, prop) {
+          if (prop === '__esModule') return true;
+          return function(props) {
+            var p = props || {};
+            return __h('svg', {
+              width: p.size || 18, height: p.size || 18, viewBox: '0 0 24 24',
+              fill: 'none', stroke: 'currentColor', strokeWidth: '2',
+              strokeLinecap: 'round', strokeLinejoin: 'round',
+              className: p.className || '', style: Object.assign({ display: 'inline-block', verticalAlign: 'middle' }, p.style || {})
+            }, __h('circle', { cx: 12, cy: 12, r: 9 }), __h('path', { d: 'M9 12l2 2 4-4' }));
+          };
+        }
+      });
+    }
+
+    function __makeMotionProxy() {
+      if (typeof Proxy === 'undefined') return {};
+      return new Proxy({}, {
+        get: function(_, tag) {
+          return function(props) {
+            return __h(String(tag || 'div'), props || {}, props && props.children);
+          };
+        }
+      });
+    }
 
     function __h(type, props) {
       var children = [];
@@ -248,7 +402,7 @@ object MultiLanguageLiveRuntime {
         else if (children.length > 1) merged.children = children;
         return type(merged);
       }
-      return { tag: type, props: props || {}, children: children };
+      return { tag: type || 'div', props: props || {}, children: children };
     }
 
     function __flatten(item, out) {
@@ -272,26 +426,35 @@ object MultiLanguageLiveRuntime {
       if (typeof vnode !== 'object' || !vnode.tag) {
         return document.createTextNode(String(vnode));
       }
-      var el = document.createElement(vnode.tag);
+      var isSvg = Boolean(__SVG_TAGS[vnode.tag]);
+      var el = isSvg
+        ? document.createElementNS('http://www.w3.org/2000/svg', vnode.tag)
+        : document.createElement(vnode.tag);
       var props = vnode.props || {};
       Object.keys(props).forEach(function(k) {
         if (k === 'children' || k === 'key' || k === 'ref') return;
         var val = props[k];
-        if (k === 'className') { el.setAttribute('class', val); return; }
+        if (k === 'dangerouslySetInnerHTML' && val && val.__html != null) {
+          el.innerHTML = String(val.__html);
+          return;
+        }
+        if (k === 'className') { el.setAttribute('class', val || ''); return; }
+        if (k === 'htmlFor') { el.setAttribute('for', val || ''); return; }
         if (k === 'style' && val && typeof val === 'object') {
           Object.keys(val).forEach(function(sk) { el.style[sk] = val[sk]; });
           return;
         }
         if (k.indexOf('on') === 0 && typeof val === 'function') {
           var evt = k.slice(2).toLowerCase();
-          if (evt === 'change' && (vnode.tag === 'input' || vnode.tag === 'textarea')) evt = 'input';
+          if (evt === 'change' && (vnode.tag === 'input' || vnode.tag === 'textarea' || vnode.tag === 'select')) evt = 'input';
           el.addEventListener(evt, val);
           return;
         }
-        if (k === 'value' && ('value' in el)) { el.value = val == null ? '' : String(val); return; }
-        if (k === 'checked' && ('checked' in el)) { el.checked = Boolean(val); return; }
+        if (!isSvg && k === 'value' && ('value' in el)) { el.value = val == null ? '' : String(val); return; }
+        if (!isSvg && k === 'checked' && ('checked' in el)) { el.checked = Boolean(val); return; }
         if (typeof val === 'boolean') { if (val) el.setAttribute(k, ''); return; }
-        if (val != null) el.setAttribute(k, String(val));
+        var attrName = isSvg && __SVG_ATTR_MAP[k] ? __SVG_ATTR_MAP[k] : k;
+        if (val != null) el.setAttribute(attrName, String(val));
       });
       (vnode.children || []).forEach(function(ch) { el.appendChild(__toDom(ch)); });
       return el;
@@ -355,7 +518,7 @@ object MultiLanguageLiveRuntime {
             continue;
           }
           var attr = '';
-          while (i < n && /[A-Za-z0-9_-]/.test(src[i])) attr += src[i++];
+          while (i < n && /[A-Za-z0-9_:-]/.test(src[i])) attr += src[i++];
           if (!attr) { i++; continue; }
           skipWs();
           if (src[i] === '=') {
@@ -391,7 +554,7 @@ object MultiLanguageLiveRuntime {
             flushText();
             i++;
             var ex = readExpr().trim();
-            if (ex && ex.indexOf('/*') !== 0) ch.push(ex);
+            if (ex && ex.indexOf('/*') !== 0 && ex.indexOf('//') !== 0) ch.push(ex);
             continue;
           }
           if (src[i] === '<' && (src[i + 1] === '>' || /[A-Za-z]/.test(src[i + 1] || ''))) {
@@ -434,14 +597,66 @@ object MultiLanguageLiveRuntime {
     }
 
     try {
-      var __rawSource = `$escapedCode`;
-      var __jsCode = __transpileJsx(__rawSource);
-      var React = { createElement: __h, Fragment: Fragment, useState: useState, useEffect: useEffect, useRef: useRef, useMemo: useMemo, useCallback: useCallback };
-      var __fn = new Function(
-        'React', 'useState', 'useEffect', 'useRef', 'useMemo', 'useCallback', 'Fragment', 'Link', 'Image', 'Head', '__h',
-        'var exports = {}; var module = { exports: exports };\n' + __jsCode + '\nreturn (typeof __TK_DEFAULT_COMPONENT !== "undefined" ? __TK_DEFAULT_COMPONENT : (module.exports.default || module.exports || null));'
-      );
-      __rootComponent = __fn(React, useState, useEffect, useRef, useMemo, useCallback, Fragment, Link, Image, Head, __h);
+      var React = {
+        createElement: __h, Fragment: Fragment,
+        useState: useState, useEffect: useEffect, useRef: useRef,
+        useMemo: useMemo, useCallback: useCallback,
+        useContext: useContext, createContext: createContext
+      };
+      var __tkRawModules = $modulesMapJs;
+      var __tkResolveMap = $resolveMapJs;
+      var __tkModuleCache = {};
+      var __iconProxy = __makeIconProxy();
+      var __motionProxy = __makeMotionProxy();
+      var __navShim = {
+        useRouter: function() { return { push:function(){}, replace:function(){}, back:function(){}, refresh:function(){}, prefetch:function(){} }; },
+        usePathname: function() { return '/'; },
+        useSearchParams: function() { return new URLSearchParams(); },
+        useParams: function() { return {}; },
+        redirect: function() {},
+        notFound: function() {}
+      };
+      function __tkDefault(m) {
+        return (m && m.__esModule && ('default' in m)) ? m.default : m;
+      }
+      function __tkRequire(fromKey, spec) {
+        if (spec === 'react') return Object.assign({ __esModule: true, default: React }, React);
+        if (spec === 'react-dom' || spec === 'react-dom/client') return { __esModule: true, createRoot: function() { return { render:function(){} }; } };
+        if (spec === 'next/link') return { __esModule: true, default: Link };
+        if (spec === 'next/image') return { __esModule: true, default: Image };
+        if (spec === 'next/head') return { __esModule: true, default: Head };
+        if (spec === 'next/navigation' || spec === 'next/router') return __navShim;
+        if (spec.indexOf('next/font') === 0) return __iconProxy;
+        if (spec === 'lucide-react' || spec.indexOf('@heroicons') === 0 || spec.indexOf('react-icons') === 0) return __iconProxy;
+        if (spec === 'framer-motion') return { __esModule: true, motion: __motionProxy, AnimatePresence: Fragment };
+        if (spec === 'clsx' || spec === 'tailwind-merge') return { __esModule: true, default: __cn, clsx: __cn, twMerge: __cn, cn: __cn };
+        if (/\.(css|scss|sass|less)$/.test(spec)) return {};
+        if (/\.(png|jpg|jpeg|webp|svg|gif)$/.test(spec)) return { default: spec, src: spec };
+        var targetKey = __tkResolveMap[fromKey + '::' + spec] || spec;
+        if (__tkModuleCache[targetKey]) return __tkModuleCache[targetKey].exports;
+        var src = __tkRawModules[targetKey];
+        if (!src) return {};
+        var mod = { exports: {} };
+        __tkModuleCache[targetKey] = mod;
+        var jsCode = __transpileJsx(src);
+        var fn = new Function(
+          'module', 'exports', 'require', '__tkDefault', 'React',
+          'useState', 'useEffect', 'useRef', 'useMemo', 'useCallback', 'useContext', 'createContext',
+          'Fragment', 'Link', 'Image', 'Head', '__h',
+          jsCode + '\nif (typeof __TK_DEFAULT_COMPONENT !== "undefined" && !module.exports.default) { module.exports.__esModule = true; module.exports.default = __TK_DEFAULT_COMPONENT; }'
+        );
+        fn(
+          mod, mod.exports, function(s) { return __tkRequire(targetKey, s); }, __tkDefault, React,
+          useState, useEffect, useRef, useMemo, useCallback, useContext, createContext,
+          Fragment, Link, Image, Head, __h
+        );
+        return mod.exports;
+      }
+
+      var __entryExports = __tkRequire('__entry__', $escapedEntryRel);
+      __rootComponent = (__entryExports && typeof __entryExports.default === 'function')
+        ? __entryExports.default
+        : (typeof __entryExports === 'function' ? __entryExports : null);
       if (typeof __rootComponent === 'function') {
         __mountRoot();
       } else {
@@ -460,60 +675,244 @@ object MultiLanguageLiveRuntime {
         return LanguageExecutionResult(
             language = LiveCodingLanguage.NEXT_JS,
             success = diagnostics.none { it.severity == "ERROR" },
-            outputLines = listOf("Bundled Next.js/React entry '${entryFile.name}' (${cssFiles.size} CSS file(s))"),
+            outputLines = listOf("Bundled Next.js/React entry '${entryFile.name}' (${collectedModules.size} module(s), ${cssFiles.size} CSS file(s))"),
             diagnostics = diagnostics,
             generatedHtml = html,
             executionMs = System.currentTimeMillis() - started
         )
     }
 
-    internal fun preprocessTypeScriptReactSource(raw: String): String {
+    private fun resolveLocalModuleRel(
+        fromRel: String,
+        spec: String,
+        allModules: Map<String, File>,
+        hasSrcRoot: Boolean
+    ): String? {
+        if (!spec.startsWith("./") && !spec.startsWith("../") && !spec.startsWith("@/") && !spec.startsWith("~/")) {
+            return null
+        }
+        val basePath = when {
+            spec.startsWith("@/") -> (if (hasSrcRoot) "src/" else "") + spec.removePrefix("@/")
+            spec.startsWith("~/") -> spec.removePrefix("~/")
+            else -> {
+                val parent = fromRel.substringBeforeLast('/', "")
+                val parts = if (parent.isEmpty()) mutableListOf() else parent.split('/').toMutableList()
+                spec.split('/').forEach { seg ->
+                    when (seg) {
+                        "", "." -> Unit
+                        ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.lastIndex)
+                        else -> parts.add(seg)
+                    }
+                }
+                parts.joinToString("/")
+            }
+        }
+        val suffixes = listOf("", ".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.ts", "/index.jsx", "/index.js")
+        for (sfx in suffixes) {
+            val cand = "$basePath$sfx"
+            if (allModules.containsKey(cand)) return cand
+        }
+        return null
+    }
+
+    private fun jsonQuote(s: String): String =
+        "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+    internal fun preprocessTypeScriptReactSource(
+        raw: String,
+        setDefaultMarker: Boolean = true
+    ): String {
+        // 1. Remove multi-line interface/type declarations & convert multi-line imports cleanly
+        val noInterfaces = stripTypeScriptDeclarations(raw)
         val out = StringBuilder()
         var defaultExportName: String? = null
-        raw.lines().forEach { line ->
+        val exportedNames = mutableListOf<String>()
+        val lines = noInterfaces.lines()
+        var idx = 0
+        var impCounter = 0
+
+        while (idx < lines.size) {
+            val line = lines[idx]
             val trimmed = line.trim()
             if (trimmed == "'use client';" || trimmed == "\"use client\";" ||
                 trimmed == "'use client'" || trimmed == "\"use client\""
             ) {
-                return@forEach
+                idx++
+                continue
             }
-            if (trimmed.startsWith("import ") && trimmed.contains(" from ")) {
-                return@forEach
-            }
-            if (trimmed.startsWith("interface ") || trimmed.startsWith("export interface ") ||
-                trimmed.startsWith("type ") || trimmed.startsWith("export type ")
-            ) {
-                return@forEach
-            }
-            var processed = line
-            val exportFnMatch = Regex("""^\s*export\s+default\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)""").find(processed)
-            if (exportFnMatch != null) {
-                defaultExportName = exportFnMatch.groupValues[1]
-                processed = processed.replace(Regex("""export\s+default\s+(?:async\s+)?"""), "")
-            } else if (trimmed.startsWith("export default function")) {
-                defaultExportName = "__TKDefaultPage"
-                processed = processed.replace(Regex("""export\s+default\s+function"""), "function __TKDefaultPage")
-            } else {
-                val exportIdMatch = Regex("""^\s*export\s+default\s+([A-Za-z0-9_]+)\s*;?\s*$""").find(trimmed)
-                if (exportIdMatch != null) {
-                    defaultExportName = exportIdMatch.groupValues[1]
-                    return@forEach
+            if (trimmed.startsWith("import ")) {
+                val stmtBuf = StringBuilder(line)
+                while (idx + 1 < lines.size && !stmtBuf.toString().contains(" from ") && !trimmed.endsWith(";")) {
+                    val cur = stmtBuf.toString().trim()
+                    if ((cur.startsWith("import \"") || cur.startsWith("import '")) && (cur.endsWith("\"") || cur.endsWith("'"))) break
+                    idx++
+                    stmtBuf.append(' ').append(lines[idx].trim())
                 }
-                processed = processed.replace(Regex("""^\s*export\s+"""), "")
+                val stmt = stmtBuf.toString().trim().removeSuffix(";")
+                convertEsImportToRequire(stmt, impCounter++)?.let { converted ->
+                    out.appendLine(converted)
+                }
+                idx++
+                continue
             }
-            // Remove simple TS parameter & hook generic annotations cleanly
+
+            var processed = line
+            val exportDefaultFnMatch = Regex("""^\s*export\s+default\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)""").find(processed)
+            val exportDefaultAnonFn = Regex("""^\s*export\s+default\s+(?:async\s+)?function\s*\(""").containsMatchIn(processed)
+            val exportDefaultIdMatch = Regex("""^\s*export\s+default\s+([A-Za-z0-9_]+)\s*;?\s*$""").find(trimmed)
+            val exportNamedList = Regex("""^\s*export\s+\{([^}]+)\}\s*;?\s*$""").find(trimmed)
+
+            when {
+                exportDefaultFnMatch != null -> {
+                    defaultExportName = exportDefaultFnMatch.groupValues[1]
+                    processed = processed.replace(Regex("""export\s+default\s+(?:async\s+)?"""), "")
+                }
+                exportDefaultAnonFn -> {
+                    defaultExportName = "__TKDefaultPage"
+                    processed = processed.replace(Regex("""export\s+default\s+(?:async\s+)?function"""), "function __TKDefaultPage")
+                }
+                exportDefaultIdMatch != null -> {
+                    defaultExportName = exportDefaultIdMatch.groupValues[1]
+                    idx++
+                    continue
+                }
+                exportNamedList != null -> {
+                    exportNamedList.groupValues[1].split(',').forEach { part ->
+                        val p = part.trim()
+                        if (p.contains(" as ")) {
+                            val srcN = p.substringBefore(" as ").trim()
+                            val dstN = p.substringAfter(" as ").trim()
+                            out.appendLine("module.exports.$dstN = $srcN;")
+                        } else if (p.isNotEmpty()) {
+                            out.appendLine("module.exports.$p = $p;")
+                        }
+                    }
+                    idx++
+                    continue
+                }
+                else -> {
+                    val namedDeclMatch = Regex("""^\s*export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z0-9_]+)""").find(processed)
+                    if (namedDeclMatch != null) {
+                        exportedNames.add(namedDeclMatch.groupValues[1])
+                    }
+                    processed = processed.replace(Regex("""^\s*export\s+"""), "")
+                }
+            }
+
             processed = processed
                 .replace(Regex("""useState<[^>]+>\("""), "useState(")
                 .replace(Regex("""useRef<[^>]+>\("""), "useRef(")
+                .replace(Regex("""useCallback<[^>]+>\("""), "useCallback(")
+                .replace(Regex("""useMemo<[^>]+>\("""), "useMemo(")
                 .replace(Regex("""\(\{\s*([^}]+)\s*\}\s*:\s*[^)]+\)"""), "({ $1 })")
-                .replace(Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:string|number|boolean|any|void|React\.[A-Za-z0-9_<>.]+)(?=\s*[,)=])"""), "$1")
+                .replace(Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*\??\s*:\s*(?:string|number|boolean|any|unknown|void|never|React\.[A-Za-z0-9_<>.]+|JSX\.Element)(?:\[\])?(?=\s*[,)=])"""), "$1")
                 .replace(Regex("""\)\s*:\s*(?:JSX\.Element|React\.ReactNode|Promise<[^>]+>|void|string|number|boolean)\s*\{"""), ") {")
+                .replace(Regex("""\s+as\s+(?:const|any|unknown|string|number|boolean|[A-Z][A-Za-z0-9_<>.]*(?:\[\])?)\b"""), "")
             out.appendLine(processed)
+            idx++
+        }
+
+        exportedNames.distinct().forEach { n ->
+            out.appendLine("if (typeof $n !== 'undefined') module.exports.$n = $n;")
         }
         if (defaultExportName != null) {
-            out.appendLine("var __TK_DEFAULT_COMPONENT = $defaultExportName;")
+            out.appendLine("module.exports.default = $defaultExportName;")
+            if (setDefaultMarker) {
+                out.appendLine("var __TK_DEFAULT_COMPONENT = $defaultExportName;")
+            }
         }
         return out.toString()
+    }
+
+    private fun stripTypeScriptDeclarations(source: String): String {
+        val sb = StringBuilder(source.length)
+        var i = 0
+        val n = source.length
+        while (i < n) {
+            val isLineStart = i == 0 || source[i - 1] == '\n'
+            if (isLineStart) {
+                var j = i
+                while (j < n && (source[j] == ' ' || source[j] == '\t')) j++
+                val rest = source.substring(j)
+                if (rest.startsWith("interface ") || rest.startsWith("export interface ") ||
+                    rest.startsWith("declare ") ||
+                    Regex("""^(?:export\s+)?type\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^>]+>)?\s*=""").containsMatchIn(rest.lineSequence().firstOrNull().orEmpty())
+                ) {
+                    // Skip balanced {...} block or up to semicolon/newline
+                    var k = j
+                    var braceDepth = 0
+                    var sawBrace = false
+                    while (k < n) {
+                        val c = source[k]
+                        if (c == '{') { braceDepth++; sawBrace = true }
+                        else if (c == '}') {
+                            braceDepth--
+                            if (sawBrace && braceDepth <= 0) {
+                                k++
+                                if (k < n && source[k] == ';') k++
+                                while (k < n && source[k] != '\n') k++
+                                break
+                            }
+                        } else if (!sawBrace && c == ';') {
+                            k++
+                            break
+                        } else if (!sawBrace && c == '\n') {
+                            val nextLine = source.substring(k + 1).trimStart()
+                            if (!nextLine.startsWith("|") && !nextLine.startsWith("&") && !nextLine.startsWith("{")) {
+                                break
+                            }
+                        }
+                        k++
+                    }
+                    i = if (k < n && source[k] == '\n') k + 1 else k
+                    continue
+                }
+            }
+            sb.append(source[i])
+            i++
+        }
+        return sb.toString()
+    }
+
+    private fun convertEsImportToRequire(stmt: String, idx: Int): String? {
+        if (Regex("""^import\s+type\b""").containsMatchIn(stmt)) return null
+        val specMatch = Regex("""["']([^"']+)["']\s*$""").find(stmt) ?: return null
+        val spec = specMatch.groupValues[1]
+        if (spec.endsWith(".css") || spec.endsWith(".scss") || spec.endsWith(".sass")) return null
+        if (!stmt.contains(" from ")) {
+            // Side-effect import like import './init'
+            return "require(${jsonQuote(spec)});"
+        }
+        val clause = stmt.substringAfter("import ").substringBeforeLast(" from ").trim()
+        // import * as Ns from '...'
+        Regex("""^\*\s+as\s+([A-Za-z0-9_$]+)$""").find(clause)?.let { m ->
+            return "var ${m.groupValues[1]} = require(${jsonQuote(spec)});"
+        }
+        val tmp = "__imp_$idx"
+        val out = mutableListOf("var $tmp = require(${jsonQuote(spec)});")
+        val braceStart = clause.indexOf('{')
+        val braceEnd = clause.lastIndexOf('}')
+        if (braceStart >= 0 && braceEnd > braceStart) {
+            val beforeBrace = clause.substring(0, braceStart).trim().removeSuffix(",").trim()
+            if (beforeBrace.isNotEmpty() && Regex("^[A-Za-z0-9_$]+$").matches(beforeBrace)) {
+                out.add("var $beforeBrace = __tkDefault($tmp);")
+            }
+            val named = clause.substring(braceStart + 1, braceEnd)
+            named.split(',').forEach { rawItem ->
+                val item = rawItem.replace(Regex("""^\s*type\s+"""), "").trim()
+                if (item.isEmpty()) return@forEach
+                if (item.contains(" as ")) {
+                    val orig = item.substringBefore(" as ").trim()
+                    val alias = item.substringAfter(" as ").trim()
+                    out.add("var $alias = $tmp.$orig;")
+                } else {
+                    out.add("var $item = $tmp.$item;")
+                }
+            }
+        } else if (Regex("^[A-Za-z0-9_$]+$").matches(clause)) {
+            out.add("var $clause = __tkDefault($tmp);")
+        }
+        return out.joinToString(" ")
     }
 
     private fun buildErrorFallbackHtml(title: String, msg: String): String = """
@@ -1197,20 +1596,49 @@ object MultiLanguageLiveRuntime {
         return expr
     }
 
-    private fun checkBalancedDelimiters(source: String): List<LanguageDiagnostic> {
+    private fun checkBalancedDelimiters(
+        source: String,
+        ignoreJsxApostrophes: Boolean = false
+    ): List<LanguageDiagnostic> {
         val issues = mutableListOf<LanguageDiagnostic>()
         val stack = ArrayDeque<Pair<Char, Int>>()
         val pairs = mapOf(')' to '(', '}' to '{', ']' to '[')
+        var inBlockComment = false
+        var inTemplate = false
+
         source.lines().forEachIndexed { lineIdx, line ->
             var inS = false
             var inD = false
             var esc = false
-            for (c in line) {
-                if (esc) { esc = false; continue }
-                if (c == '\\') { esc = true; continue }
-                if (c == '\'' && !inD) inS = !inS
-                else if (c == '"' && !inS) inD = !inD
-                else if (!inS && !inD) {
+            var i = 0
+            while (i < line.length) {
+                val c = line[i]
+                val next = if (i + 1 < line.length) line[i + 1] else '\u0000'
+                if (esc) { esc = false; i++; continue }
+                if (inBlockComment) {
+                    if (c == '*' && next == '/') { inBlockComment = false; i += 2 } else i++
+                    continue
+                }
+                if (!inS && !inD && !inTemplate) {
+                    if (c == '/' && next == '/') break
+                    if (c == '/' && next == '*') { inBlockComment = true; i += 2; continue }
+                }
+                if (c == '\\') { esc = true; i++; continue }
+                if (c == '`' && !inS && !inD) { inTemplate = !inTemplate; i++; continue }
+                if (inTemplate) {
+                    if (c == '$' && next == '{') {
+                        stack.addLast('{' to (lineIdx + 1))
+                        i += 2
+                        continue
+                    }
+                    i++; continue
+                }
+                if (c == '\'' && !inD) {
+                    val isWordApostrophe = ignoreJsxApostrophes && !inS && i > 0 && line[i - 1].isLetterOrDigit()
+                    if (!isWordApostrophe) inS = !inS
+                } else if (c == '"' && !inS) {
+                    inD = !inD
+                } else if (!inS && !inD) {
                     if (c in setOf('(', '{', '[')) stack.addLast(c to (lineIdx + 1))
                     else if (c in pairs.keys) {
                         val expected = pairs[c]
@@ -1221,6 +1649,7 @@ object MultiLanguageLiveRuntime {
                         }
                     }
                 }
+                i++
             }
         }
         stack.forEach { (ch, ln) ->

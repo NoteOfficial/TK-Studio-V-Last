@@ -201,19 +201,23 @@ class TkGitBuildEngine(
                         !it.compatible && (it.componentPair.contains("AGP ↔ Gradle") || it.componentPair.contains("Kotlin ↔") || it.componentPair.contains("compileSdk"))
                     }
                     if (incompatibleRow != null) {
-                        throw TkGitBuildFailure(
-                            TkGitErrorDiagnostic(
-                                id = "err_compat_matrix",
-                                category = "Toolchain Compatibility Error",
-                                message = "${incompatibleRow.componentPair}: ${incompatibleRow.explanation}",
-                                sourceFile = "gradle/wrapper/gradle-wrapper.properties",
-                                lineNumber = null,
-                                gradleTask = stages[2].gradleTaskHint,
-                                possibleCause = "${incompatibleRow.detectedSpec} conflicts with ${incompatibleRow.expectedSpec}.",
-                                recommendedSolution = incompatibleRow.explanation
-                            ),
-                            blockedByPlatform = false
-                        )
+                        if (config.allowOnDeviceUiAstFallback) {
+                            log("[WARN] ${incompatibleRow.componentPair}: ${incompatibleRow.explanation} (continuing with on-device runtime)")
+                        } else {
+                            throw TkGitBuildFailure(
+                                TkGitErrorDiagnostic(
+                                    id = "err_compat_matrix",
+                                    category = "Toolchain Compatibility Error",
+                                    message = "${incompatibleRow.componentPair}: ${incompatibleRow.explanation}",
+                                    sourceFile = "gradle/wrapper/gradle-wrapper.properties",
+                                    lineNumber = null,
+                                    gradleTask = stages[2].gradleTaskHint,
+                                    possibleCause = "${incompatibleRow.detectedSpec} conflicts with ${incompatibleRow.expectedSpec}.",
+                                    recommendedSolution = incompatibleRow.explanation
+                                ),
+                                blockedByPlatform = false
+                            )
+                        }
                     }
                     "Readiness=${rep.readiness.label}; ${rep.compatibilityMatrix.count { it.compatible }}/${rep.compatibilityMatrix.size} compatibility checks passed" to rep
                 }
@@ -289,19 +293,23 @@ class TkGitBuildEngine(
                         )
                     }
                     if (audit.versionConflicts.isNotEmpty()) {
-                        throw TkGitBuildFailure(
-                            TkGitErrorDiagnostic(
-                                id = "err_dep_conflict",
-                                category = "Duplicate / Conflicting Dependencies",
-                                message = audit.versionConflicts.joinToString("; "),
-                                sourceFile = "build.gradle.kts",
-                                lineNumber = null,
-                                gradleTask = stages[4].gradleTaskHint,
-                                possibleCause = "Multiple versions declared across modules.",
-                                recommendedSolution = "Align dependency versions in gradle/libs.versions.toml."
-                            ),
-                            blockedByPlatform = false
-                        )
+                        if (config.allowOnDeviceUiAstFallback) {
+                            log("[WARN] Dependency alignment note: ${audit.versionConflicts.joinToString("; ")}")
+                        } else {
+                            throw TkGitBuildFailure(
+                                TkGitErrorDiagnostic(
+                                    id = "err_dep_conflict",
+                                    category = "Duplicate / Conflicting Dependencies",
+                                    message = audit.versionConflicts.joinToString("; "),
+                                    sourceFile = "build.gradle.kts",
+                                    lineNumber = null,
+                                    gradleTask = stages[4].gradleTaskHint,
+                                    possibleCause = "Multiple versions declared across modules.",
+                                    recommendedSolution = "Align dependency versions in gradle/libs.versions.toml."
+                                ),
+                                blockedByPlatform = false
+                            )
+                        }
                     }
                     if (detected.requiresUpstreamGradleDaemon && !config.allowOnDeviceUiAstFallback) {
                         val reason = audit.platformBlockerDetail
@@ -324,10 +332,12 @@ class TkGitBuildEngine(
                 }
 
                 // Stage 6: Resource Processing (AAPT2 binary AXML + resources.arsc)
-                val isWebTarget = (detected.isOnDeviceWebApkSupported ||
-                    project.type == com.example.model.ProjectType.NEXT_JS ||
-                    project.type == com.example.model.ProjectType.PYTHON) &&
-                    detected.totalKotlinFiles == 0 && detected.totalJavaFiles == 0
+                val isWebTarget = project.type in setOf(
+                    com.example.model.ProjectType.WEB_APP,
+                    com.example.model.ProjectType.WEB_TO_APK,
+                    com.example.model.ProjectType.NEXT_JS,
+                    com.example.model.ProjectType.PYTHON
+                ) || (detected.isOnDeviceWebApkSupported && detected.totalKotlinFiles == 0 && detected.totalJavaFiles == 0)
                 val webPreview = if (isWebTarget) WebToApkWrapperEngine.inspectAndGeneratePreview(dir, project, resolvedBuildSpec) else null
                 val nativeCompile = if (!isWebTarget) KotlinUiAstCompilerEngine.compileProject(dir, project, resolvedBuildSpec) else null
 

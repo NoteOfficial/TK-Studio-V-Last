@@ -212,6 +212,59 @@ fun GlassCard(
 }
 
 /**
+ * 1b. NeuSurfaceCard: Soft-Neumorphic + Glassmorphic container with subtle inner bevel & crisp edge.
+ */
+@Composable
+fun NeuSurfaceCard(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 22.dp,
+    accent: Color? = null,
+    contentPadding: PaddingValues = PaddingValues(18.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val p = StudioTheme.palette
+    val motion = StudioTheme.motion
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val bgBrush = remember(p.elevated, p.card, p.glassSurface, p.isDark) {
+        Brush.linearGradient(
+            colors = listOf(
+                p.elevated.copy(alpha = if (p.isDark) 0.96f else 0.98f),
+                p.card.copy(alpha = if (p.isDark) 0.94f else 0.96f)
+            )
+        )
+    }
+    val edgeColor = accent?.copy(alpha = 0.42f) ?: p.border
+    val shadowMod = if (!motion.lowPerformanceMode) {
+        Modifier.shadow(
+            elevation = 16.dp,
+            shape = shape,
+            ambientColor = (accent ?: p.primary).copy(alpha = if (p.isDark) 0.30f else 0.16f),
+            spotColor = p.neuShadowDark
+        )
+    } else Modifier
+
+    Box(
+        modifier = modifier
+            .then(shadowMod)
+            .clip(shape)
+            .background(bgBrush, shape)
+            .border(1.dp, edgeColor, shape)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(p.neuShadowLight.copy(alpha = if (p.isDark) 0.65f else 0.9f))
+                .align(Alignment.TopCenter)
+        )
+        Column(
+            modifier = Modifier.padding(contentPadding),
+            content = content
+        )
+    }
+}
+
+/**
  * 2. SoftControl: Tactile raised/inset neumorphic container with clear pressed state.
  */
 @Composable
@@ -676,12 +729,17 @@ fun StudioDialog(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val p = StudioTheme.palette
-    Dialog(onDismissRequest = onDismiss) {
-        GlassCard(
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        NeuSurfaceCard(
             cornerRadius = 24.dp,
-            glowAccent = if (isDestructive) p.error else p.primary,
-            contentPadding = PaddingValues(20.dp),
-            modifier = Modifier.fillMaxWidth()
+            accent = if (isDestructive) p.error else p.primary,
+            contentPadding = PaddingValues(22.dp),
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 500.dp)
         ) {
             Text(title, style = MaterialTheme.typography.titleLarge, color = p.text)
             Spacer(Modifier.height(12.dp))
@@ -1009,43 +1067,42 @@ fun TopSoftGlassNotificationOverlay(
                 banner.isProgress -> p.cyan
                 else -> p.success
             }
-            val pillShape = remember { RoundedCornerShape(percent = 50) }
+            val toastShape = remember { RoundedCornerShape(18.dp) }
             val glowTransition = rememberInfiniteTransition(label = "notif_glow")
             val borderAlpha = if (banner.isProgress) {
                 glowTransition.animateFloat(
-                    initialValue = 0.35f,
-                    targetValue = 0.78f,
+                    initialValue = 0.28f,
+                    targetValue = 0.68f,
                     animationSpec = infiniteRepeatable(
                         animation = tween(950),
                         repeatMode = RepeatMode.Reverse
                     ),
                     label = "border_alpha"
                 ).value
-            } else 0.52f
-            val bgBrush = remember(p.glassSurface, p.elevated, accent, p.isDark) {
+            } else 0.34f
+            val bgBrush = remember(p.elevated, p.card, accent, p.isDark) {
                 Brush.horizontalGradient(
                     colors = listOf(
-                        p.glassSurface.copy(alpha = if (p.isDark) 0.88f else 0.94f),
-                        accent.copy(alpha = if (p.isDark) 0.14f else 0.08f),
-                        p.elevated.copy(alpha = if (p.isDark) 0.84f else 0.90f)
+                        p.elevated.copy(alpha = if (p.isDark) 0.95f else 0.98f),
+                        p.card.copy(alpha = if (p.isDark) 0.92f else 0.96f)
                     )
                 )
             }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 520.dp)
+                    .widthIn(max = 480.dp)
                     .shadow(
                         elevation = 14.dp,
-                        shape = pillShape,
-                        ambientColor = accent.copy(alpha = 0.42f),
+                        shape = toastShape,
+                        ambientColor = accent.copy(alpha = 0.34f),
                         spotColor = p.neuShadowDark
                     )
-                    .clip(pillShape)
-                    .background(bgBrush, pillShape)
-                    .border(1.2.dp, accent.copy(alpha = borderAlpha), pillShape)
+                    .clip(toastShape)
+                    .background(bgBrush, toastShape)
+                    .border(1.dp, accent.copy(alpha = borderAlpha), toastShape)
                     .testTag("top_soft_glass_notification")
-                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1055,9 +1112,9 @@ fun TopSoftGlassNotificationOverlay(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(CircleShape)
-                            .background(accent.copy(alpha = 0.16f))
-                            .border(1.dp, accent.copy(alpha = 0.38f), CircleShape),
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(accent.copy(alpha = 0.14f))
+                            .border(1.dp, accent.copy(alpha = 0.32f), RoundedCornerShape(11.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (banner.isProgress) {
@@ -1096,7 +1153,7 @@ fun TopSoftGlassNotificationOverlay(
                         onClick = onDismiss,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(36.dp)
+                            .size(40.dp)
                             .testTag("top_notification_dismiss")
                     ) {
                         Icon(
