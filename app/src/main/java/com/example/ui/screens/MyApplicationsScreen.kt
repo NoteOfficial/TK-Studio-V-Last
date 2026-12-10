@@ -81,6 +81,7 @@ fun MyApplicationsScreen(
     onBackupProject: (ProjectMetadata) -> Unit,
     onOpenBuildHistory: () -> Unit,
     onNavigateBuildCenter: () -> Unit,
+    onInstallApk: ((File) -> Unit)? = null,
     onShowMessage: (String, Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -299,6 +300,8 @@ fun MyApplicationsScreen(
                                     onClick = {
                                         if (settings.apkConfirmInstall) {
                                             installConfirmTarget = app
+                                        } else if (onInstallApk != null) {
+                                            onInstallApk(artifactFile)
                                         } else {
                                             launchApkInstallHandoff(context, apkRepo, artifactFile, onShowMessage)
                                         }
@@ -423,7 +426,11 @@ fun MyApplicationsScreen(
             onConfirm = {
                 installConfirmTarget = null
                 if (file != null && file.exists()) {
-                    launchApkInstallHandoff(context, apkRepo, file, onShowMessage)
+                    if (onInstallApk != null) {
+                        onInstallApk(file)
+                    } else {
+                        launchApkInstallHandoff(context, apkRepo, file, onShowMessage)
+                    }
                 }
             }
         ) {
@@ -442,9 +449,7 @@ private fun launchApkInstallHandoff(
     file: File,
     onShowMessage: (String, Boolean) -> Unit
 ) {
-    runCatching {
-        context.startActivity(apkRepo.createInstallHandoffIntent(file))
-    }.onFailure { err ->
+    apkRepo.launchApkInstaller(context, file).onFailure { err ->
         onShowMessage("System installer handoff failed: ${err.message}", true)
     }
 }

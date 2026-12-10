@@ -119,10 +119,12 @@ fun HomeScreen(
     onDismissDraft: (String) -> Unit,
     onQuickBuild: () -> Unit,
     apkRepo: ApkToolRepository? = null,
+    onInstallApk: ((File) -> Unit)? = null,
     onDownloadApk: (File, () -> Unit) -> Unit = { _, _ -> },
     onSaveApkToUri: (File, Uri) -> Unit = { _, _ -> },
     onNotificationPermissionResult: (Boolean) -> Unit = {},
     onFolderPermissionGranted: (Uri?) -> Unit = {},
+    onRefreshPermissions: () -> Unit = {},
     onDismissPermissionsPrompt: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -146,6 +148,11 @@ fun HomeScreen(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) onFolderPermissionGranted(uri)
+    }
+    val installPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        onRefreshPermissions()
     }
 
     var showSearch by remember { mutableStateOf(false) }
@@ -529,12 +536,15 @@ fun HomeScreen(
             }
         }
 
-        // Compact Device Permissions Setup Strip (Notifications + Persistent SAF Download/File Folder)
+        // Compact Device Permissions Setup Strip (Notifications + Folder Access + App Installs)
         val needsNotifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !state.isNotificationPermissionGranted
         val needsFolderAccess = state.persistedFolderUris.isEmpty()
-        if ((needsNotifications || needsFolderAccess) && !settings.permissionsSetupDismissed) {
+        val needsInstallPermission = !state.isInstallPermissionGranted && apkRepo != null
+        if ((needsNotifications || needsFolderAccess || needsInstallPermission) && !settings.permissionsSetupDismissed) {
             item {
-                val readyCount = (if (!needsNotifications) 1 else 0) + (if (!needsFolderAccess) 1 else 0)
+                val readyCount = (if (!needsNotifications) 1 else 0) +
+                    (if (!needsFolderAccess) 1 else 0) +
+                    (if (!needsInstallPermission) 1 else 0)
                 NeuSurfaceCard(
                     cornerRadius = 18.dp,
                     accent = p.cyan,
@@ -567,8 +577,8 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             StatusPill(
-                                text = "$readyCount/2",
-                                color = if (readyCount == 2) p.success else p.warning
+                                text = "$readyCount/3",
+                                color = if (readyCount == 3) p.success else p.warning
                             )
                         }
                         TextButton(
@@ -582,7 +592,9 @@ fun HomeScreen(
                         }
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -591,17 +603,14 @@ fun HomeScreen(
                                 text = "Allow Alerts",
                                 icon = Icons.Rounded.Notifications,
                                 onClick = { homeNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("home_perm_notifications_button")
+                                modifier = Modifier.testTag("home_perm_notifications_button")
                             )
                         } else {
                             SoftChip(
                                 label = "Alerts Ready",
                                 selected = true,
                                 icon = Icons.Rounded.CheckCircle,
-                                onClick = {},
-                                modifier = Modifier.weight(1f)
+                                onClick = {}
                             )
                         }
                         if (needsFolderAccess) {
@@ -609,17 +618,33 @@ fun HomeScreen(
                                 text = "Grant Folder",
                                 icon = Icons.Rounded.FolderOpen,
                                 onClick = { homeFolderLauncher.launch(null) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("home_perm_folder_button")
+                                modifier = Modifier.testTag("home_perm_folder_button")
                             )
                         } else {
                             SoftChip(
                                 label = state.activeDownloadFolderLabel ?: "Folder Ready",
                                 selected = true,
                                 icon = Icons.Rounded.CheckCircle,
-                                onClick = { homeFolderLauncher.launch(null) },
-                                modifier = Modifier.weight(1f)
+                                onClick = { homeFolderLauncher.launch(null) }
+                            )
+                        }
+                        if (needsInstallPermission && apkRepo != null) {
+                            StudioPrimaryButton(
+                                text = "Allow Installs",
+                                icon = Icons.Rounded.InstallMobile,
+                                onClick = {
+                                    runCatching {
+                                        installPermLauncher.launch(apkRepo.createUnknownAppSourcesSettingsIntent())
+                                    }
+                                },
+                                modifier = Modifier.testTag("home_perm_install_button")
+                            )
+                        } else {
+                            SoftChip(
+                                label = "Installs Ready",
+                                selected = true,
+                                icon = Icons.Rounded.CheckCircle,
+                                onClick = {}
                             )
                         }
                     }
@@ -713,14 +738,16 @@ fun HomeScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (apkRepo != null) {
+                            if (apkRepo != null || onInstallApk != null) {
                                 SoftChip(
                                     label = "Install APK",
                                     selected = true,
                                     icon = Icons.Rounded.InstallMobile,
                                     onClick = {
-                                        runCatching {
-                                            context.startActivity(apkRepo.createInstallHandoffIntent(latestFile))
+                                        if (onInstallApk != null) {
+                                            onInstallApk(latestFile)
+                                        } else {
+                                            apkRepo?.launchApkInstaller(context, latestFile)
                                         }
                                     },
                                     modifier = Modifier.testTag("home_install_apk_button")

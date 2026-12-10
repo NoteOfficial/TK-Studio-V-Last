@@ -218,11 +218,12 @@ object MultiLanguageLiveRuntime {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>$escapedTitle</title>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
+    html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
     body { margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; background: #07131d; color: #eaf4ff; min-height: 100vh; }
     img { max-width: 100%; height: auto; display: block; }
     a { color: inherit; text-decoration: none; }

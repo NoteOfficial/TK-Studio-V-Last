@@ -21,6 +21,8 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -41,7 +43,7 @@ import java.util.Locale;
 /**
  * Pure Android-SDK Native UI Runtime compiled into assets/nativeruntime/classes.dex.
  * Renders compiled Kotlin/Compose/Java/XML UI nodes from assets/tk_native_ui.json
- * on any Android device without external runtime dependencies.
+ * with interactive multi-screen tab switching and zero unintended screen zoom.
  */
 public class NativeAppActivity extends Activity {
 
@@ -53,10 +55,16 @@ public class NativeAppActivity extends Activity {
     private int interactionCount = 0;
 
     private TextView statusBanner;
-    private LinearLayout mainUiContainer;
+    private LinearLayout screenTabStrip;
+    private HorizontalScrollView screenTabScroll;
+    private FrameLayout screenHost;
     private LinearLayout inspectorContainer;
     private boolean showingInspector = false;
-    private final List<EditText> inputFields = new ArrayList<>();
+
+    private final List<EditText> allInputFields = new ArrayList<>();
+    private final List<LinearLayout> screenContainers = new ArrayList<>();
+    private final List<Button> tabButtons = new ArrayList<>();
+    private int activeScreenIdx = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -101,7 +109,7 @@ public class NativeAppActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // Top App Bar (inset-aware so it never clips under status bar / notch)
+        // Top App Bar
         final LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -129,25 +137,39 @@ public class NativeAppActivity extends Activity {
         topBar.addView(titleCol);
 
         final Button modeToggleBtn = new Button(this);
-        modeToggleBtn.setText("Source");
+        modeToggleBtn.setText("Info");
         modeToggleBtn.setAllCaps(false);
         modeToggleBtn.setTextColor(Color.WHITE);
         modeToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         modeToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
         modeToggleBtn.setBackground(makeRoundedBg(accentColor, borderColor, dp(12)));
         modeToggleBtn.setPadding(p12, dp(6), p12, dp(6));
-        modeToggleBtn.setMinHeight(dp(40));
+        modeToggleBtn.setMinHeight(dp(44));
         modeToggleBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 showingInspector = !showingInspector;
-                mainUiContainer.setVisibility(showingInspector ? View.GONE : View.VISIBLE);
+                screenHost.setVisibility(showingInspector ? View.GONE : View.VISIBLE);
+                if (screenTabScroll != null && screenContainers.size() > 1) {
+                    screenTabScroll.setVisibility(showingInspector ? View.GONE : View.VISIBLE);
+                }
                 inspectorContainer.setVisibility(showingInspector ? View.VISIBLE : View.GONE);
-                modeToggleBtn.setText(showingInspector ? "App UI" : "Source");
+                modeToggleBtn.setText(showingInspector ? "App UI" : "Info");
             }
         });
         topBar.addView(modeToggleBtn);
         root.addView(topBar);
+
+        // Multi-Screen Switcher Bar (hidden automatically for single-screen apps)
+        screenTabScroll = new HorizontalScrollView(this);
+        screenTabScroll.setHorizontalScrollBarEnabled(false);
+        screenTabScroll.setBackgroundColor(surfaceColor);
+        screenTabScroll.setVisibility(View.GONE);
+        screenTabStrip = new LinearLayout(this);
+        screenTabStrip.setOrientation(LinearLayout.HORIZONTAL);
+        screenTabStrip.setPadding(p16, dp(4), p16, dp(10));
+        screenTabScroll.addView(screenTabStrip);
+        root.addView(screenTabScroll);
 
         View divider = new View(this);
         divider.setBackgroundColor(borderColor);
@@ -175,11 +197,10 @@ public class NativeAppActivity extends Activity {
         bannerLp.bottomMargin = p12;
         contentHost.addView(statusBanner, bannerLp);
 
-        // Main Rendered UI Container
-        mainUiContainer = new LinearLayout(this);
-        mainUiContainer.setOrientation(LinearLayout.VERTICAL);
-        renderNodes(config.optJSONArray("nodes"), surfaceColor, insetColor, borderColor, textColor, mutedColor, accentColor, cyanColor);
-        contentHost.addView(mainUiContainer);
+        // Screen Host Container
+        screenHost = new FrameLayout(this);
+        renderScreensAndNodes(config.optJSONArray("nodes"), surfaceColor, insetColor, borderColor, textColor, mutedColor, accentColor, cyanColor);
+        contentHost.addView(screenHost);
 
         // Code / Symbol Inspector Container
         inspectorContainer = new LinearLayout(this);
@@ -191,7 +212,7 @@ public class NativeAppActivity extends Activity {
         scroll.addView(contentHost);
         root.addView(scroll);
 
-        // Handle status bar, display cutout, and navigation bar insets safely on API 24-36+
+        // Inset-safe padding on API 24-36+
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
@@ -212,6 +233,7 @@ public class NativeAppActivity extends Activity {
                     bottom = insets.getSystemWindowInsetBottom();
                 }
                 topBar.setPadding(p16 + left, p12 + top, p16 + right, p12);
+                screenTabStrip.setPadding(p16 + left, dp(4), p16 + right, dp(10));
                 contentHost.setPadding(p16 + left, p16, p16 + right, dp(24) + bottom);
                 return insets;
             }
@@ -246,15 +268,23 @@ public class NativeAppActivity extends Activity {
         }
     }
 
-    private void renderNodes(
+    private static final class ScreenGroup {
+        final String title;
+        final List<JSONObject> items = new ArrayList<>();
+        ScreenGroup(String title) {
+            this.title = title;
+        }
+    }
+
+    private void renderScreensAndNodes(
         JSONArray nodes,
-        int surfaceColor,
-        int insetColor,
-        int borderColor,
-        int textColor,
-        int mutedColor,
-        int accentColor,
-        int cyanColor
+        final int surfaceColor,
+        final int insetColor,
+        final int borderColor,
+        final int textColor,
+        final int mutedColor,
+        final int accentColor,
+        final int cyanColor
     ) {
         if (nodes == null || nodes.length() == 0) {
             LinearLayout card = createCard(surfaceColor, borderColor);
@@ -280,61 +310,222 @@ public class NativeAppActivity extends Activity {
                 }
             });
             card.addView(actionBtn);
-            mainUiContainer.addView(card);
+            screenHost.addView(card);
             return;
         }
 
-        LinearLayout currentCard = createCard(surfaceColor, borderColor);
-        boolean cardHasBodyContent = false;
-        String pendingSectionTitle = null;
-
+        final List<ScreenGroup> screens = new ArrayList<>();
+        ScreenGroup currentGroup = null;
         for (int i = 0; i < nodes.length(); i++) {
             JSONObject node = nodes.optJSONObject(i);
             if (node == null) continue;
             String kind = node.optString("kind", "text").toLowerCase(Locale.US);
-            String label = node.optString("text", "").trim();
-            String secondary = node.optString("detail", "").trim();
-
+            String text = node.optString("text", "").trim();
             if ("section".equals(kind)) {
-                if (cardHasBodyContent) {
-                    mainUiContainer.addView(currentCard);
-                    currentCard = createCard(surfaceColor, borderColor);
-                    cardHasBodyContent = false;
+                String title = text.isEmpty() ? appName : text;
+                currentGroup = new ScreenGroup(title);
+                screens.add(currentGroup);
+            } else {
+                if (currentGroup == null) {
+                    currentGroup = new ScreenGroup(appName);
+                    screens.add(currentGroup);
                 }
-                pendingSectionTitle = label.isEmpty() ? null : label;
-                continue;
+                currentGroup.items.add(node);
             }
+        }
 
-            if (pendingSectionTitle != null) {
-                TextView secTitle = new TextView(this);
-                secTitle.setText(pendingSectionTitle);
-                secTitle.setTextColor(cyanColor);
-                secTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-                secTitle.setTypeface(Typeface.DEFAULT_BOLD);
-                secTitle.setPadding(0, 0, 0, dp(6));
-                currentCard.addView(secTitle);
-                pendingSectionTitle = null;
+        // Drop completely empty screen tabs
+        List<ScreenGroup> nonEmptyScreens = new ArrayList<>();
+        for (ScreenGroup g : screens) {
+            if (!g.items.isEmpty()) nonEmptyScreens.add(g);
+        }
+        if (nonEmptyScreens.isEmpty()) {
+            nonEmptyScreens.add(new ScreenGroup(appName));
+        }
+
+        for (int sIdx = 0; sIdx < nonEmptyScreens.size(); sIdx++) {
+            final int index = sIdx;
+            final ScreenGroup group = nonEmptyScreens.get(sIdx);
+            final LinearLayout screenPage = buildScreenPage(
+                group, surfaceColor, insetColor, borderColor, textColor, mutedColor, accentColor, cyanColor
+            );
+            screenPage.setVisibility(sIdx == 0 ? View.VISIBLE : View.GONE);
+            screenContainers.add(screenPage);
+            screenHost.addView(screenPage);
+
+            if (nonEmptyScreens.size() > 1) {
+                final Button tabBtn = new Button(this);
+                tabBtn.setText(group.title);
+                tabBtn.setAllCaps(false);
+                tabBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                tabBtn.setTypeface(Typeface.DEFAULT_BOLD);
+                tabBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
+                tabBtn.setMinHeight(dp(40));
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                tlp.rightMargin = dp(8);
+                tabBtn.setLayoutParams(tlp);
+                tabBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        selectScreenTab(index, accentColor, insetColor, borderColor, textColor, mutedColor);
+                    }
+                });
+                tabButtons.add(tabBtn);
+                screenTabStrip.addView(tabBtn);
+            }
+        }
+
+        if (nonEmptyScreens.size() > 1) {
+            screenTabScroll.setVisibility(View.VISIBLE);
+            selectScreenTab(0, accentColor, insetColor, borderColor, textColor, mutedColor);
+        }
+    }
+
+    private void selectScreenTab(
+        int index,
+        int accentColor,
+        int insetColor,
+        int borderColor,
+        int textColor,
+        int mutedColor
+    ) {
+        activeScreenIdx = index;
+        for (int i = 0; i < screenContainers.size(); i++) {
+            screenContainers.get(i).setVisibility(i == index ? View.VISIBLE : View.GONE);
+        }
+        for (int i = 0; i < tabButtons.size(); i++) {
+            Button btn = tabButtons.get(i);
+            boolean active = (i == index);
+            btn.setTextColor(active ? Color.WHITE : mutedColor);
+            btn.setBackground(makeRoundedBg(active ? accentColor : insetColor, active ? accentColor : borderColor, dp(18)));
+        }
+    }
+
+    private LinearLayout buildScreenPage(
+        ScreenGroup group,
+        int surfaceColor,
+        int insetColor,
+        int borderColor,
+        int textColor,
+        int mutedColor,
+        int accentColor,
+        int cyanColor
+    ) {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout card = createCard(surfaceColor, borderColor);
+        TextView secTitle = new TextView(this);
+        secTitle.setText(group.title);
+        secTitle.setTextColor(cyanColor);
+        secTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        secTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        secTitle.setPadding(0, 0, 0, dp(8));
+        card.addView(secTitle);
+
+        final List<EditText> pageInputs = new ArrayList<>();
+        HorizontalScrollView chipRowScroll = null;
+        LinearLayout chipRow = null;
+
+        for (int i = 0; i < group.items.size(); i++) {
+            JSONObject node = group.items.get(i);
+            String kind = node.optString("kind", "text").toLowerCase(Locale.US);
+            final String label = node.optString("text", "").trim();
+            final String secondary = node.optString("detail", "").trim();
+
+            if (!"chip".equals(kind) && chipRowScroll != null) {
+                card.addView(chipRowScroll);
+                chipRowScroll = null;
+                chipRow = null;
             }
 
             if ("heading".equals(kind)) {
                 TextView tv = new TextView(this);
-                tv.setText(label.isEmpty() ? appName : label);
+                tv.setText(label.isEmpty() ? group.title : label);
                 tv.setTextColor(textColor);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
                 tv.setTypeface(Typeface.DEFAULT_BOLD);
-                tv.setPadding(0, dp(4), 0, dp(6));
-                currentCard.addView(tv);
-                cardHasBodyContent = true;
+                tv.setPadding(0, dp(2), 0, dp(8));
+                card.addView(tv);
+            } else if ("chip".equals(kind)) {
+                if (chipRowScroll == null) {
+                    chipRowScroll = new HorizontalScrollView(this);
+                    chipRowScroll.setHorizontalScrollBarEnabled(false);
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    );
+                    clp.topMargin = dp(4);
+                    clp.bottomMargin = dp(8);
+                    chipRowScroll.setLayoutParams(clp);
+                    chipRow = new LinearLayout(this);
+                    chipRow.setOrientation(LinearLayout.HORIZONTAL);
+                    chipRowScroll.addView(chipRow);
+                }
+                final String chipText = label.isEmpty() ? "Tab" : label;
+                Button chipBtn = new Button(this);
+                chipBtn.setText(chipText);
+                chipBtn.setAllCaps(false);
+                chipBtn.setTextColor(textColor);
+                chipBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                chipBtn.setBackground(makeRoundedBg(insetColor, borderColor, dp(16)));
+                chipBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
+                chipBtn.setMinHeight(dp(40));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                lp.rightMargin = dp(8);
+                chipBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        handleAction(secondary.isEmpty() ? (chipText + " opened") : secondary);
+                    }
+                });
+                chipRow.addView(chipBtn, lp);
             } else if ("text".equals(kind)) {
                 if (!label.isEmpty()) {
                     TextView tv = new TextView(this);
                     tv.setText(label);
                     tv.setTextColor(textColor);
                     tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-                    tv.setPadding(0, dp(3), 0, dp(6));
-                    currentCard.addView(tv);
-                    cardHasBodyContent = true;
+                    tv.setPadding(0, dp(4), 0, dp(6));
+                    card.addView(tv);
                 }
+            } else if ("listitem".equals(kind)) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setBackground(makeRoundedBg(insetColor, borderColor, dp(12)));
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+                lp.topMargin = dp(4);
+                lp.bottomMargin = dp(6);
+                row.setLayoutParams(lp);
+
+                TextView headTv = new TextView(this);
+                headTv.setText(label.isEmpty() ? "Item" : label);
+                headTv.setTextColor(textColor);
+                headTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                headTv.setTypeface(Typeface.DEFAULT_BOLD);
+                row.addView(headTv);
+
+                if (!secondary.isEmpty()) {
+                    TextView subTv = new TextView(this);
+                    subTv.setText(secondary);
+                    subTv.setTextColor(mutedColor);
+                    subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                    subTv.setPadding(0, dp(2), 0, 0);
+                    row.addView(subTv);
+                }
+                row.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        handleAction("Selected: " + (label.isEmpty() ? "Item" : label));
+                    }
+                });
+                card.addView(row);
             } else if ("input".equals(kind)) {
                 EditText et = new EditText(this);
                 et.setHint(label.isEmpty() ? "Enter text..." : label);
@@ -343,41 +534,43 @@ public class NativeAppActivity extends Activity {
                 et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
                 et.setInputType(InputType.TYPE_CLASS_TEXT);
                 et.setPadding(dp(14), dp(12), dp(14), dp(12));
+                et.setMinHeight(dp(48));
                 et.setBackground(makeRoundedBg(insetColor, borderColor, dp(12)));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 );
                 lp.topMargin = dp(4);
                 lp.bottomMargin = dp(8);
-                currentCard.addView(et, lp);
-                inputFields.add(et);
-                cardHasBodyContent = true;
+                card.addView(et, lp);
+                pageInputs.add(et);
+                allInputFields.add(et);
             } else if ("switch".equals(kind)) {
                 Switch sw = new Switch(this);
                 sw.setText(label.isEmpty() ? "Toggle Option" : label);
                 sw.setTextColor(textColor);
                 sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-                sw.setPadding(dp(4), dp(8), dp(4), dp(8));
+                sw.setPadding(dp(4), dp(10), dp(4), dp(10));
+                sw.setMinHeight(dp(48));
                 sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
                     @Override
                     public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                         handleAction((label.isEmpty() ? "Switch" : label) + ": " + (isChecked ? "ON" : "OFF"));
                     }
                 });
-                currentCard.addView(sw);
-                cardHasBodyContent = true;
+                card.addView(sw);
             } else if ("button".equals(kind)) {
                 final String btnLabel = label.isEmpty() ? "Action" : label;
                 final String toastMsg = secondary.isEmpty() ? (btnLabel + " executed") : secondary;
                 Button btn = createStyledButton(btnLabel, accentColor);
+                btn.setMinHeight(dp(48));
                 btn.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         String extra = "";
-                        for (EditText et : inputFields) {
+                        for (EditText et : pageInputs) {
                             String txt = et.getText().toString().trim();
                             if (!txt.isEmpty()) {
-                                extra = " • Input: " + txt;
+                                extra = " • " + txt;
                                 break;
                             }
                         }
@@ -389,14 +582,16 @@ public class NativeAppActivity extends Activity {
                 );
                 lp.topMargin = dp(6);
                 lp.bottomMargin = dp(6);
-                currentCard.addView(btn, lp);
-                cardHasBodyContent = true;
+                card.addView(btn, lp);
             }
         }
 
-        if (cardHasBodyContent) {
-            mainUiContainer.addView(currentCard);
+        if (chipRowScroll != null) {
+            card.addView(chipRowScroll);
         }
+
+        page.addView(card);
+        return page;
     }
 
     private void renderInspector(

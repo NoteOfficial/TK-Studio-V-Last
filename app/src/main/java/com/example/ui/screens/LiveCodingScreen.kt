@@ -1367,11 +1367,13 @@ private fun PreviewPane(
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
                         settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
+                        settings.loadWithOverviewMode = false
                         settings.mediaPlaybackRequiresUserGesture = false
-                        settings.setSupportZoom(true)
-                        settings.builtInZoomControls = true
+                        settings.setSupportZoom(false)
+                        settings.builtInZoomControls = false
                         settings.displayZoomControls = false
+                        settings.textZoom = 100
+                        setOnTouchListener { _, ev -> ev != null && ev.pointerCount > 1 }
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         disableLegacyFileUrlAccess(settings)

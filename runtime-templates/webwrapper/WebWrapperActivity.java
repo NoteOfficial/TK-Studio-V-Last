@@ -12,6 +12,7 @@ import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -33,6 +34,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -44,6 +46,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Pure Android-SDK WebView Wrapper Runtime compiled into assets/webwrapper/classes.dex
@@ -54,6 +57,12 @@ public class WebWrapperActivity extends Activity {
     private static final String APP_ASSETS_HOST = "appassets.androidplatform.net";
     private static final String APP_ASSETS_PREFIX = "/assets/";
     private static final int REQ_FILE_CHOOSER = 4101;
+    private static final String LOCKED_VIEWPORT_META =
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no\" />";
+    private static final String ANTI_ZOOM_STYLE =
+        "<style id=\"tk-zoom-lock\">html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%;overscroll-behavior:none;}</style>";
+    private static final Pattern VIEWPORT_META_PATTERN =
+        Pattern.compile("<meta\\s+[^>]*name\\s*=\\s*[\"']viewport[\"'][^>]*>", Pattern.CASE_INSENSITIVE);
 
     private WebView webView;
     private LinearLayout offlineOverlay;
@@ -63,7 +72,7 @@ public class WebWrapperActivity extends Activity {
     private String entryFile = "index.html";
     private String entryBaseDir = "";
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -141,8 +150,19 @@ public class WebWrapperActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setSupportZoom(false);
-        settings.setLoadWithOverviewMode(true);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setTextZoom(100);
+        settings.setLoadWithOverviewMode(false);
         settings.setUseWideViewPort(true);
+
+        // Block multi-touch pinch zoom while keeping single-finger scroll & tap active
+        webView.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                return event != null && event.getPointerCount() > 1;
+            }
+        });
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -167,6 +187,27 @@ public class WebWrapperActivity extends Activity {
                     }
                 }
                 return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (view == null) return;
+                String js =
+                    "(function(){" +
+                    "try{" +
+                    "var m=document.querySelector('meta[name=\"viewport\"]');" +
+                    "if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}" +
+                    "m.content='width=device-width,initial-scale=1.0,minimum-scale=1.0,maximum-scale=1.0,user-scalable=no';" +
+                    "document.documentElement.style.touchAction='pan-x pan-y';" +
+                    "if(document.body){document.body.style.touchAction='pan-x pan-y';}" +
+                    "document.addEventListener('gesturestart',function(e){e.preventDefault();},{passive:false});" +
+                    "document.addEventListener('touchstart',function(e){if(e.touches&&e.touches.length>1){e.preventDefault();}},{passive:false});" +
+                    "}catch(_){}" +
+                    "})();";
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                    view.evaluateJavascript(js, null);
+                }
             }
 
             @Override
@@ -310,12 +351,55 @@ public class WebWrapperActivity extends Activity {
             try {
                 InputStream is = getAssets().open(candidate);
                 String mime = guessMimeType(candidate);
+                if ("text/html".equals(mime)) {
+                    byte[] rawBytes = readAllBytes(is);
+                    String html = new String(rawBytes, StandardCharsets.UTF_8);
+                    String injected = injectAntiZoomMeta(html);
+                    return new WebResourceResponse(
+                        mime,
+                        "UTF-8",
+                        200,
+                        "OK",
+                        headers,
+                        new ByteArrayInputStream(injected.getBytes(StandardCharsets.UTF_8))
+                    );
+                }
                 return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, is);
             } catch (IOException ignored) {
                 // Try next asset resolution path
             }
         }
         return null;
+    }
+
+    private static String injectAntiZoomMeta(String html) {
+        if (html == null) return "";
+        String result = VIEWPORT_META_PATTERN.matcher(html).replaceAll(LOCKED_VIEWPORT_META);
+        if (result.equals(html)) {
+            int headIdx = result.toLowerCase(Locale.US).indexOf("<head>");
+            if (headIdx >= 0) {
+                int insertPos = headIdx + 6;
+                result = result.substring(0, insertPos) + "\n" + LOCKED_VIEWPORT_META + ANTI_ZOOM_STYLE + result.substring(insertPos);
+                return result;
+            }
+            return LOCKED_VIEWPORT_META + ANTI_ZOOM_STYLE + result;
+        }
+        int headCloseIdx = result.toLowerCase(Locale.US).indexOf("</head>");
+        if (headCloseIdx >= 0 && !result.contains("tk-zoom-lock")) {
+            result = result.substring(0, headCloseIdx) + ANTI_ZOOM_STYLE + "\n" + result.substring(headCloseIdx);
+        }
+        return result;
+    }
+
+    private static byte[] readAllBytes(InputStream is) throws IOException {
+        try (InputStream stream = is; ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int r;
+            while ((r = stream.read(buf)) != -1) {
+                baos.write(buf, 0, r);
+            }
+            return baos.toByteArray();
+        }
     }
 
     @SuppressWarnings("deprecation")

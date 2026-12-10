@@ -455,11 +455,68 @@ class ApkToolRepository(private val context: Context) {
         }
     }
 
+    fun canRequestPackageInstalls(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(true)
+        } else {
+            true
+        }
+    }
+
+    fun createUnknownAppSourcesSettingsIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+        } else {
+            Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)
+        }
+    }
+
     fun createInstallHandoffIntent(file: File): Intent {
+        require(file.exists() && file.isFile && file.length() > 0L) {
+            "APK file missing or empty: ${file.name}"
+        }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = android.content.ClipData.newRawUri("APK", uri)
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+    }
+
+    fun launchApkInstaller(activityContext: Context, file: File): Result<Unit> {
+        return runCatching {
+            require(file.exists() && file.isFile && file.length() > 0L) {
+                "APK file missing or empty: ${file.name}"
+            }
+            val uri = FileProvider.getUriForFile(activityContext, "${activityContext.packageName}.fileprovider", file)
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = android.content.ClipData.newRawUri("APK", uri)
+            }
+            @Suppress("DEPRECATION")
+            val installPkgIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = uri
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                putExtra(Intent.EXTRA_RETURN_RESULT, false)
+                clipData = android.content.ClipData.newRawUri("APK", uri)
+            }
+            val pm = activityContext.packageManager
+            val chosen = when {
+                viewIntent.resolveActivity(pm) != null -> viewIntent
+                installPkgIntent.resolveActivity(pm) != null -> installPkgIntent
+                else -> Intent.createChooser(viewIntent, "Install ${file.name}")
+            }
+            if (activityContext !is android.app.Activity) {
+                chosen.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activityContext.startActivity(chosen)
         }
     }
 

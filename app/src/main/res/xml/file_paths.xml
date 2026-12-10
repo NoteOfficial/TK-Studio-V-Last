@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="tkstudio_files" path="tkstudio/" />
+    <files-path name="all_files" path="." />
     <cache-path name="tkstudio_cache" path="." />
 </paths>

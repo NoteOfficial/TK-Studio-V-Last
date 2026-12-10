@@ -98,7 +98,28 @@ object KotlinSourceAnalyzerEngine {
                     }
                     continue
                 }
-                // Standard double-quoted string "..." (supports ${ ... } interpolation)
+                // Kotlin backtick-escaped identifier `...` (e.g. test names or keyword identifiers)
+                ch == '`' -> {
+                    val startLine = line
+                    val startCol = col
+                    i++; col++
+                    var closed = false
+                    while (i < n) {
+                        val c = content[i]
+                        if (c == '`') {
+                            i++; col++
+                            closed = true
+                            break
+                        }
+                        if (c == '\n') break
+                        i++; col++
+                    }
+                    if (!closed) {
+                        diagnostics.add(SourceDiagnostic("ERROR", fileName, startLine, startCol, "Unclosed backtick identifier '`'"))
+                    }
+                    continue
+                }
+                // Standard double-quoted string "..." (supports ${ ... } interpolation including nested quotes/chars)
                 ch == '"' -> {
                     val startLine = line
                     val startCol = col
@@ -109,7 +130,8 @@ object KotlinSourceAnalyzerEngine {
                         val c = content[i]
                         val cNext = if (i + 1 < n) content[i + 1] else '\u0000'
                         if (c == '\\') {
-                            i += 2; col += 2
+                            val step = if (i + 1 < n) 2 else 1
+                            i += step; col += step
                             continue
                         }
                         if (tplDepth > 0) {
@@ -118,8 +140,27 @@ object KotlinSourceAnalyzerEngine {
                                     i++; col++
                                     while (i < n) {
                                         val ic = content[i]
-                                        if (ic == '\\') { i += 2; col += 2; continue }
+                                        if (ic == '\\') {
+                                            val step = if (i + 1 < n) 2 else 1
+                                            i += step; col += step
+                                            continue
+                                        }
                                         if (ic == '"') { i++; col++; break }
+                                        if (ic == '\n') break
+                                        i++; col++
+                                    }
+                                    continue
+                                }
+                                '\'' -> {
+                                    i++; col++
+                                    while (i < n) {
+                                        val ic = content[i]
+                                        if (ic == '\\') {
+                                            val step = if (i + 1 < n) 2 else 1
+                                            i += step; col += step
+                                            continue
+                                        }
+                                        if (ic == '\'') { i++; col++; break }
                                         if (ic == '\n') break
                                         i++; col++
                                     }
@@ -159,7 +200,8 @@ object KotlinSourceAnalyzerEngine {
                     while (i < n) {
                         val c = content[i]
                         if (c == '\\') {
-                            i += 2; col += 2
+                            val step = if (i + 1 < n) 2 else 1
+                            i += step; col += step
                             continue
                         }
                         if (c == '\'') {

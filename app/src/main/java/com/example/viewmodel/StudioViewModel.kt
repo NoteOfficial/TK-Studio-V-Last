@@ -247,6 +247,8 @@ data class StudioUiState(
     // Storage & Notifications & Device Permissions
     val storageUsageBytes: Long = 0L,
     val isNotificationPermissionGranted: Boolean = false,
+    val isInstallPermissionGranted: Boolean = false,
+    val pendingInstallPromptFile: File? = null,
     val persistedFolderUris: List<String> = emptyList(),
     val activeDownloadFolderLabel: String? = null,
     val notifications: List<TaskNotification> = emptyList(),
@@ -3098,8 +3100,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         lastBackgroundTimestampMs = 0L
     }
 
+    @Volatile
+    private var awaitingInstallSettingsFile: File? = null
+
     fun refreshDevicePermissionsStatus() {
         val notifGranted = notificationManager.hasNotificationPermission()
+        val installGranted = apkRepo.canRequestPackageInstalls()
         val app = getApplication<Application>()
         val persisted = runCatching {
             app.contentResolver.persistedUriPermissions
@@ -3115,9 +3121,48 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 isNotificationPermissionGranted = notifGranted,
+                isInstallPermissionGranted = installGranted,
                 persistedFolderUris = persisted.map { u -> u.toString() },
                 activeDownloadFolderLabel = label
             )
+        }
+    }
+
+    fun requestApkInstall(activityContext: android.content.Context, file: File) {
+        if (!file.exists() || !file.isFile || file.length() <= 0L) {
+            showMessage("APK file not found or empty: ${file.name}", isError = true)
+            return
+        }
+        if (apkRepo.canRequestPackageInstalls()) {
+            apkRepo.launchApkInstaller(activityContext, file).onFailure { err ->
+                showMessage("System installer failed: ${err.message}", isError = true)
+            }
+        } else {
+            _uiState.update { it.copy(pendingInstallPromptFile = file) }
+        }
+    }
+
+    fun markAwaitingInstallPermissionFromSettings() {
+        awaitingInstallSettingsFile = _uiState.value.pendingInstallPromptFile
+        _uiState.update { it.copy(pendingInstallPromptFile = null) }
+    }
+
+    fun dismissInstallPermissionPrompt() {
+        awaitingInstallSettingsFile = null
+        _uiState.update { it.copy(pendingInstallPromptFile = null) }
+    }
+
+    fun onUnknownAppSourcesSettingsReturned(activityContext: android.content.Context) {
+        refreshDevicePermissionsStatus()
+        val queued = awaitingInstallSettingsFile
+        if (queued != null && apkRepo.canRequestPackageInstalls()) {
+            awaitingInstallSettingsFile = null
+            apkRepo.launchApkInstaller(activityContext, queued).onFailure { err ->
+                showMessage("System installer failed: ${err.message}", isError = true)
+            }
+        } else if (queued != null) {
+            awaitingInstallSettingsFile = null
+            showMessage("Enable 'Allow from this source' in Settings to install built APKs", isError = true)
         }
     }
 

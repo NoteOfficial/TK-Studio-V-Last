@@ -92,9 +92,9 @@ object WebToApkWrapperEngine {
             val safeTitle = config.appName.ifBlank { project.name }.replace("<", "&lt;")
             entryRel = "tk_python_index.html"
             htmlText = """
-                <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+                <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
                 <title>$safeTitle</title>
-                <style>body{margin:0;background:#07131d;color:#eaf4ff;font-family:monospace;padding:18px;}
+                <style>html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%;overscroll-behavior:none;}body{margin:0;background:#07131d;color:#eaf4ff;font-family:monospace;padding:18px;}
                 .card{background:#0f1c2e;border:1px solid #38bdf844;border-radius:16px;padding:16px;}
                 h2{margin:0 0 8px 0;color:#38bdf8;font-family:sans-serif;}
                 pre{background:#050b12;padding:12px;border-radius:10px;white-space:pre-wrap;color:#3be7a7;}
@@ -330,6 +330,9 @@ class MainActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             mediaPlaybackRequiresUserGesture = true
             setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+            textZoom = 100
         }
 
         webView.webViewClient = object : WebViewClient() {

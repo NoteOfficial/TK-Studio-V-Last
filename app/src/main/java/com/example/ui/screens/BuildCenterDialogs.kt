@@ -404,6 +404,7 @@ fun BuildCompletedDialog(
     onSaveAs: (File) -> Unit,
     onDownloadToDownloads: (File) -> Unit,
     onInspectApk: (File) -> Unit,
+    onInstallApk: ((File) -> Unit)? = null,
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -594,10 +595,12 @@ fun BuildCompletedDialog(
                             text = str.installLabel,
                             icon = Icons.Rounded.InstallMobile,
                             onClick = {
-                                runCatching {
-                                    context.startActivity(apkRepo.createInstallHandoffIntent(outFile))
-                                }.onFailure { err ->
-                                    onShowMessage("System installer failed: ${err.message}")
+                                if (onInstallApk != null) {
+                                    onInstallApk(outFile)
+                                } else {
+                                    apkRepo.launchApkInstaller(context, outFile).onFailure { err ->
+                                        onShowMessage("System installer failed: ${err.message}")
+                                    }
                                 }
                             },
                             modifier = Modifier

@@ -141,6 +141,7 @@ fun SettingsScreen(
     onGrantFolderUri: (Uri?) -> Unit = {},
     onRevokeFolderUri: (String) -> Unit = {},
     onResetPermissionsPrompt: () -> Unit = {},
+    onRefreshPermissions: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -204,6 +205,7 @@ fun SettingsScreen(
             onGrantFolderUri = onGrantFolderUri,
             onRevokeFolderUri = onRevokeFolderUri,
             onResetPermissionsPrompt = onResetPermissionsPrompt,
+            onRefreshPermissions = onRefreshPermissions,
             onBack = { selectedCategory = null },
             modifier = modifier
         )
@@ -303,6 +305,7 @@ private fun SettingsSubpage(
     onGrantFolderUri: (Uri?) -> Unit,
     onRevokeFolderUri: (String) -> Unit,
     onResetPermissionsPrompt: () -> Unit,
+    onRefreshPermissions: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -748,6 +751,14 @@ private fun SettingsSubpage(
                 val folderGrantLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
                     if (uri != null) onGrantFolderUri(uri)
                 }
+                val installGranted = state.isInstallPermissionGranted ||
+                    (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                        runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false))
+                val unknownSourcesLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.StartActivityForResult()
+                ) {
+                    onRefreshPermissions()
+                }
                 GlassCard {
                     Text("Device & Play-Safe Permissions", style = MaterialTheme.typography.titleMedium, color = p.text)
                     Spacer(Modifier.height(10.dp))
@@ -822,7 +833,41 @@ private fun SettingsSubpage(
                         }
                     }
 
-                    if (settings.permissionsSetupDismissed && (!notifGranted || persistedFolders.isEmpty())) {
+                    Spacer(Modifier.height(10.dp))
+                    // 3. Install Built APKs permission (Android 8+ Unknown App Sources)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Install Built APKs", style = MaterialTheme.typography.labelLarge, color = p.cyan)
+                            Text(
+                                if (installGranted) "Granted — built APKs install directly via system PackageInstaller"
+                                else "Allow 'Install unknown apps' in Android Settings to install built APKs",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.textSecondary
+                            )
+                        }
+                        if (!installGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            StudioPrimaryButton(
+                                text = "Allow",
+                                onClick = {
+                                    runCatching {
+                                        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                        }
+                                        unknownSourcesLauncher.launch(intent)
+                                    }
+                                },
+                                modifier = Modifier.testTag("perm_request_install_button")
+                            )
+                        } else {
+                            StatusPill("Granted", p.success)
+                        }
+                    }
+
+                    if (settings.permissionsSetupDismissed && (!notifGranted || persistedFolders.isEmpty() || !installGranted)) {
                         Spacer(Modifier.height(8.dp))
                         StudioSecondaryButton(
                             text = "Show Permissions Setup on Home",
@@ -833,7 +878,7 @@ private fun SettingsSubpage(
 
                     Spacer(Modifier.height(10.dp))
                     state.declaredPermissions.forEach { perm ->
-                        if (!perm.contains("POST_NOTIFICATIONS")) {
+                        if (!perm.contains("POST_NOTIFICATIONS") && !perm.contains("REQUEST_INSTALL_PACKAGES")) {
                             val rationale = when {
                                 perm.contains("INTERNET") -> "GitHub OAuth / REST API & CI artifact downloads"
                                 perm.contains("ACCESS_NETWORK_STATE") -> "Offline vs online diagnostics"

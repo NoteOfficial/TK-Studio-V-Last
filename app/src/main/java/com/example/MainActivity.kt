@@ -225,6 +225,12 @@ fun TKStudioAppRoot(
         viewModel.onNotificationPermissionResult(granted)
     }
 
+    val unknownAppSourcesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onUnknownAppSourcesSettingsReturned(context)
+    }
+
     LaunchedEffect(Unit) {
         viewModel.refreshDevicePermissionsStatus()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -265,7 +271,10 @@ fun TKStudioAppRoot(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
-                Lifecycle.Event.ON_START -> viewModel.checkAutoLockOnResume()
+                Lifecycle.Event.ON_START -> {
+                    viewModel.checkAutoLockOnResume()
+                    viewModel.onUnknownAppSourcesSettingsReturned(context)
+                }
                 else -> Unit
             }
         }
@@ -475,10 +484,12 @@ fun TKStudioAppRoot(
                                         onDismissDraft = viewModel::dismissRecoveryDraft,
                                         onQuickBuild = { viewModel.startBuild() },
                                         apkRepo = viewModel.apkRepo,
+                                        onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
                                         onDownloadApk = viewModel::downloadApkToDownloads,
                                         onSaveApkToUri = viewModel::saveArtifactToUri,
                                         onNotificationPermissionResult = viewModel::onNotificationPermissionResult,
                                         onFolderPermissionGranted = viewModel::onFolderPermissionGranted,
+                                        onRefreshPermissions = viewModel::refreshDevicePermissionsStatus,
                                         onDismissPermissionsPrompt = viewModel::dismissPermissionsSetupPrompt
                                     )
                                 }
@@ -567,6 +578,7 @@ fun TKStudioAppRoot(
                                         onDownloadApkToDownloads = viewModel::downloadApkToDownloads,
                                         onNavigateSigningWizard = { navController.navigate(StudioRoutes.ROUTE_SIGNING_WIZARD) },
                                         onNavigateBuildCenter = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) },
+                                        onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
                                         onShowMessage = viewModel::showMessage
                                     )
                                 }
@@ -619,6 +631,7 @@ fun TKStudioAppRoot(
                                         },
                                         onOpenBuildHistory = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) },
                                         onNavigateBuildCenter = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) },
+                                        onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
                                         onShowMessage = viewModel::showMessage,
                                         onBack = { navController.popBackStack() }
                                     )
@@ -650,6 +663,7 @@ fun TKStudioAppRoot(
                                         onGrantFolderUri = viewModel::onFolderPermissionGranted,
                                         onRevokeFolderUri = viewModel::revokeFolderPermission,
                                         onResetPermissionsPrompt = viewModel::resetPermissionsSetupPrompt,
+                                        onRefreshPermissions = viewModel::refreshDevicePermissionsStatus,
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
@@ -679,6 +693,7 @@ fun TKStudioAppRoot(
                                             navigateTab(StudioRoutes.ROUTE_APK_TOOL)
                                         },
                                         onOpenToolchain = { navController.navigate(StudioRoutes.ROUTE_TOOLCHAIN) },
+                                        onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
                                         onShowMessage = { msg -> viewModel.showMessage(msg) },
                                         onBack = { navController.popBackStack() }
                                     )
@@ -855,6 +870,7 @@ fun TKStudioAppRoot(
                                             viewModel.openProjectExplorer(proj, "")
                                             navigateTab(StudioRoutes.ROUTE_PROJECT)
                                         },
+                                        onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
@@ -925,9 +941,33 @@ fun TKStudioAppRoot(
                             viewModel.inspectApkFile(file, isSecondary = false)
                             navigateTab(StudioRoutes.ROUTE_APK_TOOL)
                         },
+                        onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
                         onShowMessage = { msg -> viewModel.showMessage(msg) },
                         onDismiss = viewModel::dismissCompletedBuildDialog
                     )
+                }
+
+                uiState.pendingInstallPromptFile?.let { queuedApk ->
+                    StudioDialog(
+                        title = "Allow APK Installation",
+                        onDismiss = viewModel::dismissInstallPermissionPrompt,
+                        confirmText = "Allow in Settings",
+                        dismissText = strings.cancelLabel,
+                        onConfirm = {
+                            viewModel.markAwaitingInstallPermissionFromSettings()
+                            runCatching {
+                                unknownAppSourcesLauncher.launch(viewModel.apkRepo.createUnknownAppSourcesSettingsIntent())
+                            }.onFailure { err ->
+                                viewModel.showMessage("Could not open Settings: ${err.message}", isError = true)
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = "Android requires 'Install unknown apps' permission for TK Studio to install ${queuedApk.name} directly. Enable the toggle in Settings and return to start installation.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = StudioTheme.palette.textSecondary
+                        )
+                    }
                 }
 
                 uiState.autoRepairProposal?.let { repairProp ->

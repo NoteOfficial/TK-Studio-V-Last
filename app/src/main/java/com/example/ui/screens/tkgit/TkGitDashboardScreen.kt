@@ -144,6 +144,7 @@ fun TkGitDashboardScreen(
     onDownloadApk: (File, () -> Unit) -> Unit,
     onSaveApkToUri: (File, Uri) -> Unit,
     onOpenExplorer: (ProjectMetadata) -> Unit,
+    onInstallApk: ((File) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -761,7 +762,11 @@ fun TkGitDashboardScreen(
                                                             selected = false,
                                                             icon = Icons.Rounded.InstallMobile,
                                                             onClick = {
-                                                                runCatching { context.startActivity(apkRepo.createInstallHandoffIntent(file)) }
+                                                                if (onInstallApk != null) {
+                                                                    onInstallApk(file)
+                                                                } else {
+                                                                    apkRepo.launchApkInstaller(context, file)
+                                                                }
                                                             }
                                                         )
                                                     }

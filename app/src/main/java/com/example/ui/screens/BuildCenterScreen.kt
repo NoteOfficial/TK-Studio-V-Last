@@ -97,6 +97,7 @@ fun BuildCenterScreen(
     onDownloadArtifactToDownloads: (File, () -> Unit) -> Unit,
     onInspectApkFile: (File) -> Unit,
     onOpenToolchain: () -> Unit,
+    onInstallApk: ((File) -> Unit)? = null,
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -652,10 +653,12 @@ fun BuildCenterScreen(
                                     selected = true,
                                     icon = Icons.Rounded.InstallMobile,
                                     onClick = {
-                                        runCatching {
-                                            context.startActivity(apkRepo.createInstallHandoffIntent(builtFile))
-                                        }.onFailure { err ->
-                                            onShowMessage("System installer failed: ${err.message}")
+                                        if (onInstallApk != null) {
+                                            onInstallApk(builtFile)
+                                        } else {
+                                            apkRepo.launchApkInstaller(context, builtFile).onFailure { err ->
+                                                onShowMessage("System installer failed: ${err.message}")
+                                            }
                                         }
                                     },
                                     modifier = Modifier.testTag("build_install_apk_button")
@@ -919,9 +922,13 @@ fun BuildCenterScreen(
                                 selected = true,
                                 icon = Icons.Rounded.InstallMobile,
                                 onClick = {
-                                    runCatching {
-                                        context.startActivity(apkRepo.createInstallHandoffIntent(recFile))
-                                    }.onFailure { err -> onShowMessage("Installer unavailable: ${err.message}") }
+                                    if (onInstallApk != null) {
+                                        onInstallApk(recFile)
+                                    } else {
+                                        apkRepo.launchApkInstaller(context, recFile).onFailure { err ->
+                                            onShowMessage("Installer unavailable: ${err.message}")
+                                        }
+                                    }
                                 }
                             )
                         }

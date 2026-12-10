@@ -80,6 +80,7 @@ fun ApkToolScreen(
     onDownloadApkToDownloads: (File, () -> Unit) -> Unit,
     onNavigateSigningWizard: () -> Unit,
     onNavigateBuildCenter: () -> Unit,
+    onInstallApk: ((File) -> Unit)? = null,
     onShowMessage: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -229,10 +230,14 @@ fun ApkToolScreen(
                                 selected = false,
                                 icon = Icons.Rounded.InstallMobile,
                                 onClick = {
-                                    runCatching {
-                                        val intent = apkRepo.createInstallHandoffIntent(File(report.filePath))
-                                        context.startActivity(intent)
-                                    }.onFailure { onShowMessage("System installer unavailable: ${it.message}", true) }
+                                    val targetFile = File(report.filePath)
+                                    if (onInstallApk != null) {
+                                        onInstallApk(targetFile)
+                                    } else {
+                                        apkRepo.launchApkInstaller(context, targetFile).onFailure {
+                                            onShowMessage("System installer unavailable: ${it.message}", true)
+                                        }
+                                    }
                                 }
                             )
                         }

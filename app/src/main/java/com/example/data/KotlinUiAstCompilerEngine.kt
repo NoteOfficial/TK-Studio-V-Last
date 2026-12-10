@@ -36,23 +36,17 @@ data class NativeUiCompileResult(
 object KotlinUiAstCompilerEngine {
 
     private val stringResourceRefRegex = Regex("""@string/([A-Za-z0-9_]+)""")
-    private val textCallRegex = Regex("""\bText\s*\(\s*(?:text\s*=\s*)?["']([^"']+)["']""")
-    private val buttonWithTextRegex = Regex(
-        """\b(?:Button|OutlinedButton|ElevatedButton|TextButton|FloatingActionButton|ExtendedFloatingActionButton|StudioPrimaryButton|StudioSecondaryButton)\s*\(([\s\S]{0,400}?)\)""",
-        RegexOption.MULTILINE
+    private val textCallRegex = Regex("""\bText\s*\(\s*(?:text\s*=\s*)?["']([^"'\n]+)["']""")
+    private val labelTextAttrRegex = Regex(
+        """(?:label|placeholder|supportingText|title|headlineContent|hint)\s*=\s*(?:\{\s*(?:[\s\S]{0,120}?\bText\s*\(\s*(?:text\s*=\s*)?)?)?["']([^"'\n]+)["']"""
     )
-    private val inputRegex = Regex(
-        """\b(?:OutlinedTextField|TextField|BasicTextField)\s*\(([\s\S]{0,300}?)\)""",
-        RegexOption.MULTILINE
-    )
-    private val switchRegex = Regex("""\b(?:Switch|Checkbox)\s*\(""")
-    private val labelTextAttrRegex = Regex("""(?:label|placeholder|text)\s*=\s*(?:\{\s*Text\s*\(\s*)?["']([^"']+)["']""")
     private val toastRegex = Regex("""Toast\.makeText\s*\([^,]+,\s*["']([^"']+)["']""")
-    private val cardOrScaffoldRegex = Regex("""\b(?:Card|GlassCard|Scaffold|TopAppBar|Surface)\b""")
     private val setTextRegex = Regex("""\.setText\s*\(\s*["']([^"']+)["']\s*\)""")
     private val xmlAttrTextRegex = Regex("""<(TextView|Button|EditText|Switch|CheckBox)\b([^>]*)/?>""", RegexOption.IGNORE_CASE)
     private val androidTextAttrRegex = Regex("""android:(?:text|hint)\s*=\s*["']([^"']+)["']""")
     private val hexColorRegex = Regex("""#([0-9a-fA-F]{6})\b""")
+    private val stringResCallRegex = Regex("""(?:stringResource|getString)\s*\(\s*R\.string\.([A-Za-z0-9_]+)\s*\)""")
+    private val iconDescRegex = Regex("""\bIcon\s*\([\s\S]{0,220}?contentDescription\s*=\s*["']([^"'\n]+)["']""")
 
     fun compileProject(
         projectDir: File,
@@ -97,20 +91,29 @@ object KotlinUiAstCompilerEngine {
         val rawSymbols = linkedSetOf<String>()
         val syntaxErrors = mutableListOf<String>()
         val nodes = mutableListOf<NativeUiNode>()
+        val seenScreens = linkedSetOf<String>()
         var extractedAccent = "#4169FF"
 
         val codeFiles = allFiles
-            .filter { it.extension.lowercase() in setOf("kt", "java") }
+            .filter { f ->
+                val rel = f.relativeTo(projectDir).path.replace(File.separatorChar, '/')
+                f.extension.lowercase() in setOf("kt", "java") &&
+                    !rel.contains("/src/test/", ignoreCase = true) &&
+                    !rel.contains("/src/androidTest/", ignoreCase = true) &&
+                    !rel.startsWith("src/test/", ignoreCase = true) &&
+                    !rel.startsWith("src/androidTest/", ignoreCase = true)
+            }
             .sortedWith(
                 compareBy<File>(
                     { f ->
                         val n = f.nameWithoutExtension.lowercase()
                         when {
-                            n.endsWith("activity") -> 0
-                            n.contains("home") || n.contains("main") -> 1
+                            n.contains("home") -> 0
+                            n.endsWith("activity") || n.contains("main") -> 1
                             n.contains("screen") || n.contains("fragment") -> 2
                             n.contains("theme") || n.contains("color") || n.contains("type") ||
-                                n.contains("component") || n.contains("util") || n.contains("model") -> 4
+                                n.contains("component") || n.contains("widget") ||
+                                n.contains("util") || n.contains("model") -> 4
                             else -> 3
                         }
                     },
@@ -141,10 +144,18 @@ object KotlinUiAstCompilerEngine {
                 extractedAccent = "#${m.groupValues[1]}"
             }
 
-            val parsedFromFile = extractUiNodesFromCode(rel, text, stringMap)
-            if (parsedFromFile.isNotEmpty()) {
-                nodes.add(NativeUiNode("section", file.name))
-                nodes.addAll(parsedFromFile)
+            val baseLower = file.nameWithoutExtension.lowercase()
+            val isPureThemeOrModelFile = baseLower in setOf("color", "colors", "theme", "type", "typography", "shape", "shapes", "constants", "buildconfig")
+            if (!isPureThemeOrModelFile) {
+                val parsedFromFile = extractUiNodesFromCode(rel, text, stringMap)
+                val isComponentOnlyLibrary = (baseLower.endsWith("components") || baseLower.endsWith("widgets")) &&
+                    parsedFromFile.none { it.kind in setOf("heading", "button", "listitem") }
+                if (parsedFromFile.isNotEmpty() && !isComponentOnlyLibrary) {
+                    val baseTitle = formatScreenTitle(file, effectiveAppName)
+                    val screenTitle = if (seenScreens.add(baseTitle)) baseTitle else "${baseTitle} (${file.nameWithoutExtension})"
+                    nodes.add(NativeUiNode("section", screenTitle))
+                    nodes.addAll(parsedFromFile)
+                }
             }
         }
 
@@ -156,7 +167,8 @@ object KotlinUiAstCompilerEngine {
             val xmlText = runCatching { layoutFile.readText() }.getOrDefault("")
             val layoutNodes = extractUiNodesFromXmlLayout(xmlText, stringMap)
             if (layoutNodes.isNotEmpty()) {
-                nodes.add(NativeUiNode("section", layoutFile.name))
+                val screenTitle = humanizeIdentifier(layoutFile.nameWithoutExtension.removePrefix("activity_").removePrefix("fragment_"))
+                nodes.add(NativeUiNode("section", screenTitle))
                 nodes.addAll(layoutNodes)
             }
         }
@@ -177,7 +189,7 @@ object KotlinUiAstCompilerEngine {
             if (symbols.isNotEmpty()) {
                 nodes.add(NativeUiNode("text", "Key Components: ${symbols.take(8).joinToString(", ")}"))
             }
-            nodes.add(NativeUiNode("input", "Workspace input / command"))
+            nodes.add(NativeUiNode("input", "Enter command or text"))
             nodes.add(NativeUiNode("button", "Run Workspace Action", "Executed in $effectiveAppName"))
         }
 
@@ -225,6 +237,19 @@ object KotlinUiAstCompilerEngine {
             sourceFiles = relFiles,
             syntaxErrors = syntaxErrors
         )
+    }
+
+    private fun formatScreenTitle(file: File, appName: String): String {
+        val raw = file.nameWithoutExtension
+        val stripped = when {
+            raw.equals("MainActivity", ignoreCase = true) -> appName.ifBlank { "Main" }
+            raw.endsWith("Screens", ignoreCase = true) && raw.length > 7 -> raw.dropLast(7)
+            raw.endsWith("Screen", ignoreCase = true) && raw.length > 6 -> raw.dropLast(6)
+            raw.endsWith("Fragment", ignoreCase = true) && raw.length > 8 -> raw.dropLast(8)
+            raw.endsWith("Activity", ignoreCase = true) && raw.length > 8 -> raw.dropLast(8)
+            else -> raw
+        }
+        return humanizeIdentifier(stripped).ifBlank { raw }
     }
 
     fun generateApkManifestXml(config: BuildConfigSpec, permissions: List<String>): String {
@@ -290,12 +315,35 @@ object KotlinUiAstCompilerEngine {
         source: String,
         strings: Map<String, String>
     ): List<NativeUiNode> {
-        val out = mutableListOf<NativeUiNode>()
+        val headings = mutableListOf<NativeUiNode>()
+        val inputs = mutableListOf<NativeUiNode>()
+        val chips = mutableListOf<NativeUiNode>()
+        val switches = mutableListOf<NativeUiNode>()
+        val listItems = mutableListOf<NativeUiNode>()
+        val texts = mutableListOf<NativeUiNode>()
+        val buttons = mutableListOf<NativeUiNode>()
+
+        val consumedLabels = linkedSetOf<String>()
         val buttonLabelsSeen = linkedSetOf<String>()
         val toastMsgs = toastRegex.findAll(source).map { it.groupValues[1] }.toList()
+        val fileBaseName = relPath.substringAfterLast('/').substringBeforeLast('.')
 
-        // 1. Balanced Compose Button/FAB extraction supporting nested calls inside onClick = { ... }
-        val btnStartRegex = Regex("""\b(?:Button|OutlinedButton|ElevatedButton|TextButton|FloatingActionButton|ExtendedFloatingActionButton|StudioPrimaryButton|StudioSecondaryButton)\s*\(""")
+        // 0. TopAppBar titles become primary headings
+        val appBarRegex = Regex("""\b(?:TopAppBar|CenterAlignedTopAppBar|MediumTopAppBar|LargeTopAppBar)\s*\(""")
+        appBarRegex.findAll(source).forEach { match ->
+            val argsSnippet = readBalanced(source, match.range.last, '(', ')')?.first.orEmpty()
+            val rawTitle = labelTextAttrRegex.find(argsSnippet)?.groupValues?.get(1)
+                ?: textCallRegex.find(argsSnippet)?.groupValues?.get(1)
+            val resolved = rawTitle?.let { sanitizeUiText(resolveStringRef(it, strings)) }
+            if (!resolved.isNullOrBlank() && consumedLabels.add(resolved)) {
+                headings.add(NativeUiNode("heading", resolved))
+            }
+        }
+
+        // 1. Balanced Compose Button / FAB / IconButton extraction
+        val btnStartRegex = Regex(
+            """\b(?:Button|OutlinedButton|ElevatedButton|TextButton|FloatingActionButton|ExtendedFloatingActionButton|IconButton|StudioPrimaryButton|StudioSecondaryButton)\s*\("""
+        )
         btnStartRegex.findAll(source).forEach { match ->
             val argsResult = readBalanced(source, match.range.last, '(', ')') ?: return@forEach
             val argsSnippet = argsResult.first
@@ -306,81 +354,171 @@ object KotlinUiAstCompilerEngine {
             } else ""
 
             val trailingLabel = textCallRegex.find(bodySnippet)?.groupValues?.get(1)
+                ?: stringResCallRegex.find(bodySnippet)?.groupValues?.get(1)?.let { strings[it] ?: humanizeIdentifier(it) }
+                ?: iconDescRegex.find(bodySnippet)?.groupValues?.get(1)
             val argTextAttr = labelTextAttrRegex.find(argsSnippet)?.groupValues?.get(1)
+                ?: textCallRegex.find(argsSnippet)?.groupValues?.get(1)
+                ?: stringResCallRegex.find(argsSnippet)?.groupValues?.get(1)?.let { strings[it] ?: humanizeIdentifier(it) }
+                ?: iconDescRegex.find(argsSnippet)?.groupValues?.get(1)
             val toastInClick = toastRegex.find(argsSnippet)?.groupValues?.get(1)
                 ?: toastRegex.find(bodySnippet)?.groupValues?.get(1)
                 ?: toastMsgs.firstOrNull().orEmpty()
-            val lbl = trailingLabel ?: argTextAttr ?: if (toastRegex.containsMatchIn(argsSnippet)) null else Regex("""["']([^"']+)["']""").find(argsSnippet)?.groupValues?.get(1)
+            val lbl = trailingLabel ?: argTextAttr ?: if (toastRegex.containsMatchIn(argsSnippet)) null else Regex("""["']([^"'\n]+)["']""").find(argsSnippet)?.groupValues?.get(1)
             val resolved = lbl?.let { sanitizeUiText(resolveStringRef(it, strings)) }
             if (!resolved.isNullOrBlank() && buttonLabelsSeen.add(resolved)) {
+                consumedLabels.add(resolved)
                 val safeToast = sanitizeUiText(toastInClick).orEmpty()
-                out.add(NativeUiNode("button", resolved, safeToast))
+                buttons.add(NativeUiNode("button", resolved, safeToast))
             }
         }
 
-        // 2. Balanced Input fields extraction (inferring placeholder/label/R.string or camelCase value var)
-        val inputStartRegex = Regex("""\b(?:OutlinedTextField|TextField|BasicTextField)\s*\(""")
-        val stringResCallRegex = Regex("""(?:stringResource|getString)\s*\(\s*R\.string\.([A-Za-z0-9_]+)\s*\)""")
-        val valueVarRegex = Regex("""value\s*=\s*([A-Za-z_][A-Za-z0-9_]*)""")
-        inputStartRegex.findAll(source).forEach { match ->
-            val argsSnippet = readBalanced(source, match.range.last, '(', ')')?.first.orEmpty()
-            var nextPos = (readBalanced(source, match.range.last, '(', ')')?.second ?: argsSnippet.length)
+        // 2. NavigationBarItem / Tab / FilterChip / AssistChip -> horizontal chips
+        val chipRegex = Regex("""\b(?:NavigationBarItem|Tab|LeadingIconTab|FilterChip|AssistChip|SuggestionChip|InputChip)\s*\(""")
+        val seenChips = linkedSetOf<String>()
+        chipRegex.findAll(source).forEach { match ->
+            val argsResult = readBalanced(source, match.range.last, '(', ')') ?: return@forEach
+            val argsSnippet = argsResult.first
+            var nextPos = argsResult.second
             while (nextPos < source.length && source[nextPos].isWhitespace()) nextPos++
-            val directLbl = labelTextAttrRegex.find(argsSnippet)?.groupValues?.get(1)
-            val resLbl = stringResCallRegex.find(argsSnippet)?.groupValues?.get(1)?.let { strings[it] ?: humanizeIdentifier(it) }
-            val inferredVarLbl = valueVarRegex.find(argsSnippet)?.groupValues?.get(1)
-                ?.takeIf { it !in setOf("it", "text", "value", "state", "str", "input") }
-                ?.let { humanizeIdentifier(it) }
-            val lbl = directLbl ?: resLbl ?: inferredVarLbl ?: "Input"
-            val resolved = sanitizeUiText(resolveStringRef(lbl, strings)) ?: "Input"
-            buttonLabelsSeen.add(resolved) // avoid duplicating label = { Text("...") } as standalone text
-            out.add(NativeUiNode("input", resolved))
+            val bodySnippet = if (nextPos < source.length && source[nextPos] == '{') {
+                readBalanced(source, nextPos, '{', '}')?.first.orEmpty()
+            } else ""
+            val combined = "$argsSnippet\n$bodySnippet"
+            val rawLbl = labelTextAttrRegex.find(combined)?.groupValues?.get(1)
+                ?: textCallRegex.find(combined)?.groupValues?.get(1)
+                ?: stringResCallRegex.find(combined)?.groupValues?.get(1)?.let { strings[it] ?: humanizeIdentifier(it) }
+                ?: iconDescRegex.find(combined)?.groupValues?.get(1)
+            val resolved = rawLbl?.let { sanitizeUiText(resolveStringRef(it, strings)) }
+            if (!resolved.isNullOrBlank() && seenChips.add(resolved)) {
+                consumedLabels.add(resolved)
+                chips.add(NativeUiNode("chip", resolved, "$resolved selected"))
+            }
         }
 
-        // Extract Text nodes (promoting first text to heading if not already a button label)
-        var headingAdded = false
+        // 3. ListItem / DropdownMenuItem -> clean interactive list items
+        val listItemRegex = Regex("""\b(?:ListItem|DropdownMenuItem)\s*\(""")
+        listItemRegex.findAll(source).forEach { match ->
+            val argsSnippet = readBalanced(source, match.range.last, '(', ')')?.first.orEmpty()
+            val allTexts = textCallRegex.findAll(argsSnippet).mapNotNull {
+                sanitizeUiText(resolveStringRef(it.groupValues[1], strings))
+            }.toList()
+            val head = allTexts.firstOrNull()
+            if (!head.isNullOrBlank()) {
+                val sub = allTexts.getOrNull(1).orEmpty()
+                consumedLabels.add(head)
+                if (sub.isNotBlank()) consumedLabels.add(sub)
+                listItems.add(NativeUiNode("listitem", head, sub))
+            }
+        }
+
+        // 4. Balanced Input fields extraction (multiline label/placeholder/decorationBox/state property)
+        val inputStartRegex = Regex("""\b(?:OutlinedTextField|TextField|BasicTextField)\s*\(""")
+        val valueVarRegex = Regex("""value\s*=\s*([A-Za-z_][A-Za-z0-9_.]*)""")
+        val placeholderOrLabelNestedRegex = Regex(
+            """(?:label|placeholder|supportingText|decorationBox)\s*=\s*\{[\s\S]{0,420}?\bText\s*\(\s*(?:text\s*=\s*)?["']([^"'\n]+)["']"""
+        )
+        val contextDefaultInputLabel = when {
+            fileBaseName.contains("browser", true) -> "Search or enter URL"
+            fileBaseName.contains("file", true) -> "Search files or folder path"
+            fileBaseName.contains("gallery", true) -> "Search photos or album"
+            fileBaseName.contains("search", true) -> "Search query"
+            else -> "Enter text"
+        }
+        inputStartRegex.findAll(source).forEach { match ->
+            val argsResult = readBalanced(source, match.range.last, '(', ')') ?: return@forEach
+            val argsSnippet = argsResult.first
+            var nextPos = argsResult.second
+            while (nextPos < source.length && source[nextPos].isWhitespace()) nextPos++
+            val bodySnippet = if (nextPos < source.length && source[nextPos] == '{') {
+                readBalanced(source, nextPos, '{', '}')?.first.orEmpty()
+            } else ""
+            val combined = "$argsSnippet\n$bodySnippet"
+
+            val nestedLbl = placeholderOrLabelNestedRegex.find(combined)?.groupValues?.get(1)
+            val directLbl = labelTextAttrRegex.find(combined)?.groupValues?.get(1)
+                ?: textCallRegex.find(combined)?.groupValues?.get(1)
+            val resLbl = stringResCallRegex.find(combined)?.groupValues?.get(1)?.let { strings[it] ?: humanizeIdentifier(it) }
+            val valuePropRaw = valueVarRegex.find(argsSnippet)?.groupValues?.get(1)?.substringAfterLast('.')
+            val inferredVarLbl = valuePropRaw
+                ?.takeIf { it.lowercase() !in setOf("it", "text", "value", "state", "str", "input", "v") }
+                ?.let { humanizeIdentifier(it) }
+
+            val candidate = nestedLbl ?: directLbl ?: resLbl ?: inferredVarLbl ?: contextDefaultInputLabel
+            val resolved = sanitizeUiText(resolveStringRef(candidate, strings)) ?: contextDefaultInputLabel
+            consumedLabels.add(resolved)
+            inputs.add(NativeUiNode("input", resolved))
+        }
+
+        // 5. Switch / Checkbox extraction with smart adjacent label / checked variable inference
+        val switchCallRegex = Regex("""\b(?:Switch|Checkbox|RadioButton)\s*\(""")
+        val checkedVarRegex = Regex("""(?:checked|selected)\s*=\s*([A-Za-z_][A-Za-z0-9_.!]*)""")
+        val seenSwitches = linkedSetOf<String>()
+        switchCallRegex.findAll(source).forEach { match ->
+            val argsSnippet = readBalanced(source, match.range.last, '(', ')')?.first.orEmpty()
+            val windowStart = (match.range.first - 240).coerceAtLeast(0)
+            val windowEnd = (match.range.last + argsSnippet.length + 240).coerceAtMost(source.length)
+            val contextWindow = source.substring(windowStart, windowEnd)
+
+            val varLabel = checkedVarRegex.find(argsSnippet)?.groupValues?.get(1)
+                ?.trimStart('!')
+                ?.substringAfterLast('.')
+                ?.takeIf { it.lowercase() !in setOf("checked", "selected", "enabled", "value", "it", "state") }
+                ?.let { humanizeIdentifier(it) }
+            val nearbyText = textCallRegex.find(contextWindow)?.groupValues?.get(1)
+                ?.let { sanitizeUiText(resolveStringRef(it, strings)) }
+            val resolved = nearbyText ?: varLabel
+            if (!resolved.isNullOrBlank() && seenSwitches.add(resolved)) {
+                consumedLabels.add(resolved)
+                switches.add(NativeUiNode("switch", resolved))
+            }
+        }
+
+        // 6. Standalone Text(...) & setText(...) nodes
         textCallRegex.findAll(source).forEach { m ->
             val txt = sanitizeUiText(resolveStringRef(m.groupValues[1], strings))
-            if (txt != null && txt !in buttonLabelsSeen) {
-                if (!headingAdded) {
-                    out.add(0, NativeUiNode("heading", txt))
-                    headingAdded = true
+            if (txt != null && txt !in consumedLabels) {
+                consumedLabels.add(txt)
+                if (headings.isEmpty()) {
+                    headings.add(NativeUiNode("heading", txt))
                 } else {
-                    out.add(NativeUiNode("text", txt))
+                    texts.add(NativeUiNode("text", txt))
                 }
             }
         }
 
-        // Also resolve Text(stringResource(R.string.key)) calls
         Regex("""\bText\s*\(\s*(?:text\s*=\s*)?stringResource\s*\(\s*R\.string\.([A-Za-z0-9_]+)\s*\)""").findAll(source).forEach { m ->
             val resolved = sanitizeUiText(strings[m.groupValues[1]] ?: humanizeIdentifier(m.groupValues[1]))
-            if (resolved != null && resolved !in buttonLabelsSeen) {
-                if (!headingAdded) {
-                    out.add(0, NativeUiNode("heading", resolved))
-                    headingAdded = true
+            if (resolved != null && resolved !in consumedLabels) {
+                consumedLabels.add(resolved)
+                if (headings.isEmpty()) {
+                    headings.add(NativeUiNode("heading", resolved))
                 } else {
-                    out.add(NativeUiNode("text", resolved))
+                    texts.add(NativeUiNode("text", resolved))
                 }
             }
         }
 
         setTextRegex.findAll(source).forEach { m ->
             val txt = sanitizeUiText(resolveStringRef(m.groupValues[1], strings))
-            if (txt != null) {
-                if (!headingAdded) {
-                    out.add(0, NativeUiNode("heading", txt))
-                    headingAdded = true
+            if (txt != null && txt !in consumedLabels) {
+                consumedLabels.add(txt)
+                if (headings.isEmpty()) {
+                    headings.add(NativeUiNode("heading", txt))
                 } else {
-                    out.add(NativeUiNode("text", txt))
+                    texts.add(NativeUiNode("text", txt))
                 }
             }
         }
 
-        if (switchRegex.containsMatchIn(source)) {
-            out.add(NativeUiNode("switch", "Enable Feature Toggle"))
-        }
-
-        return out
+        val ordered = mutableListOf<NativeUiNode>()
+        ordered.addAll(headings.take(3))
+        ordered.addAll(chips.take(8))
+        ordered.addAll(inputs.take(6))
+        ordered.addAll(switches.take(6))
+        ordered.addAll(listItems.take(8))
+        ordered.addAll(texts.take(12))
+        ordered.addAll(buttons.take(8))
+        return ordered
     }
 
     private fun extractUiNodesFromXmlLayout(
@@ -543,7 +681,15 @@ object KotlinUiAstCompilerEngine {
     private fun sanitizeUiText(raw: String): String? {
         var text = raw.trim()
         if (text.isEmpty()) return null
-        if (text.contains("\${") || text.contains("androidx.") || text.contains("java.lang.")) return null
+        if (text.contains("androidx.") || text.contains("java.lang.") || text.contains("kotlin.")) return null
+        // Preserve strings with Kotlin template expressions by humanizing ${expr} instead of discarding
+        text = text.replace(Regex("""\$\{([^}]+)\}""")) { mr ->
+            val exprToken = mr.groupValues[1].trim()
+                .substringAfterLast('.')
+                .substringBefore('(')
+                .replace(Regex("[^A-Za-z0-9_]"), "")
+            if (exprToken.isNotBlank()) humanizeIdentifier(exprToken) else ""
+        }
         text = text.replace(Regex("""\$[A-Za-z_][A-Za-z0-9_]*"""), "").replace(Regex("""\s{2,}"""), " ").trim()
         if (text.length < 2) return null
         if (text.all { !it.isLetterOrDigit() }) return null
@@ -594,7 +740,7 @@ object KotlinUiAstCompilerEngine {
             .replace('_', ' ')
             .replace('-', ' ')
             .trim()
-        if (spaced.isEmpty()) return "Input"
+        if (spaced.isEmpty()) return "Enter value"
         return spaced.split(Regex("\\s+")).joinToString(" ") { w ->
             w.replaceFirstChar { c -> c.uppercase() }
         }

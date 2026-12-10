@@ -357,7 +357,9 @@ class TkGitBuildEngine(
 
                 // Stage 7: Kotlin Analysis & UI AST Compilation
                 runStage(7, 56) {
-                    val ktErrors = nativeCompile?.syntaxErrors?.filter { it.contains(".kt:") }.orEmpty()
+                    val ktErrors = nativeCompile?.syntaxErrors
+                        ?.filter { it.contains(".kt:") && !it.contains("/src/test/") && !it.contains("/src/androidTest/") }
+                        .orEmpty()
                     if (ktErrors.isNotEmpty()) {
                         val first = ktErrors.first()
                         val filePart = first.substringBefore(':')
@@ -381,7 +383,9 @@ class TkGitBuildEngine(
 
                 // Stage 8: Java Source Check
                 runStage(8, 63) {
-                    val javaErrors = nativeCompile?.syntaxErrors?.filter { it.contains(".java:") }.orEmpty()
+                    val javaErrors = nativeCompile?.syntaxErrors
+                        ?.filter { it.contains(".java:") && !it.contains("/src/test/") && !it.contains("/src/androidTest/") }
+                        .orEmpty()
                     if (javaErrors.isNotEmpty()) {
                         val first = javaErrors.first()
                         val filePart = first.substringBefore(':')

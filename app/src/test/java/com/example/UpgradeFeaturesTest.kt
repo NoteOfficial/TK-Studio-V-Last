@@ -13,6 +13,7 @@ import com.example.data.LiveCodingLanguage
 import com.example.data.MultiLanguageLiveRuntime
 import com.example.data.SigningRepository
 import com.example.data.ToolchainRepository
+import com.example.data.WebToApkWrapperEngine
 import com.example.data.tkgit.TkGitBuildConfig
 import com.example.data.tkgit.TkGitBuildEngine
 import com.example.data.tkgit.TkGitBuildMode
@@ -530,5 +531,155 @@ class UpgradeFeaturesTest {
         val repo = ApkToolRepository(ctx)
         assertEquals("Download/TK", repo.formatSafTreeLabel(android.net.Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADownload%2FTK")))
         assertEquals("Device Folder", repo.formatSafTreeLabel(android.net.Uri.parse("content://com.android.externalstorage.documents/tree/primary%3A")))
+    }
+
+    @Test
+    fun kotlinSourceAnalyzerHandlesBackticksAndTemplateCharLiterals() {
+        val src = """
+            package com.demo
+            fun `handles { braces } and chars`() {
+                val c = '"'
+                val msg = "Quote=${'$'}{if (c == '"') "double" else "single"} ok"
+                val ok = listOf('(', '{', '[', ']', '}', ')')
+            }
+        """.trimIndent()
+        val analysis = KotlinSourceAnalyzerEngine.analyzeSource("SampleTest.kt", src)
+        assertFalse("Expected zero diagnostics, got: ${analysis.diagnostics}", analysis.hasErrors)
+    }
+
+    @Test
+    fun multiScreenKotlinProjectCompilesWithoutInputSpam() {
+        val projDir = createTempDirectory("tk_multiscreen_kt").toFile()
+        try {
+            File(projDir, "app/src/main/java/com/agin").mkdirs()
+            File(projDir, "app/src/test/java/com/agin").mkdirs()
+            File(projDir, "app/src/main/res/font").mkdirs()
+            File(projDir, "app/src/main/res/font/Inter-Bold.ttf").writeText("font-placeholder")
+            File(projDir, "app/src/main/java/com/agin/Theme.kt").writeText("val BrandBlue = 0xFF4169FF")
+            File(projDir, "app/src/main/java/com/agin/VaComponents.kt").writeText(
+                """
+                @Composable fun InputFieldWrapper(value: String, onValueChange: (String) -> Unit) {
+                    OutlinedTextField(value = value, onValueChange = onValueChange)
+                }
+                """.trimIndent()
+            )
+            File(projDir, "app/src/main/java/com/agin/BrowserScreen.kt").writeText(
+                """
+                @Composable fun BrowserScreen(uiState: BrowserUiState) {
+                    TopAppBar(title = { Text("Web Browser") })
+                    OutlinedTextField(
+                        value = uiState.addressUrl,
+                        onValueChange = {},
+                        label = {
+                            Text("Search or enter URL")
+                        }
+                    )
+                    Button(onClick = {}) { Text("Open Page") }
+                }
+                """.trimIndent()
+            )
+            File(projDir, "app/src/main/java/com/agin/FileManagerScreens.kt").writeText(
+                """
+                @Composable fun FileManagerScreens(items: List<String>, showHiddenFiles: Boolean) {
+                    Text("Files (${'$'}{items.size} total)")
+                    OutlinedTextField(value = uiState.folderFilter, onValueChange = {})
+                    Row {
+                        Text("Show Hidden")
+                        Switch(checked = showHiddenFiles, onCheckedChange = {})
+                    }
+                    Button(onClick = {}) { Text("Scan Storage") }
+                }
+                """.trimIndent()
+            )
+            File(projDir, "app/src/test/java/com/agin/BrokenFixtureTest.kt").writeText("fun `bad test`() { val s = \"unclosed")
+
+            val meta = ProjectMetadata(
+                id = "agin_multi",
+                name = "Agin",
+                directoryPath = projDir.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                createdAt = 1000L,
+                updatedAt = 1000L,
+                sizeBytes = 2048L,
+                fileCount = 6,
+                entryFile = "app/src/main/java/com/agin/BrowserScreen.kt",
+                packageId = "com.example.agin"
+            )
+            val result = KotlinUiAstCompilerEngine.compileProject(
+                projDir,
+                meta,
+                BuildConfigSpec(appName = "Agin", packageId = "com.example.agin")
+            )
+            val sectionTitles = result.nodes.filter { it.kind == "section" }.map { it.text }
+            assertTrue("Expected humanized Browser section, got $sectionTitles", "Browser" in sectionTitles)
+            assertTrue("Expected humanized File Manager section, got $sectionTitles", "File Manager" in sectionTitles)
+            assertFalse("Must not expose raw .kt filenames as sections", sectionTitles.any { it.endsWith(".kt") })
+            assertFalse("Must not emit empty VaComponents generic Input wrapper", "Va Components" in sectionTitles)
+            assertFalse("Must not emit pure Theme section", "Theme" in sectionTitles)
+
+            val inputLabels = result.nodes.filter { it.kind == "input" }.map { it.text }
+            assertFalse("Must not repeat raw 'Input' fallback: $inputLabels", "Input" in inputLabels)
+            assertTrue("Should extract multiline Browser input label", inputLabels.any { it.contains("Search or enter URL") })
+            assertTrue("Should infer dotted folderFilter label", inputLabels.any { it.contains("Folder Filter") })
+
+            assertTrue("Should preserve humanized template text", result.nodes.any { it.text.contains("Files (") })
+            assertTrue("Should extract switch with contextual label", result.nodes.any { it.kind == "switch" && it.text != "Enable Feature Toggle" })
+        } finally {
+            projDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun webAndPythonWrappersEnforceZoomLockViewport() {
+        val pyDir = createTempDirectory("tk_py_zoom").toFile()
+        try {
+            File(pyDir, "main.py").writeText("print('Hello Zoom Lock')")
+            val meta = ProjectMetadata(
+                id = "py_zoom",
+                name = "PyLock",
+                directoryPath = pyDir.absolutePath,
+                type = ProjectType.PYTHON,
+                createdAt = 1000L,
+                updatedAt = 1000L,
+                sizeBytes = 64L,
+                fileCount = 1,
+                entryFile = "main.py",
+                packageId = "com.tkofficial.pylock"
+            )
+            val preview = WebToApkWrapperEngine.inspectAndGeneratePreview(
+                pyDir,
+                meta,
+                BuildConfigSpec(appName = "PyLock", packageId = "com.tkofficial.pylock")
+            )
+            val html = preview.synthesizedHtmlEntry?.second.orEmpty()
+            assertTrue("Python HTML must disable user-scalable zoom", html.contains("user-scalable=no"))
+            assertTrue("Python HTML must lock maximum-scale=1.0", html.contains("maximum-scale=1.0"))
+            assertTrue("Generated Kotlin must disable builtInZoomControls", preview.generatedKotlin.contains("builtInZoomControls = false"))
+        } finally {
+            pyDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun apkRepoInstallPermissionAndFileProviderIntentAreValid() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val repo = ApkToolRepository(ctx)
+        val settingsIntent = repo.createUnknownAppSourcesSettingsIntent()
+        assertEquals(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, settingsIntent.action)
+        assertTrue(settingsIntent.dataString?.contains(ctx.packageName) == true)
+
+        val pkgInfo = ctx.packageManager.getPackageInfo(ctx.packageName, android.content.pm.PackageManager.GET_PERMISSIONS)
+        val perms = pkgInfo.requestedPermissions?.toList().orEmpty()
+        assertTrue(
+            "App manifest must declare REQUEST_INSTALL_PACKAGES for built APK installation",
+            perms.contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES)
+        )
+
+        val tmpApk = File(repo.cacheApkDir, "install_check.apk").apply { writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04)) }
+        val handoff = repo.createInstallHandoffIntent(tmpApk)
+        assertEquals(android.content.Intent.ACTION_VIEW, handoff.action)
+        assertEquals("application/vnd.android.package-archive", handoff.type)
+        assertTrue((handoff.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+        assertNotNull(handoff.clipData)
     }
 }
