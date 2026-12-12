@@ -93,9 +93,215 @@ object BuildVerificationUtils {
             ".idea",
             "node_modules",
             "build",
-            ".cxx"
+            ".cxx",
+            ".next",
+            "__pycache__",
+            ".venv",
+            "venv"
         )
         return dirSegments.any { it in ignoredDirs }
+    }
+
+    data class PackableAssetEntry(
+        val sourceFile: File,
+        val assetRelPath: String
+    )
+
+    object ApkAssetPackagingHelper {
+        private val NEVER_PACKAGE_DIRS = setOf(
+            ".git", ".github", ".gitlab", ".idea", ".gradle", ".vscode", ".cxx",
+            "node_modules", ".next", "build", "builds", ".tkstudio_git",
+            ".tkstudio_repair_backups", "gradle", "buildSrc", "runtime-templates",
+            "__pycache__", ".venv", "venv", "env"
+        )
+
+        private val NEVER_PACKAGE_FILENAMES = setOf(
+            "package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
+            "tsconfig.json", "jsconfig.json", "next-env.d.ts",
+            "next.config.js", "next.config.mjs", "next.config.ts",
+            "tailwind.config.js", "tailwind.config.ts", "postcss.config.js", "postcss.config.mjs",
+            "eslint.config.mjs", "eslint.config.js", "vite.config.ts", "vite.config.js",
+            "requirements.txt", "pipfile", "poetry.lock", "setup.py", "setup.cfg", "pyproject.toml",
+            "license", "license.txt", "readme.txt", "changelog.txt",
+            "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts",
+            "gradle.properties", "gradlew", "gradlew.bat", "proguard-rules.pro",
+            "local.properties", "metadata.json", ".gitignore", ".gitattributes",
+            ".env", ".env.example", ".env.local",
+            "tk_wrapper_config.json", "tk_native_ui.json", "androidmanifest.xml"
+        )
+
+        private val SOURCE_OR_SECRET_EXTENSIONS = setOf(
+            "kt", "kts", "java", "groovy", "aidl", "cpp", "c", "h", "hpp",
+            "tsx", "ts", "jsx", "map",
+            "py", "pyc", "pyo", "pyd", "whl",
+            "md", "markdown", "rst", "adoc",
+            "keystore", "jks", "bks", "p12", "pfx", "pem", "key", "crt", "cer", "base64",
+            "gradle", "pro", "properties", "lock", "toml", "yaml", "yml",
+            "sh", "bat", "cmd", "ps1",
+            "apk", "aab", "dex", "arsc", "zip", "jar", "aar", "so"
+        )
+
+        private val SAFE_WEB_STATIC_EXTENSIONS = setOf(
+            "html", "htm", "css", "js", "mjs", "json", "txt", "xml",
+            "png", "jpg", "jpeg", "webp", "gif", "svg", "ico", "bmp", "avif",
+            "woff", "woff2", "ttf", "otf", "eot",
+            "mp3", "wav", "ogg", "m4a", "mp4", "webm", "wasm", "csv"
+        )
+
+        fun collectPackableAssets(
+            projectDir: File,
+            isWebApkBuild: Boolean,
+            projectType: ProjectType,
+            hasSynthesizedHtml: Boolean,
+            resolvedHtmlEntry: File? = null
+        ): List<PackableAssetEntry> {
+            if (!projectDir.exists() || !projectDir.isDirectory) return emptyList()
+            val out = mutableListOf<PackableAssetEntry>()
+            val seenPaths = hashSetOf<String>()
+
+            val staticExportDir: File? = if (isWebApkBuild && !hasSynthesizedHtml && resolvedHtmlEntry != null) {
+                val p = resolvedHtmlEntry.parentFile
+                val relParent = p?.let { runCatching { it.relativeTo(projectDir).path.replace(File.separatorChar, '/') }.getOrNull() }.orEmpty()
+                if (relParent in setOf("out", "dist", "build", "www")) p else null
+            } else null
+
+            projectDir.walkTopDown()
+                .onEnter { dir ->
+                    val name = dir.name
+                    if (name == "build" && staticExportDir != null && dir.canonicalPath == staticExportDir.canonicalPath) {
+                        true
+                    } else {
+                        name !in NEVER_PACKAGE_DIRS && !name.startsWith(".tkstudio")
+                    }
+                }
+                .filter { it.isFile }
+                .sortedBy { it.relativeTo(projectDir).path }
+                .forEach { file ->
+                    val rel = file.relativeTo(projectDir).path.replace(File.separatorChar, '/')
+                    val fileNameLower = file.name.lowercase(Locale.US)
+                    val ext = file.extension.lowercase(Locale.US)
+
+                    if (fileNameLower.startsWith(".env") || fileNameLower.contains("debug.keystore")) return@forEach
+
+                    if (!isWebApkBuild) {
+                        // Native Android (Kotlin/Java): ONLY copy actual runtime files inside assets/ folders.
+                        val segments = rel.split('/')
+                        val assetsIdx = segments.indexOfFirst { it.equals("assets", ignoreCase = true) }
+                        val isRealAndroidAssetsDir = assetsIdx >= 0 && (
+                            assetsIdx == 0 ||
+                                (assetsIdx >= 2 && segments[assetsIdx - 2].equals("src", true) && segments[assetsIdx - 1].equals("main", true))
+                            )
+                        if (!isRealAndroidAssetsDir) return@forEach
+                        val insideAssets = segments.drop(assetsIdx + 1).joinToString("/")
+                        if (insideAssets.isBlank() || insideAssets in setOf("tk_native_ui.json", "tk_wrapper_config.json")) return@forEach
+                        if (seenPaths.add(insideAssets)) {
+                            out.add(PackableAssetEntry(file, insideAssets))
+                        }
+                        return@forEach
+                    }
+
+                    // Web / Next.js / Python runtime assets: NEVER package source code, manifests, keystores, docs, or tooling
+                    if (fileNameLower in NEVER_PACKAGE_FILENAMES || ext in SOURCE_OR_SECRET_EXTENSIONS) {
+                        return@forEach
+                    }
+                    if (ext.isNotEmpty() && ext !in SAFE_WEB_STATIC_EXTENSIONS) {
+                        return@forEach
+                    }
+
+                    val mappedRel: String = when {
+                        projectType == ProjectType.NEXT_JS && hasSynthesizedHtml -> {
+                            // Compiled into tk_next_index.html: only package public/, assets/, images/, media/, fonts/, data/ or root static media
+                            val inStaticFolder = rel.startsWith("public/", true) ||
+                                rel.startsWith("assets/", true) ||
+                                rel.startsWith("static/", true) ||
+                                rel.startsWith("images/", true) ||
+                                rel.startsWith("img/", true) ||
+                                rel.startsWith("media/", true) ||
+                                rel.startsWith("fonts/", true)
+                            if (!inStaticFolder && rel.contains('/')) return@forEach
+                            when {
+                                rel.startsWith("public/", true) -> rel.substring("public/".length)
+                                rel.startsWith("assets/", true) -> rel.substring("assets/".length)
+                                else -> rel
+                            }
+                        }
+                        projectType == ProjectType.PYTHON -> {
+                            // Compiled into interactive tk_python_index.html: keep explicit assets/static/data/media folders & media/json/csv files
+                            if (ext == "html" || ext == "htm" || ext == "txt") return@forEach
+                            when {
+                                rel.startsWith("assets/", true) -> rel.substring("assets/".length)
+                                rel.startsWith("public/", true) -> rel.substring("public/".length)
+                                rel.startsWith("static/", true) -> rel.substring("static/".length)
+                                else -> rel
+                            }
+                        }
+                        staticExportDir != null -> {
+                            // Keep export folder layout intact + also allow public/ media
+                            when {
+                                rel.startsWith("out/", true) || rel.startsWith("dist/", true) ||
+                                    rel.startsWith("build/", true) || rel.startsWith("www/", true) -> rel
+                                rel.startsWith("public/", true) -> rel.substring("public/".length)
+                                rel.startsWith("assets/", true) -> rel.substring("assets/".length)
+                                else -> return@forEach
+                            }
+                        }
+                        else -> {
+                            when {
+                                rel.startsWith("assets/", true) -> rel.substring("assets/".length)
+                                rel.startsWith("public/", true) -> rel.substring("public/".length)
+                                else -> rel
+                            }
+                        }
+                    }
+
+                    val cleanMapped = mappedRel.trimStart('/')
+                    if (cleanMapped.isNotBlank() &&
+                        cleanMapped !in setOf("tk_wrapper_config.json", "tk_native_ui.json", "tk_next_index.html", "tk_python_index.html") &&
+                        seenPaths.add(cleanMapped)
+                    ) {
+                        out.add(PackableAssetEntry(file, cleanMapped))
+                    }
+                }
+            return out
+        }
+
+        fun resolveProjectIconBytes(context: Context, projectDir: File): ByteArray {
+            val customCandidates = listOf(
+                "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+                "app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+                "app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+                "app/src/main/res/mipmap-hdpi/ic_launcher.png",
+                "app/src/main/res/drawable-xxxhdpi/ic_launcher.png",
+                "app/src/main/res/drawable/ic_launcher.png",
+                "res/mipmap-xxxhdpi/ic_launcher.png",
+                "res/mipmap-xxhdpi/ic_launcher.png",
+                "res/mipmap-xhdpi/ic_launcher.png",
+                "res/drawable/ic_launcher.png",
+                "assets/ic_launcher.png",
+                "assets/icon.png",
+                "public/icon.png",
+                "public/logo.png",
+                "public/favicon.png",
+                "ic_launcher.png",
+                "icon.png"
+            )
+            for (rel in customCandidates) {
+                val f = File(projectDir, rel)
+                if (f.isFile && f.length() in 64L..2_000_000L) {
+                    val hdr = ByteArray(4)
+                    val readOk = runCatching { f.inputStream().use { it.read(hdr) == 4 } }.getOrDefault(false)
+                    if (readOk &&
+                        hdr[0] == 0x89.toByte() &&
+                        hdr[1] == 0x50.toByte() &&
+                        hdr[2] == 0x4E.toByte() &&
+                        hdr[3] == 0x47.toByte()
+                    ) {
+                        return f.readBytes()
+                    }
+                }
+            }
+            return context.assets.open("webwrapper/ic_launcher.png").use { it.readBytes() }
+        }
     }
 
     fun evaluateIncrementalCache(
@@ -388,21 +594,29 @@ class BuildPipelineEngine(private val context: Context) {
         } else null
 
         val targetLabel = when (currentConfig.outputFormat) {
-            BuildOutputFormat.AAB -> "Signed Android App Bundle (.aab • Protobuf + JAR v1)"
-            BuildOutputFormat.APK_AND_AAB -> "Signed APK (.apk) + App Bundle (.aab)"
-            BuildOutputFormat.APK -> if (isWebApk) {
-                "Installable Signed ${project.type.label} APK (.apk • v1+v2)"
+            BuildOutputFormat.AAB -> if (isWebApk) {
+                "Signed App Bundle (.aab • WebWrapper Runtime)"
             } else {
-                "Installable Signed ${project.type.label} APK (.apk • NativeApp DEX + v1+v2)"
+                "Signed UI Preview App Bundle (.aab • NativeApp DEX)"
+            }
+            BuildOutputFormat.APK_AND_AAB -> if (isWebApk) {
+                "Signed APK + AAB (${project.type.label} WebWrapper Runtime)"
+            } else {
+                "Signed UI Preview APK + AAB (NativeApp DEX)"
+            }
+            BuildOutputFormat.APK -> if (isWebApk) {
+                "Signed ${project.type.label} APK (.apk • WebWrapper + v1+v2)"
+            } else {
+                "Signed ${project.type.label} UI Preview APK (.apk • NativeApp DEX)"
             }
         }
         val summary = if (isWebApk) {
-            "Compiles binary AndroidManifest.xml + resources + WebWrapperActivity DEX, packs web/Next.js/Python runtime, and outputs verified ${currentConfig.outputFormat.extLabel}."
+            "Bundles web/Next.js/Python runtime assets with WebWrapperActivity DEX, binary AndroidManifest.xml + resources, and signed ${currentConfig.outputFormat.extLabel}."
         } else {
             val extra = if (nativeCompat?.hasGradleFiles == true) {
-                " External Gradle plugins/dependencies also remain ready for GitHub Actions CI."
+                " Full Gradle/Compose bytecode compilation runs in GitHub Actions CI."
             } else ""
-            "Parses Kotlin/Java/XML sources into NativeApp UI AST, compiles binary AndroidManifest + resources + NativeApp DEX, and outputs verified ${currentConfig.outputFormat.extLabel}.$extra"
+            "On-Device UI Preview: extracts clean Kotlin/Java UI screens & assets (excluding source/Gradle files) into NativeApp DEX + signed ${currentConfig.outputFormat.extLabel}.$extra"
         }
 
         AutoBuildProposal(
@@ -937,12 +1151,16 @@ class BuildPipelineEngine(private val context: Context) {
                     BuildOutputFormat.APK_AND_AAB -> "SIGNED_APK_AND_AAB"
                 }
 
-                val filteredFiles = sourceFiles.filterNot { f ->
-                    val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
-                    BuildVerificationUtils.isIgnoredSourcePath(rel) ||
-                        rel == "tk_wrapper_config.json" ||
-                        rel == "tk_native_ui.json"
-                }
+                val resolvedHtmlForPackaging = if (isWebApkBuild && webPreview?.synthesizedHtmlEntry == null) {
+                    WebToApkWrapperEngine.resolveHtmlEntryFile(dir, project.entryFile, project.type)
+                } else null
+                val filteredAssets = BuildVerificationUtils.ApkAssetPackagingHelper.collectPackableAssets(
+                    projectDir = dir,
+                    isWebApkBuild = isWebApkBuild,
+                    projectType = project.type,
+                    hasSynthesizedHtml = webPreview?.synthesizedHtmlEntry != null,
+                    resolvedHtmlEntry = resolvedHtmlForPackaging
+                )
 
                 val manifestLines = runStep(15, "Assemble Android ${config.outputFormat.extLabel} Package", BuildStage.PACKAGING, 0.88f) {
                     val digests = mutableListOf<String>()
@@ -998,23 +1216,23 @@ class BuildPipelineEngine(private val context: Context) {
                                 digests.add("${BuildVerificationUtils.sha256Bytes(synthBytes)}  assets/$synthName")
                             }
 
-                            filteredFiles.forEachIndexed { idx, file ->
+                            filteredAssets.forEachIndexed { idx, entry ->
                                 coroutineContext.ensureActive()
-                                val rel = file.relativeTo(dir).path.replace(File.separatorChar, '/')
-                                val digest = cacheEval.currentHashes[rel] ?: BuildVerificationUtils.sha256Bytes(file.readBytes())
-                                digests.add("$digest  $rel")
+                                val rel = entry.assetRelPath
+                                val digest = BuildVerificationUtils.sha256Bytes(entry.sourceFile.readBytes())
+                                digests.add("$digest  assets/$rel")
                                 zos.putNextEntry(ZipEntry("assets/$rel").apply { method = ZipEntry.DEFLATED })
-                                FileInputStream(file).use { fis -> fis.copyTo(zos) }
+                                FileInputStream(entry.sourceFile).use { fis -> fis.copyTo(zos) }
                                 zos.closeEntry()
                                 if (idx % 5 == 0) {
-                                    val frac = 0.84f + 0.05f * ((idx + 1).toFloat() / filteredFiles.size.coerceAtLeast(1))
-                                    onStageUpdate(BuildStage.PACKAGING, frac, "Packing $rel (${idx + 1}/${filteredFiles.size})")
+                                    val frac = 0.84f + 0.05f * ((idx + 1).toFloat() / filteredAssets.size.coerceAtLeast(1))
+                                    onStageUpdate(BuildStage.PACKAGING, frac, "Packing assets/$rel (${idx + 1}/${filteredAssets.size})")
                                 }
                             }
                         }
                         "Packed ${unsignedApkFile.name} (${unsignedApkFile.length()} bytes, ${digests.size} entries)" to digests
                     } else {
-                        "Prepared AAB base module staging (${filteredFiles.size} asset(s))" to digests
+                        "Prepared AAB base module staging (${filteredAssets.size} clean runtime asset(s))" to digests
                     }
                 }
 
@@ -1082,8 +1300,6 @@ class BuildPipelineEngine(private val context: Context) {
 
                     if (wantAab) {
                         val aabStageDir = File(stagingDir, "aab_work")
-                        // Write synthesized html file temporarily if Next.js/Python built it dynamically
-                        val aabAssetFiles = filteredFiles.toMutableList()
                         var tempSynthDir: File? = null
                         webPreview?.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
                             val synthDir = File(stagingDir, "aab_synth").apply { mkdirs() }
@@ -1100,17 +1316,16 @@ class BuildPipelineEngine(private val context: Context) {
                                 runtimeConfigAssetPath = runtimeConfigAssetPath,
                                 runtimeConfigBytes = stagedConfigJson!!,
                                 projectRootDir = dir,
-                                projectAssets = aabAssetFiles,
+                                projectAssets = emptyList(),
+                                assetEntries = filteredAssets,
                                 compressionLevel = config.compressionLevel,
                                 vaultFilesDir = if (signingKey != null) context.filesDir else null,
                                 signingKey = signingKey,
                                 signingPassword = signingPassword,
                                 fallbackDebugKeyPair = devKp
                             ).getOrThrow()
-                            // Append synthesized entry directly by injecting into projectRoot or handling inside AabPackagerEngine:
-                            // Rebuild with synthesized asset cleanly embedded:
                             val aabWithSynth = File(stagingDir, "unsigned_with_synth.aab")
-                            java.util.zip.ZipFile(aabOutFile).use { zf ->
+                            ZipFile(aabOutFile).use { zf ->
                                 ZipOutputStream(BufferedOutputStream(FileOutputStream(aabWithSynth))).use { zos ->
                                     val entries = zf.entries()
                                     while (entries.hasMoreElements()) {
@@ -1144,7 +1359,8 @@ class BuildPipelineEngine(private val context: Context) {
                                 runtimeConfigAssetPath = runtimeConfigAssetPath,
                                 runtimeConfigBytes = stagedConfigJson!!,
                                 projectRootDir = dir,
-                                projectAssets = aabAssetFiles,
+                                projectAssets = emptyList(),
+                                assetEntries = filteredAssets,
                                 compressionLevel = config.compressionLevel,
                                 vaultFilesDir = if (signingKey != null) context.filesDir else null,
                                 signingKey = signingKey,
@@ -1383,31 +1599,7 @@ class BuildPipelineEngine(private val context: Context) {
     }
 
     private fun resolveProjectIconBytes(projectDir: File): ByteArray {
-        val customCandidates = listOf(
-            "res/mipmap-xxxhdpi/ic_launcher.png",
-            "res/drawable/ic_launcher.png",
-            "assets/ic_launcher.png",
-            "assets/icon.png",
-            "ic_launcher.png",
-            "icon.png",
-            "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
-        )
-        for (rel in customCandidates) {
-            val f = File(projectDir, rel)
-            if (f.isFile && f.length() in 64L..2_000_000L) {
-                val hdr = ByteArray(4)
-                val readOk = runCatching { f.inputStream().use { it.read(hdr) == 4 } }.getOrDefault(false)
-                if (readOk &&
-                    hdr[0] == 0x89.toByte() &&
-                    hdr[1] == 0x50.toByte() &&
-                    hdr[2] == 0x4E.toByte() &&
-                    hdr[3] == 0x47.toByte()
-                ) {
-                    return f.readBytes()
-                }
-            }
-        }
-        return context.assets.open("webwrapper/ic_launcher.png").use { it.readBytes() }
+        return BuildVerificationUtils.ApkAssetPackagingHelper.resolveProjectIconBytes(context, projectDir)
     }
 
     private fun validateXmlWithLine(relPath: String, xml: String) {

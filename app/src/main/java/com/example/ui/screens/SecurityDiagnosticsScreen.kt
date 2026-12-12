@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.tr
 import com.example.model.FindingSeverity
 import com.example.model.SecurityFinding
 import com.example.model.StudioEventLogger
@@ -87,10 +88,10 @@ fun SecurityDiagnosticsScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack)
+                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Back"), onClick = onBack)
                 Column {
-                    Text("Security & Privacy Center", style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text("App Lock PIN • Secret & Workflow Scan • Redaction", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("Security & Privacy Center"), style = MaterialTheme.typography.headlineSmall, color = p.text)
+                    Text(tr("App Lock PIN • Secret & Workflow Scan • Redaction"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
             }
         }
@@ -105,10 +106,12 @@ fun SecurityDiagnosticsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("App Lock PIN & Vault Protection", style = MaterialTheme.typography.titleMedium, color = p.text)
+                        Text(tr("App Lock PIN & Vault Protection"), style = MaterialTheme.typography.titleMedium, color = p.text)
                         Text(
-                            if (lock.enabled && lock.hasPinConfigured) "Enabled • Auto-lock: ${lock.autoLockSeconds}s • 5-attempt lockout"
-                            else "Disabled • Protect workspace, signing & Git credentials",
+                            tr(
+                                if (lock.enabled && lock.hasPinConfigured) "Enabled • Auto-lock: ${lock.autoLockSeconds}s • 5-attempt lockout"
+                                else "Disabled • Protect workspace, signing & Git credentials"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = p.textSecondary
                         )
@@ -140,8 +143,8 @@ fun SecurityDiagnosticsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Runtime Heap: $usedMb / $maxMb MB", style = MaterialTheme.typography.titleSmall, color = p.text)
-                        Text("Declared Permissions: ${state.declaredPermissions.size}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text("${tr("Runtime Heap")}: $usedMb / $maxMb MB", style = MaterialTheme.typography.titleSmall, color = p.text)
+                        Text("${tr("Declared Permissions")}: ${state.declaredPermissions.size}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                     StudioPrimaryButton(text = "Run Audit", icon = Icons.Rounded.Security, onClick = onRunAudit)
                 }
@@ -156,7 +159,7 @@ fun SecurityDiagnosticsScreen(
                 }
                 state.lastPrivacyExportPath?.let { path ->
                     Spacer(Modifier.height(4.dp))
-                    Text("Last export: ${File(path).name}", style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                    Text("${tr("Last export")}: ${File(path).name}", style = MaterialTheme.typography.labelSmall, color = p.cyan)
                 }
             }
         }
@@ -167,9 +170,9 @@ fun SecurityDiagnosticsScreen(
                 StudioEventLogger.redact("Authorization: Bearer ghp_exampleToken1234567890abcd password=demoPass")
             }
             GlassCard(contentPadding = PaddingValues(14.dp)) {
-                Text("Log Redaction Active", style = MaterialTheme.typography.titleSmall, color = p.cyan)
+                Text(tr("Log Redaction Active"), style = MaterialTheme.typography.titleSmall, color = p.cyan)
                 Spacer(Modifier.height(4.dp))
-                Text("Sample: $sampleRedacted", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.success)
+                Text("${tr("Sample")}: $sampleRedacted", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.success)
             }
         }
 
@@ -177,10 +180,10 @@ fun SecurityDiagnosticsScreen(
         if (state.threatModelChecklist.isNotEmpty()) {
             item {
                 GlassCard(contentPadding = PaddingValues(14.dp)) {
-                    Text("Security Architecture & Threat Model", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text(tr("Security Architecture & Threat Model"), style = MaterialTheme.typography.titleMedium, color = p.text)
                     Spacer(Modifier.height(6.dp))
                     state.threatModelChecklist.forEach { (title, desc) ->
-                        Text("• $title: $desc", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text("• ${tr(title)}: ${tr(desc)}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         Spacer(Modifier.height(4.dp))
                     }
                 }
@@ -189,7 +192,7 @@ fun SecurityDiagnosticsScreen(
 
         item {
             GlassCard(contentPadding = PaddingValues(14.dp)) {
-                Text("App Permissions (Least-Privilege)", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("App Permissions (Least-Privilege)"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(6.dp))
                 state.declaredPermissions.forEach { perm ->
                     Text("• $perm", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFontFamily, color = p.cyan)
@@ -198,7 +201,7 @@ fun SecurityDiagnosticsScreen(
         }
 
         item {
-            Text("Audit Findings (${state.securityFindings.size})", style = MaterialTheme.typography.titleLarge, color = p.text)
+            Text(tr("Audit Findings (${state.securityFindings.size})"), style = MaterialTheme.typography.titleLarge, color = p.text)
         }
 
         items(state.securityFindings, key = { it.id }) { finding ->
@@ -215,11 +218,11 @@ fun SecurityDiagnosticsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusPill(finding.severity.label, col)
-                    Text(finding.category, style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+                    Text(tr(finding.category), style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(finding.title, style = MaterialTheme.typography.titleMedium, color = p.text)
-                Text(finding.description, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text(tr(finding.title), style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr(finding.description), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 if (finding.filePath != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -268,7 +271,7 @@ fun SecurityDiagnosticsScreen(
             OutlinedTextField(
                 value = pin,
                 onValueChange = { if (it.length <= 12 && it.all(Char::isDigit)) pin = it },
-                label = { Text("Enter 4–12 Digit PIN") },
+                label = { Text(tr("Enter 4–12 Digit PIN")) },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -276,17 +279,17 @@ fun SecurityDiagnosticsScreen(
             OutlinedTextField(
                 value = confirmPin,
                 onValueChange = { if (it.length <= 12 && it.all(Char::isDigit)) confirmPin = it },
-                label = { Text("Confirm PIN") },
+                label = { Text(tr("Confirm PIN")) },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
             )
             if (invalidLen && pin.isNotEmpty()) {
-                Text("PIN must be 4 to 12 digits.", style = MaterialTheme.typography.bodySmall, color = p.error)
+                Text(tr("PIN must be 4 to 12 digits."), style = MaterialTheme.typography.bodySmall, color = p.error)
             } else if (mismatch && confirmPin.isNotEmpty()) {
-                Text("PIN entries do not match.", style = MaterialTheme.typography.bodySmall, color = p.error)
+                Text(tr("PIN entries do not match."), style = MaterialTheme.typography.bodySmall, color = p.error)
             }
             Spacer(Modifier.height(8.dp))
-            Text("Auto-Lock Timeout:", style = MaterialTheme.typography.titleSmall, color = p.text)
+            Text(tr("Auto-Lock Timeout:"), style = MaterialTheme.typography.titleSmall, color = p.text)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0 to "Immediate", 60 to "1 min", 300 to "5 min").forEach { (sec, label) ->
                     SoftChip(label = label, selected = timeoutSec == sec, onClick = { timeoutSec = sec })
@@ -305,7 +308,7 @@ fun SecurityDiagnosticsScreen(
                 repairPreviewTarget = null
             }
         ) {
-            Text("File: ${File(finding.filePath ?: "").name} (Line ${finding.lineNumber})", style = MaterialTheme.typography.labelLarge, color = p.cyan)
+            Text("${tr("File")}: ${File(finding.filePath ?: "").name} (${tr("Line ${finding.lineNumber}")})", style = MaterialTheme.typography.labelLarge, color = p.cyan)
             Spacer(Modifier.height(8.dp))
             Text("- ${finding.repairOriginalLine?.trim()}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.error)
             Spacer(Modifier.height(4.dp))

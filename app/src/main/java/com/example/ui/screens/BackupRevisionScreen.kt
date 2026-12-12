@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalizationEngine
+import com.example.data.tr
 import com.example.data.db.CrashRecoveryEntity
 import com.example.model.AppSettingsState
 import com.example.model.BackupSnapshot
@@ -98,7 +99,7 @@ fun BackupRevisionScreen(
                 StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = str.backLabel, onClick = onBack)
                 Column {
                     Text(str.backupRestore, style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text("AES-256 Encryption • SHA-256 Integrity • Safe Rollback", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("AES-256 Encryption • SHA-256 Integrity • Safe Rollback"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
             }
         }
@@ -106,7 +107,7 @@ fun BackupRevisionScreen(
         if (state.recoveryDrafts.isNotEmpty()) {
             item {
                 GlassCard(glowAccent = p.warning, contentPadding = PaddingValues(14.dp)) {
-                    Text("Crash Recovery Drafts (${state.recoveryDrafts.size})", style = MaterialTheme.typography.titleMedium, color = p.warning)
+                    Text(tr("Crash Recovery Drafts (${state.recoveryDrafts.size})"), style = MaterialTheme.typography.titleMedium, color = p.warning)
                     Spacer(Modifier.height(6.dp))
                     state.recoveryDrafts.forEach { draft ->
                         Row(
@@ -116,7 +117,7 @@ fun BackupRevisionScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(File(draft.targetPath).name, style = MaterialTheme.typography.titleSmall, color = p.text)
-                                Text("${draft.payload.length} chars saved", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                                Text(tr("${draft.payload.length} chars saved"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 StudioPrimaryButton(text = "Restore", onClick = { onRestoreDraft(draft) })
@@ -131,10 +132,10 @@ fun BackupRevisionScreen(
 
         item {
             GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(14.dp)) {
-                Text("Full Studio Bundle (All Projects + Settings)", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Full Studio Bundle (All Projects + Settings)"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Packages ${state.projects.size} project(s) & settings (private keys and tokens excluded).",
+                    tr("Packages ${state.projects.size} project(s) & settings (private keys and tokens excluded)."),
                     style = MaterialTheme.typography.bodySmall,
                     color = p.textSecondary
                 )
@@ -155,8 +156,8 @@ fun BackupRevisionScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         BackupVaultCanvas(isActive = state.isBackupBusy, size = 52.dp)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Create Workspace Snapshot", style = MaterialTheme.typography.titleMedium, color = p.text)
-                            Text("Saves all files with SHA-256 verification", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text(tr("Create Workspace Snapshot"), style = MaterialTheme.typography.titleMedium, color = p.text)
+                            Text(tr("Saves all files with SHA-256 verification"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -178,8 +179,8 @@ fun BackupRevisionScreen(
                     OutlinedTextField(
                         value = snapName,
                         onValueChange = { snapName = it },
-                        label = { Text("Snapshot Label") },
-                        placeholder = { Text("Before UI refactor") },
+                        label = { Text(tr("Snapshot Label")) },
+                        placeholder = { Text(tr("Before UI refactor")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -189,7 +190,7 @@ fun BackupRevisionScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Encrypt with AES-256-GCM", style = MaterialTheme.typography.bodyMedium, color = p.text)
+                        Text(tr("Encrypt with AES-256-GCM"), style = MaterialTheme.typography.bodyMedium, color = p.text)
                         SoftSwitch(checked = encrypt, onCheckedChange = { encrypt = it })
                     }
                     if (encrypt) {
@@ -197,7 +198,7 @@ fun BackupRevisionScreen(
                         OutlinedTextField(
                             value = password,
                             onValueChange = { password = it },
-                            label = { Text("Encryption Password (min 4 chars)") },
+                            label = { Text(tr("Encryption Password (min 4 chars)")) },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -221,7 +222,7 @@ fun BackupRevisionScreen(
         state.backupIntegrityMessage?.let { msg ->
             item {
                 GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(12.dp)) {
-                    Text(msg, style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                    Text(tr(msg), style = MaterialTheme.typography.bodySmall, color = p.cyan)
                 }
             }
         }
@@ -229,7 +230,7 @@ fun BackupRevisionScreen(
         state.backupDiffPreview?.let { diff ->
             item {
                 GlassCard(glowAccent = p.warning, contentPadding = PaddingValues(14.dp)) {
-                    Text("Rollback Diff Preview (${diff.size} entries)", style = MaterialTheme.typography.titleSmall, color = p.warning)
+                    Text(tr("Rollback Diff Preview (${diff.size} entries)"), style = MaterialTheme.typography.titleSmall, color = p.warning)
                     Spacer(Modifier.height(6.dp))
                     diff.take(25).forEach { line ->
                         Text(line, style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.text)
@@ -239,7 +240,7 @@ fun BackupRevisionScreen(
         }
 
         item {
-            Text("Snapshots (${state.backups.size})", style = MaterialTheme.typography.titleLarge, color = p.text)
+            Text(tr("Snapshots (${state.backups.size})"), style = MaterialTheme.typography.titleLarge, color = p.text)
         }
 
         if (state.backups.isEmpty()) {
@@ -261,7 +262,7 @@ fun BackupRevisionScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(snap.name, style = MaterialTheme.typography.titleMedium, color = p.text)
                             Text(
-                                "${snap.projectName} • ${snap.fileCount} files • ${formatBytes(snap.sizeBytes)}",
+                                "${snap.projectName} • ${tr("${snap.fileCount} files")} • ${formatBytes(snap.sizeBytes)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
@@ -297,7 +298,7 @@ fun BackupRevisionScreen(
                             )
                         }
                         IconButton(onClick = { onDeleteSnapshot(snap) }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete snapshot", tint = p.error)
+                            Icon(Icons.Rounded.Delete, contentDescription = tr("Delete snapshot"), tint = p.error)
                         }
                     }
                 }
@@ -319,7 +320,7 @@ fun BackupRevisionScreen(
                 }
             ) {
                 Text(
-                    "TK Studio will automatically save a pre-rollback snapshot of '${projForSnap.name}' before restoring ${snap.fileCount} files.",
+                    tr("TK Studio will automatically save a pre-rollback snapshot of '${projForSnap.name}' before restoring ${snap.fileCount} files."),
                     style = MaterialTheme.typography.bodyMedium,
                     color = p.textSecondary
                 )
@@ -328,7 +329,7 @@ fun BackupRevisionScreen(
                     OutlinedTextField(
                         value = restorePassword,
                         onValueChange = { restorePassword = it },
-                        label = { Text("Decryption Password") },
+                        label = { Text(tr("Decryption Password")) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()

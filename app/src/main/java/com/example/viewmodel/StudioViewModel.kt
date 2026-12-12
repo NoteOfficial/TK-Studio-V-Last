@@ -153,6 +153,7 @@ data class StudioUiState(
     val hasConfirmedLiveSetup: Boolean = false,
     val liveSelectedLanguage: LiveCodingLanguage? = null,
     val liveExecutionResult: LanguageExecutionResult? = null,
+    val livePythonInputs: List<String> = emptyList(),
 
     // APK Tool
     val primaryApkReport: ApkInspectionReport? = null,
@@ -1101,10 +1102,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             delay(350L)
             persistTabContent(activePath)
         }
-        if (settings.value.editorAutosave && settings.value.previewAutoRefresh) {
+        if (settings.value.previewAutoRefresh) {
             previewReloadJob?.cancel()
             previewReloadJob = viewModelScope.launch {
-                delay(450L)
+                delay(220L)
                 evaluateLiveCodingRuntime(logToConsole = false)
             }
         }
@@ -1216,6 +1217,287 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         evaluateLiveCodingRuntime(logToConsole = true)
     }
 
+    fun updatePythonInputsAndRun(inputs: List<String>) {
+        _uiState.update { it.copy(livePythonInputs = inputs) }
+        evaluateLiveCodingRuntime(logToConsole = true)
+    }
+
+    fun openProjectFileByRelPath(projectId: String, relPath: String) {
+        val state = _uiState.value
+        val existingNode = state.liveProjectFiles.firstOrNull { it.relativePath == relPath }
+        if (existingNode != null) {
+            openFileInLiveCoding(projectId, existingNode)
+            return
+        }
+        val proj = state.projects.firstOrNull { it.id == projectId } ?: return
+        val file = File(proj.directoryPath, relPath)
+        if (file.isFile) {
+            openFileInLiveCoding(
+                projectId,
+                WorkspaceNode(
+                    name = file.name,
+                    relativePath = relPath,
+                    absolutePath = file.absolutePath,
+                    isDirectory = false,
+                    sizeBytes = file.length(),
+                    lastModified = file.lastModified(),
+                    extension = file.extension.lowercase()
+                )
+            )
+        }
+    }
+
+    fun createNewFileInLiveCoding(projectId: String, relativePathInput: String) {
+        val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
+        val cleanRel = relativePathInput.trim().replace('\\', '/').trimStart('/')
+        if (cleanRel.isBlank() || cleanRel.endsWith('/') || cleanRel.split('/').any { it.isBlank() || it == "." || it == ".." }) {
+            showMessage("Invalid file name or path.", isError = true)
+            return
+        }
+        val relParent = if ('/' in cleanRel) cleanRel.substringBeforeLast('/') else ""
+        val fileName = cleanRel.substringAfterLast('/')
+        viewModelScope.launch {
+            val targetExists = withContext(Dispatchers.IO) {
+                runCatching { WorkspaceSecurityCore.resolveConfinedChild(File(proj.directoryPath), relParent, fileName).exists() }.getOrDefault(false)
+            }
+            if (targetExists) {
+                showMessage("File '$cleanRel' already exists in project.", isError = true)
+                return@launch
+            }
+            val starter = buildStarterCodeForLiveFile(cleanRel, proj.packageId, proj.name)
+            workspaceRepo.createFileOrFolder(
+                project = proj,
+                relativeParent = relParent,
+                name = fileName,
+                isDirectory = false,
+                initialContent = starter
+            ).onSuccess { createdNode ->
+                val files = withContext(Dispatchers.IO) { workspaceRepo.listAllEditableFiles(proj) }
+                val refreshedProjects = withContext(Dispatchers.IO) { workspaceRepo.loadProjects() }
+                _uiState.update {
+                    it.copy(
+                        projects = refreshedProjects,
+                        liveProjectFiles = files,
+                        previewRevision = it.previewRevision + 1
+                    )
+                }
+                openFileInLiveCoding(proj.id, createdNode)
+                showMessage("Added '${createdNode.relativePath}'", title = "File Created")
+            }.onFailure { err ->
+                showMessage("Create file failed: ${err.message}", isError = true)
+            }
+        }
+    }
+
+    private fun buildStarterCodeForLiveFile(relPath: String, packageId: String, projectName: String): String {
+        val fileName = relPath.substringAfterLast('/')
+        val base = fileName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_]"), "").ifBlank { "Component" }
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val pkg = packageId.ifBlank { "com.tkofficial.app" }
+        return when (ext) {
+            "kt" -> """package $pkg
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun ${base}Screen() {
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text("$base")
+        Button(onClick = {}) {
+            Text("Continue")
+        }
+    }
+}
+""".trimIndent()
+            "java" -> """package $pkg;
+
+public class $base {
+    public static void main(String[] args) {
+        System.out.println("Hello from $base in $projectName");
+    }
+}
+""".trimIndent()
+            "tsx", "jsx" -> """'use client';
+
+import React, { useState } from 'react';
+
+export default function ${base}() {
+  const [count, setCount] = useState(0);
+  return (
+    <div className="p-4 rounded-xl bg-slate-900 border">
+      <h2 className="text-xl font-bold">$base</h2>
+      <p className="text-sm text-slate-300">Ready to edit in TK Studio.</p>
+      <button onClick={() => setCount(count + 1)}>
+        Clicks: {count}
+      </button>
+    </div>
+  );
+}
+""".trimIndent()
+            "ts", "js" -> """export function helper(input) {
+  return String(input || '').trim();
+}
+""".trimIndent()
+            "py" -> """def run_module(label="$base"):
+    print(f"Module active: {label}")
+
+run_module()
+""".trimIndent()
+            "html", "htm" -> """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>$base</title>
+</head>
+<body>
+  <main>
+    <h1>$base</h1>
+    <p>Created in TK Studio Live Coding.</p>
+  </main>
+</body>
+</html>
+""".trimIndent()
+            "css" -> """/* $fileName */
+.card {
+  padding: 16px;
+  border-radius: 14px;
+}
+""".trimIndent()
+            "xml" -> """<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp">
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="$base" />
+</LinearLayout>
+""".trimIndent()
+            "json" -> """{
+  "name": "$base"
+}
+""".trimIndent()
+            else -> ""
+        }
+    }
+
+    fun updateLiveUiNodeTextInCode(
+        rawLiteral: String,
+        newText: String,
+        targetRelPath: String? = null,
+        nearLineNumber: Int = 0
+    ) {
+        val state = _uiState.value
+        val proj = state.projects.firstOrNull { it.id == state.liveProjectId } ?: return
+        val cleanOld = rawLiteral.trim()
+        val safeNew = newText.replace('\n', ' ').trim()
+        if (cleanOld.isEmpty() || safeNew.isEmpty() || cleanOld == safeNew) return
+
+        val relNormalized = targetRelPath?.replace('\\', '/')?.trimStart('/')?.takeIf { it.isNotBlank() }
+        val openTarget = if (relNormalized != null) {
+            state.openTabs.firstOrNull { it.projectId == proj.id && it.relativePath == relNormalized }
+        } else {
+            state.openTabs.firstOrNull { it.absolutePath == state.activeTabPath }
+        }
+
+        val targetAbsPath: String
+        val currentText: String
+        val wasOpenTab: Boolean
+        if (openTarget != null) {
+            targetAbsPath = openTarget.absolutePath
+            currentText = openTarget.content
+            wasOpenTab = true
+        } else {
+            val file = if (relNormalized != null) File(proj.directoryPath, relNormalized)
+            else File(proj.directoryPath, proj.entryFile)
+            if (!file.isFile) return
+            targetAbsPath = file.absolutePath
+            currentText = runCatching { file.readText() }.getOrDefault("")
+            wasOpenTab = false
+        }
+
+        val updatedText = replaceUiLiteralNearLine(currentText, cleanOld, safeNew, nearLineNumber)
+        if (updatedText == null || updatedText == currentText) {
+            showMessage("Could not locate editable literal '$cleanOld' in ${relNormalized ?: "active file"}.", isError = true)
+            return
+        }
+
+        if (targetAbsPath == state.activeTabPath) {
+            updateActiveEditorText(updatedText)
+            showMessage("Updated preview & code: $safeNew")
+            return
+        }
+
+        viewModelScope.launch {
+            if (wasOpenTab) {
+                _uiState.update { st ->
+                    st.copy(
+                        openTabs = st.openTabs.map { t ->
+                            if (t.absolutePath == targetAbsPath) {
+                                t.copy(content = updatedText, undoStack = (t.undoStack + t.content).takeLast(40), redoStack = emptyList())
+                            } else t
+                        }
+                    )
+                }
+            }
+            withContext(Dispatchers.IO) {
+                workspaceRepo.writeFileText(proj.id, targetAbsPath, updatedText)
+            }
+            if (wasOpenTab) {
+                markTabSaved(targetAbsPath, updatedText)
+            } else if (relNormalized != null) {
+                openProjectFileByRelPath(proj.id, relNormalized)
+            }
+            evaluateLiveCodingRuntime(logToConsole = false)
+            showMessage("Updated '${relNormalized ?: File(targetAbsPath).name}': $safeNew")
+        }
+    }
+
+    private fun replaceUiLiteralNearLine(
+        source: String,
+        oldLiteral: String,
+        newLiteral: String,
+        nearLineNumber: Int
+    ): String? {
+        val escapedNewForQuotes = newLiteral.replace("\"", "'")
+        fun replaceInLine(line: String): String? {
+            if (line.contains("\"$oldLiteral\"")) return line.replaceFirst("\"$oldLiteral\"", "\"$escapedNewForQuotes\"")
+            if (line.contains("'$oldLiteral'")) return line.replaceFirst("'$oldLiteral'", "'${newLiteral.replace("'", "")}'")
+            if (line.contains(">$oldLiteral<")) return line.replaceFirst(">$oldLiteral<", ">$newLiteral<")
+            val looseTagRegex = Regex(">\\s*${Regex.escape(oldLiteral)}\\s*<")
+            if (looseTagRegex.containsMatchIn(line)) return looseTagRegex.replaceFirst(line, ">$newLiteral<")
+            return null
+        }
+
+        val lines = source.lines().toMutableList()
+        if (nearLineNumber in 1..lines.size) {
+            val startIdx = (nearLineNumber - 4).coerceAtLeast(0)
+            val endIdx = (nearLineNumber + 3).coerceAtMost(lines.lastIndex)
+            for (idx in startIdx..endIdx) {
+                val replaced = replaceInLine(lines[idx])
+                if (replaced != null) {
+                    lines[idx] = replaced
+                    return lines.joinToString("\n")
+                }
+            }
+        }
+        for (idx in lines.indices) {
+            val replaced = replaceInLine(lines[idx])
+            if (replaced != null) {
+                lines[idx] = replaced
+                return lines.joinToString("\n")
+            }
+        }
+        return null
+    }
+
     private fun evaluateLiveCodingRuntime(logToConsole: Boolean) {
         val state = _uiState.value
         val proj = state.projects.firstOrNull { it.id == state.liveProjectId }
@@ -1236,6 +1518,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 put(canon, tab.content)
             }
         }
+        val preferredRel = activeTab?.relativePath ?: proj.entryFile
+        val pyInputs = state.livePythonInputs
         viewModelScope.launch {
             val execResult = withContext(Dispatchers.Default) {
                 when (lang) {
@@ -1249,9 +1533,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         source = activeSource,
                         projectDir = projectDir,
                         appName = proj.name,
-                        packageId = proj.packageId.ifBlank { "com.tkofficial.javaapp" }
+                        packageId = proj.packageId.ifBlank { "com.tkofficial.javaapp" },
+                        unsavedTabsByCanonicalPath = tabsByCanonical,
+                        preferredFileRel = preferredRel
                     )
-                    LiveCodingLanguage.PYTHON -> MultiLanguageLiveRuntime.executePython(activeSource)
+                    LiveCodingLanguage.PYTHON -> MultiLanguageLiveRuntime.executePython(
+                        source = activeSource,
+                        inputs = pyInputs
+                    )
                     LiveCodingLanguage.KOTLIN, LiveCodingLanguage.HTML5 -> null
                 }
             }

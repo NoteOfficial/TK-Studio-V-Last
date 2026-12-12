@@ -682,4 +682,353 @@ class UpgradeFeaturesTest {
         assertTrue((handoff.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
         assertNotNull(handoff.clipData)
     }
+
+    @Test
+    fun apkAndAabExcludeSourceConfigsTemplatesAndKeystores() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val scratch = createTempDirectory("tk_clean_pkg").toFile()
+        try {
+            val projDir = File(scratch, "sample_android").apply { mkdirs() }
+            File(projDir, "app/src/main/java/com/example/sample").mkdirs()
+            File(projDir, "app/src/main/assets").mkdirs()
+            File(projDir, "runtime-templates/nativeruntime").mkdirs()
+            File(projDir, ".github/workflows").mkdirs()
+
+            File(projDir, "app/src/main/java/com/example/sample/HomeScreen.kt").writeText(
+                """
+                @Composable fun HomeScreen() {
+                    Text("Welcome Home")
+                    Button(onClick = {}) { Text("Open Workspace") }
+                }
+                """.trimIndent()
+            )
+            File(projDir, "app/src/main/assets/runtime_data.json").writeText("{\"ready\":true}")
+            File(projDir, "runtime-templates/nativeruntime/NativeAppActivity.java").writeText("public class NativeAppActivity {}")
+            File(projDir, "debug.keystore").writeText("SECRET_KEYSTORE")
+            File(projDir, "debug.keystore.base64").writeText("U0VDUkVU")
+            File(projDir, "build.gradle.kts").writeText("plugins {}")
+            File(projDir, ".github/workflows/ci.yml").writeText("name: CI")
+            File(projDir, "FINAL_AUDIT_REPORT.md").writeText("# Audit")
+
+            val meta = ProjectMetadata(
+                id = "clean_pkg_test",
+                name = "SampleAndroid",
+                directoryPath = projDir.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 2048L,
+                fileCount = 8,
+                entryFile = "app/src/main/java/com/example/sample/HomeScreen.kt",
+                packageId = "com.tkofficial.sampleclean"
+            )
+
+            // 1. BuildPipelineEngine APK + AAB
+            val pipeline = BuildPipelineEngine(ctx)
+            val signingRepo = SigningRepository(ctx)
+            val apkRepo = ApkToolRepository(ctx)
+            val record = runBlocking {
+                val toolchain = ToolchainRepository(ctx).inspectToolchain()
+                pipeline.executeBuildWithConfig(
+                    project = meta,
+                    mode = BuildMode.MANUAL,
+                    profile = BuildProfile.DEBUG,
+                    config = BuildConfigSpec(
+                        appName = "SampleAndroid",
+                        packageId = "com.tkofficial.sampleclean",
+                        outputFormat = BuildOutputFormat.APK_AND_AAB
+                    ),
+                    toolchainItems = toolchain,
+                    signingKey = null,
+                    signingPassword = "",
+                    signingRepo = signingRepo,
+                    onStageUpdate = { _, _, _ -> },
+                    onStepUpdate = {}
+                )
+            }
+            assertTrue("BuildPipelineEngine should succeed: ${record.logLines.takeLast(5)}", record.success)
+            val apkFile = File(record.outputPath!!)
+            val aabFile = File(record.secondaryOutputPath!!)
+            assertTrue(apkFile.exists())
+            assertTrue(aabFile.exists())
+
+            ZipFile(apkFile).use { zip ->
+                val assetNames = zip.entries().asSequence().map { it.name }.filter { it.startsWith("assets/") }.toList()
+                assertTrue("Expected assets/runtime_data.json in $assetNames", "assets/runtime_data.json" in assetNames)
+                assertFalse("Must not leak .kt into APK assets: $assetNames", assetNames.any { it.endsWith(".kt") })
+                assertFalse("Must not leak .java into APK assets: $assetNames", assetNames.any { it.endsWith(".java") })
+                assertFalse("Must not leak debug.keystore: $assetNames", assetNames.any { it.contains("debug.keystore") })
+                assertFalse("Must not leak build.gradle.kts: $assetNames", assetNames.any { it.contains("build.gradle") })
+                assertFalse("Must not leak .github: $assetNames", assetNames.any { it.contains(".github") })
+                assertFalse("Must not leak runtime-templates: $assetNames", assetNames.any { it.contains("runtime-templates") })
+                assertFalse("Must not leak .md docs: $assetNames", assetNames.any { it.endsWith(".md") })
+            }
+
+            ZipFile(aabFile).use { zip ->
+                val baseAssets = zip.entries().asSequence().map { it.name }.filter { it.startsWith("base/assets/") }.toList()
+                assertTrue("Expected base/assets/runtime_data.json in $baseAssets", "base/assets/runtime_data.json" in baseAssets)
+                assertFalse("Must not leak .kt into AAB base/assets: $baseAssets", baseAssets.any { it.endsWith(".kt") })
+                assertFalse("Must not leak debug.keystore into AAB: $baseAssets", baseAssets.any { it.contains("debug.keystore") })
+                assertFalse("Must not leak runtime-templates into AAB: $baseAssets", baseAssets.any { it.contains("runtime-templates") })
+            }
+
+            // 2. TkGitBuildEngine APK + AAB
+            val storage = TkGitStorageManager(ctx).apply { ensureHierarchyInitialized() }
+            val tkGitEngine = TkGitBuildEngine(
+                context = ctx,
+                storage = storage,
+                toolchainEngine = TkGitToolchainAndDependencyEngine(ctx, storage),
+                keystoreVerifier = TkGitKeystoreAndVerifierEngine(ctx, storage, signingRepo, apkRepo),
+                errorRepairEngine = TkGitErrorAndRepairEngine(storage),
+                signingRepo = signingRepo
+            )
+            val tgRes = runBlocking {
+                tkGitEngine.executeBuild(
+                    project = meta.copy(id = "tg_clean_pkg"),
+                    config = TkGitBuildConfig(
+                        mode = TkGitBuildMode.MANUAL,
+                        variant = TkGitVariant.DEBUG,
+                        outputFormat = BuildOutputFormat.APK_AND_AAB,
+                        allowOnDeviceUiAstFallback = true
+                    ),
+                    selectedKeystore = null,
+                    keystorePassword = ""
+                ) { _, _, _, _, _ -> }
+            }
+            assertTrue("TkGitBuildEngine should succeed: ${tgRes.summaryMessage}", tgRes.success)
+            ZipFile(File(tgRes.outputApkPath!!)).use { zip ->
+                val names = zip.entries().asSequence().map { it.name }.filter { it.startsWith("assets/") }.toList()
+                assertTrue("TK Git APK must keep assets/runtime_data.json", "assets/runtime_data.json" in names)
+                assertFalse("TK Git APK must not leak .kt or .md: $names", names.any { it.endsWith(".kt") || it.endsWith(".md") || it.contains("debug.keystore") })
+            }
+            ZipFile(File(tgRes.outputAabPath!!)).use { zip ->
+                val names = zip.entries().asSequence().map { it.name }.filter { it.startsWith("base/assets/") }.toList()
+                assertTrue("TK Git AAB must keep base/assets/runtime_data.json", "base/assets/runtime_data.json" in names)
+                assertFalse("TK Git AAB must not leak .kt or runtime-templates: $names", names.any { it.endsWith(".kt") || it.contains("runtime-templates") })
+            }
+        } finally {
+            scratch.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun kotlinUiAstStripsDialogsTestTagsMimeTypesAndBrokenTemplates() {
+        val projDir = createTempDirectory("tk_ast_noise").toFile()
+        try {
+            File(projDir, "app/src/main/java/com/noise").mkdirs()
+            File(projDir, "runtime-templates/nativeruntime").mkdirs()
+
+            File(projDir, "runtime-templates/nativeruntime/NativeAppActivity.java").writeText(
+                """
+                public class NativeAppActivity {
+                    void init() { Button b = new Button("Template Noise Tab"); }
+                }
+                """.trimIndent()
+            )
+            File(projDir, "app/src/main/java/com/noise/HomeScreen.kt").writeText(
+                """
+                @Composable fun HomeScreen(items: List<String>, latestFile: String?, r: Any) {
+                    Text("TK Studio")
+                    Text("Files (${'$'}{items.size} total)")
+                    Text("Label • ${'$'}{r.durationMs}ms${'$'}{latestFile?.let { "ok" } ?: ""}")
+                    Button(
+                        onClick = { launcher.launch("application/zip") },
+                        modifier = Modifier.testTag("home_new_project_button")
+                    ) {
+                        Text("New Project")
+                    }
+                    if (showDialog) {
+                        AlertDialog(
+                            onDismissRequest = {},
+                            title = { Text("Create Project") },
+                            text = { OutlinedTextField(value = projName, onValueChange = {}, label = { Text("Project Name") }) },
+                            confirmButton = { Button(onClick = {}) { Text("Resume") } }
+                        )
+                    }
+                }
+                """.trimIndent()
+            )
+
+            val meta = ProjectMetadata(
+                id = "noise_ast",
+                name = "NoiseCheck",
+                directoryPath = projDir.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 512L,
+                fileCount = 2,
+                entryFile = "app/src/main/java/com/noise/HomeScreen.kt",
+                packageId = "com.tkofficial.noisecheck"
+            )
+            val result = KotlinUiAstCompilerEngine.compileProject(
+                projDir,
+                meta,
+                BuildConfigSpec(appName = "NoiseCheck", packageId = "com.tkofficial.noisecheck")
+            )
+            val allTexts = result.nodes.map { it.text }
+            assertTrue("Should preserve New Project button, got $allTexts", result.nodes.any { it.kind == "button" && it.text == "New Project" })
+            assertTrue("Should preserve humanized count text, got $allTexts", allTexts.any { it.contains("Files (0 total)") })
+            assertFalse("Must not emit testTag ID as button: $allTexts", allTexts.any { it.contains("home_new_project_button") })
+            assertFalse("Must not emit MIME type as button: $allTexts", allTexts.any { it.contains("application/zip") })
+            assertFalse("Must not emit broken nested template literal: $allTexts", allTexts.any { it.contains("latestFile?.let") || it.contains("\${") })
+            assertFalse("Must not leak AlertDialog field Project Name: $allTexts", allTexts.any { it == "Project Name" })
+            assertFalse("Must not leak AlertDialog Resume button: $allTexts", result.nodes.any { it.kind == "button" && it.text == "Resume" })
+            assertFalse("Must not scan runtime-templates: $allTexts", allTexts.any { it.contains("Native App") || it.contains("Template Noise Tab") })
+        } finally {
+            projDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun nextJsStrayHtmlDoesNotHijackAndFontsRoutesAsyncTailwindWork() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val scratch = createTempDirectory("tk_next_upgrade").toFile()
+        try {
+            val nextDir = File(scratch, "next_multi").apply { mkdirs() }
+            File(nextDir, "docs").mkdirs()
+            File(nextDir, "public").mkdirs()
+            File(nextDir, "src/app/about").mkdirs()
+
+            File(nextDir, "docs/extra.html").writeText("<html><body>Stray Docs HTML</body></html>")
+            File(nextDir, "package.json").writeText("{\"name\":\"next-multi\"}")
+            File(nextDir, "public/banner.svg").writeText("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'></svg>")
+            File(nextDir, "src/app/layout.tsx").writeText(
+                """
+                import { Inter } from 'next/font/google';
+                const inter = Inter({ subsets: ['latin'] });
+                export default function RootLayout({ children }: { children: React.ReactNode }) {
+                  return <html lang="en"><body className={inter.className}><main className="p-4 bg-slate-900">{children}</main></body></html>;
+                }
+                """.trimIndent()
+            )
+            File(nextDir, "src/app/page.tsx").writeText(
+                """
+                import Link from 'next/link';
+                type AppConfig = { title: string };
+                const cfg: AppConfig = { title: "Multi Next Home" };
+                export default async function Page() {
+                  return (
+                    <section className="p-6 rounded-xl bg-blue-600 text-white">
+                      <h1>{cfg.title}</h1>
+                      <Link href="/about">Go About</Link>
+                    </section>
+                  );
+                }
+                """.trimIndent()
+            )
+            File(nextDir, "src/app/about/page.tsx").writeText(
+                """
+                import Link from 'next/link';
+                export default function AboutPage() {
+                  return <div><h2>About Route</h2><Link href="/">Back Home</Link></div>;
+                }
+                """.trimIndent()
+            )
+
+            // Stray docs/extra.html must NOT hijack ProjectType.NEXT_JS
+            assertNull(
+                "Stray HTML must not hijack NEXT_JS build",
+                WebToApkWrapperEngine.resolveHtmlEntryFile(nextDir, "src/app/page.tsx", ProjectType.NEXT_JS)
+            )
+
+            val bundle = MultiLanguageLiveRuntime.compileNextJsToHtmlBundle(nextDir, "NextMulti")
+            val html = bundle.generatedHtml.orEmpty()
+            assertTrue("Bundle must compile routes map", html.contains("__tkRoutes") && html.contains("\"/about\""))
+            assertTrue("Bundle must shim next/font", html.contains("__fontShim"))
+            assertTrue("Bundle must include Tailwind JIT runtime", html.contains("__applyTailwindJit"))
+            assertFalse("Const TS annotation must be stripped", html.contains("const cfg: AppConfig"))
+
+            val meta = ProjectMetadata(
+                id = "next_multi_apk",
+                name = "NextMulti",
+                directoryPath = nextDir.absolutePath,
+                type = ProjectType.NEXT_JS,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 1024L,
+                fileCount = 6,
+                entryFile = "src/app/page.tsx",
+                packageId = "com.tkofficial.nextmulti"
+            )
+            val record = runBlocking {
+                BuildPipelineEngine(ctx).executeBuildWithConfig(
+                    project = meta,
+                    mode = BuildMode.AUTO,
+                    profile = BuildProfile.DEBUG,
+                    config = BuildConfigSpec(appName = "NextMulti", packageId = "com.tkofficial.nextmulti", outputFormat = BuildOutputFormat.APK),
+                    toolchainItems = ToolchainRepository(ctx).inspectToolchain(),
+                    signingKey = null,
+                    signingPassword = "",
+                    signingRepo = SigningRepository(ctx),
+                    onStageUpdate = { _, _, _ -> },
+                    onStepUpdate = {}
+                )
+            }
+            assertTrue("Next.js APK build should succeed: ${record.logLines.takeLast(5)}", record.success)
+            ZipFile(File(record.outputPath!!)).use { zip ->
+                val names = zip.entries().asSequence().map { it.name }.filter { it.startsWith("assets/") }.toList()
+                assertTrue("Expected assets/tk_next_index.html in $names", "assets/tk_next_index.html" in names)
+                assertTrue("Expected assets/banner.svg in $names", "assets/banner.svg" in names)
+                assertFalse("Must not dump .tsx or package.json into APK assets: $names", names.any { it.endsWith(".tsx") || it.contains("package.json") || it.contains("extra.html") })
+            }
+        } finally {
+            scratch.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pythonApkBundlesInteractiveRunnerWithoutRawSourceDump() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val scratch = createTempDirectory("tk_py_runner_apk").toFile()
+        try {
+            val pyDir = File(scratch, "py_interactive").apply { mkdirs() }
+            File(pyDir, "main.py").writeText(
+                """
+                name = input("Your name:")
+                print(f"Hi {name}")
+                """.trimIndent()
+            )
+            File(pyDir, "README.md").writeText("# Python Tool")
+            File(pyDir, "requirements.txt").writeText("requests==2.32.0")
+
+            val meta = ProjectMetadata(
+                id = "py_interactive",
+                name = "PyInteractive",
+                directoryPath = pyDir.absolutePath,
+                type = ProjectType.PYTHON,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 256L,
+                fileCount = 3,
+                entryFile = "main.py",
+                packageId = "com.tkofficial.pyinteractive"
+            )
+            val record = runBlocking {
+                BuildPipelineEngine(ctx).executeBuildWithConfig(
+                    project = meta,
+                    mode = BuildMode.AUTO,
+                    profile = BuildProfile.DEBUG,
+                    config = BuildConfigSpec(appName = "PyInteractive", packageId = "com.tkofficial.pyinteractive", outputFormat = BuildOutputFormat.APK),
+                    toolchainItems = ToolchainRepository(ctx).inspectToolchain(),
+                    signingKey = null,
+                    signingPassword = "",
+                    signingRepo = SigningRepository(ctx),
+                    onStageUpdate = { _, _, _ -> },
+                    onStepUpdate = {}
+                )
+            }
+            assertTrue("Python APK build should succeed: ${record.logLines.takeLast(5)}", record.success)
+            ZipFile(File(record.outputPath!!)).use { zip ->
+                val names = zip.entries().asSequence().map { it.name }.filter { it.startsWith("assets/") }.toList()
+                assertTrue("Expected assets/tk_python_index.html in $names", "assets/tk_python_index.html" in names)
+                assertFalse("Must not leak .py or README.md into APK assets: $names", names.any { it.endsWith(".py") || it.endsWith(".md") || it.endsWith("requirements.txt") })
+                val pyHtml = zip.getInputStream(zip.getEntry("assets/tk_python_index.html")).bufferedReader().readText()
+                assertTrue("Interactive Python APK must include live JS runner", pyHtml.contains("executePythonJs") && pyHtml.contains("py-input-panel") && pyHtml.contains("btn-run"))
+            }
+        } finally {
+            scratch.deleteRecursively()
+        }
+    }
 }
+

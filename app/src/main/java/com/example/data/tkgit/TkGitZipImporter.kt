@@ -181,7 +181,21 @@ class TkGitZipImporter(
 
         val gradleRootMarkers = setOf("settings.gradle.kts", "settings.gradle", "gradlew")
         val buildMarkers = setOf("build.gradle.kts", "build.gradle")
-        val manifestOrWebMarkers = setOf("AndroidManifest.xml", "app/src/main/AndroidManifest.xml", "src/main/AndroidManifest.xml", "index.html", "www/index.html")
+        val manifestOrWebMarkers = setOf(
+            "AndroidManifest.xml",
+            "app/src/main/AndroidManifest.xml",
+            "src/main/AndroidManifest.xml",
+            "next.config.js",
+            "next.config.mjs",
+            "next.config.ts",
+            "package.json",
+            "src/app/page.tsx",
+            "app/page.tsx",
+            "main.py",
+            "app.py",
+            "index.html",
+            "www/index.html"
+        )
 
         val candidates = mutableListOf<Pair<Int, File>>()
         fun walk(dir: File, depth: Int) {
@@ -223,6 +237,18 @@ class TkGitZipImporter(
             "build.gradle",
             "app/src/main/AndroidManifest.xml",
             "AndroidManifest.xml",
+            "src/app/page.tsx",
+            "src/app/page.jsx",
+            "app/page.tsx",
+            "app/page.jsx",
+            "pages/index.tsx",
+            "pages/index.jsx",
+            "src/App.tsx",
+            "src/App.jsx",
+            "App.tsx",
+            "main.py",
+            "app.py",
+            "index.py",
             "www/index.html",
             "index.html"
         )
@@ -235,8 +261,10 @@ class TkGitZipImporter(
             }
             if (kt != null) return kt.relativeTo(root).path.replace(File.separatorChar, '/')
         }
-        val firstFile = root.walkTopDown().firstOrNull { it.isFile }
-        return firstFile?.relativeTo(root)?.path?.replace(File.separatorChar, '/') ?: "README.md"
+        val firstCodeFile = root.walkTopDown().firstOrNull {
+            it.isFile && it.extension.lowercase() in setOf("kt", "java", "tsx", "jsx", "ts", "js", "py", "html", "htm")
+        } ?: root.walkTopDown().firstOrNull { it.isFile }
+        return firstCodeFile?.relativeTo(root)?.path?.replace(File.separatorChar, '/') ?: "README.md"
     }
 
     private fun queryDisplayName(uri: Uri): String? {

@@ -64,8 +64,12 @@ fun TutorialsScreen(
     var selectedSeriesKey by remember { mutableStateOf<String?>(null) }
     var bookmarksOnly by remember { mutableStateOf(false) }
 
-    val filtered = remember(query, selectedSeriesKey, bookmarksOnly, settings.bookmarkedTutorials) {
-        TutorialsRepository.lessons.filter { lesson ->
+    val allLessons = remember(settings.languageCode) {
+        TutorialsRepository.lessonsFor(settings.languageCode)
+    }
+
+    val filtered = remember(allLessons, query, selectedSeriesKey, bookmarksOnly, settings.bookmarkedTutorials) {
+        allLessons.filter { lesson ->
             val matchCat = selectedSeriesKey == null || lesson.seriesKey == selectedSeriesKey
             val matchBm = !bookmarksOnly || lesson.id in settings.bookmarkedTutorials
             val matchQ = query.isBlank() ||
@@ -76,12 +80,12 @@ fun TutorialsScreen(
         }
     }
 
-    val totalSteps = remember { TutorialsRepository.lessons.sumOf { it.steps.size } }
+    val totalSteps = remember(allLessons) { allLessons.sumOf { it.steps.size } }
     val doneSteps = settings.completedTutorialSteps.size.coerceAtMost(totalSteps)
     val progressFraction = if (totalSteps == 0) 0f else doneSteps.toFloat() / totalSteps.toFloat()
 
-    val nextIncompleteLesson = remember(settings.completedTutorialSteps) {
-        TutorialsRepository.lessons.firstOrNull { lesson ->
+    val nextIncompleteLesson = remember(allLessons, settings.completedTutorialSteps) {
+        allLessons.firstOrNull { lesson ->
             lesson.steps.indices.any { idx -> "${lesson.id}:$idx" !in settings.completedTutorialSteps }
         }
     }

@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.tr
 import com.example.ui.components.GlassCard
 import com.example.ui.components.ScannerBeamBar
 import com.example.ui.components.StatusPill
@@ -69,8 +70,8 @@ fun ToolchainScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack)
                     Column {
-                        Text("Toolchain & Environment", style = MaterialTheme.typography.headlineSmall, color = p.text)
-                        Text("SDK Runtime, ABI & Self-Tests", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(tr("Toolchain & Environment"), style = MaterialTheme.typography.headlineSmall, color = p.text)
+                        Text(tr("SDK Runtime, ABI & Self-Tests"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                 }
                 StudioIconButton(icon = Icons.Rounded.Refresh, contentDescription = "Rescan toolchain", onClick = onRefresh)
@@ -86,7 +87,7 @@ fun ToolchainScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Environment Completeness", style = MaterialTheme.typography.titleMedium, color = p.text)
+                        Text(tr("Environment Completeness"), style = MaterialTheme.typography.titleMedium, color = p.text)
                         StatusPill(
                             text = "${env.readyCount}/${env.totalCount} (${env.completenessPercent}%)",
                             color = if (env.readyCount == env.totalCount) p.success else p.cyan
@@ -101,13 +102,13 @@ fun ToolchainScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "ABIs: ${env.supportedAbis.joinToString(", ")} • Heap: ${env.maxHeapMb}MB • Free RAM: ${env.availableRamMb}MB • Storage: ${env.freeStorageMb}MB",
+                        "${tr("ABIs:")} ${env.supportedAbis.joinToString(", ")} • ${tr("Heap:")} ${env.maxHeapMb}MB • ${tr("Free RAM:")} ${env.availableRamMb}MB • ${tr("Storage:")} ${env.freeStorageMb}MB",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = JetBrainsMonoFontFamily,
                         color = p.cyan
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text(env.summaryNote, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr(env.summaryNote), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
             }
         }
@@ -147,8 +148,8 @@ fun ToolchainScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(tool.name, style = MaterialTheme.typography.titleMedium, color = p.text)
-                        Text("${tool.category} • ${tool.version}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                        Text(tr(tool.name), style = MaterialTheme.typography.titleMedium, color = p.text)
+                        Text("${tr(tool.category)} • ${tool.version}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
                     }
                     StatusPill(
                         text = if (tool.isAvailable) "Ready" else "Missing",
@@ -156,17 +157,17 @@ fun ToolchainScreen(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Engine: ${tool.path}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
+                Text("${tr("Engine:")} ${tool.path}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
                 Text("ABI: ${tool.abi} • ${tool.licenseInfo}", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
                 Text("SHA-256: ${tool.sha256.take(24)}...", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
                 if (tool.missingGuidance.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
-                    Text("Setup: ${tool.missingGuidance}", style = MaterialTheme.typography.bodySmall, color = p.warning)
+                    Text("${tr("Setup:")} ${tr(tool.missingGuidance)}", style = MaterialTheme.typography.bodySmall, color = p.warning)
                 }
                 tool.lastTestResult?.let { res ->
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        res,
+                        tr(res),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (res.startsWith("PASS")) p.success else p.warning
                     )

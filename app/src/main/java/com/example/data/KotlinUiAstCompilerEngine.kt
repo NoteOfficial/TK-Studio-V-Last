@@ -8,9 +8,12 @@ import java.io.File
 import java.io.StringReader
 
 data class NativeUiNode(
-    val kind: String, // "section", "heading", "text", "input", "switch", "button"
+    val kind: String, // "section", "heading", "text", "input", "switch", "button", "chip", "listitem"
     val text: String,
-    val detail: String = ""
+    val detail: String = "",
+    val sourceRelPath: String = "",
+    val lineNumber: Int = 0,
+    val rawLiteral: String = ""
 )
 
 data class NativeUiCompileResult(
@@ -48,25 +51,45 @@ object KotlinUiAstCompilerEngine {
     private val stringResCallRegex = Regex("""(?:stringResource|getString)\s*\(\s*R\.string\.([A-Za-z0-9_]+)\s*\)""")
     private val iconDescRegex = Regex("""\bIcon\s*\([\s\S]{0,220}?contentDescription\s*=\s*["']([^"'\n]+)["']""")
 
+    private fun readTextWithTabs(
+        file: File,
+        unsavedTabsByCanonicalPath: Map<String, String>
+    ): String {
+        if (unsavedTabsByCanonicalPath.isNotEmpty()) {
+            val canon = runCatching { file.canonicalPath }.getOrNull()
+            if (canon != null && unsavedTabsByCanonicalPath.containsKey(canon)) {
+                return unsavedTabsByCanonicalPath[canon].orEmpty()
+            }
+            val abs = file.absolutePath
+            if (unsavedTabsByCanonicalPath.containsKey(abs)) {
+                return unsavedTabsByCanonicalPath[abs].orEmpty()
+            }
+        }
+        return runCatching { file.readText() }.getOrDefault("")
+    }
+
     fun compileProject(
         projectDir: File,
         project: ProjectMetadata,
-        config: BuildConfigSpec
+        config: BuildConfigSpec,
+        unsavedTabsByCanonicalPath: Map<String, String> = emptyMap(),
+        preferredFileRel: String? = null
     ): NativeUiCompileResult {
+        val excludedDirSegments = setOf(
+            ".tkstudio_git", ".tkstudio_repair_backups", ".git", ".github", ".gradle",
+            "node_modules", "build", "builds", "buildSrc", "runtime-templates",
+            ".next", "__pycache__", ".venv", "venv"
+        )
         val allFiles = projectDir.walkTopDown()
-            .filter {
-                it.isFile &&
-                    !it.absolutePath.contains("${File.separator}.tkstudio_git") &&
-                    !it.absolutePath.contains("${File.separator}.tkstudio_repair_backups") &&
-                    !it.absolutePath.contains("${File.separator}builds")
-            }
+            .onEnter { d -> d.name !in excludedDirSegments && !d.name.startsWith(".tkstudio") }
+            .filter { it.isFile }
             .sortedBy { it.relativeTo(projectDir).path }
             .toList()
 
         val relFiles = allFiles.map { it.relativeTo(projectDir).path.replace(File.separatorChar, '/') }
-        val stringMap = parseStringsXmlMap(allFiles)
-        val manifestInfo = parseProjectManifest(allFiles, stringMap)
-        val gradleMeta = parseGradleProjectMetadata(allFiles)
+        val stringMap = parseStringsXmlMap(allFiles, unsavedTabsByCanonicalPath)
+        val manifestInfo = parseProjectManifest(allFiles, stringMap, unsavedTabsByCanonicalPath)
+        val gradleMeta = parseGradleProjectMetadata(allFiles, unsavedTabsByCanonicalPath)
 
         val effectivePkg = config.packageId.takeIf { it.isNotBlank() && it != "com.example" }
             ?: manifestInfo.packageName?.takeIf { it.contains('.') && it != "com.example" }
@@ -93,6 +116,7 @@ object KotlinUiAstCompilerEngine {
         val nodes = mutableListOf<NativeUiNode>()
         val seenScreens = linkedSetOf<String>()
         var extractedAccent = "#4169FF"
+        val normalizedPreferred = preferredFileRel?.replace('\\', '/')?.trimStart('/')
 
         val codeFiles = allFiles
             .filter { f ->
@@ -100,29 +124,41 @@ object KotlinUiAstCompilerEngine {
                 f.extension.lowercase() in setOf("kt", "java") &&
                     !rel.contains("/src/test/", ignoreCase = true) &&
                     !rel.contains("/src/androidTest/", ignoreCase = true) &&
+                    !rel.contains("/testFixtures/", ignoreCase = true) &&
                     !rel.startsWith("src/test/", ignoreCase = true) &&
-                    !rel.startsWith("src/androidTest/", ignoreCase = true)
+                    !rel.startsWith("src/androidTest/", ignoreCase = true) &&
+                    !rel.startsWith("runtime-templates/", ignoreCase = true)
             }
             .sortedWith(
                 compareBy<File>(
                     { f ->
+                        val rel = f.relativeTo(projectDir).path.replace(File.separatorChar, '/')
                         val n = f.nameWithoutExtension.lowercase()
                         when {
+                            normalizedPreferred != null && rel == normalizedPreferred -> -1
                             n.contains("home") -> 0
                             n.endsWith("activity") || n.contains("main") -> 1
                             n.contains("screen") || n.contains("fragment") -> 2
-                            n.contains("theme") || n.contains("color") || n.contains("type") ||
-                                n.contains("component") || n.contains("widget") ||
-                                n.contains("util") || n.contains("model") -> 4
+                            n.contains("dialog") || n.contains("sheet") || n.contains("theme") ||
+                                n.contains("color") || n.contains("type") || n.contains("component") ||
+                                n.contains("widget") || n.contains("util") || n.contains("model") ||
+                                n.contains("repository") || n.contains("engine") || n.contains("viewmodel") ||
+                                n.contains("dao") -> 4
                             else -> 3
                         }
                     },
                     { it.relativeTo(projectDir).path }
                 )
             )
+
+        val hasPrimaryUiFiles = codeFiles.any { f ->
+            val n = f.nameWithoutExtension.lowercase()
+            n.endsWith("screen") || n.endsWith("screens") || n.endsWith("activity") || n.endsWith("fragment")
+        }
+
         codeFiles.forEach { file ->
             val rel = file.relativeTo(projectDir).path.replace(File.separatorChar, '/')
-            val text = runCatching { file.readText() }.getOrDefault("")
+            val text = readTextWithTabs(file, unsavedTabsByCanonicalPath)
             val analysis = KotlinSourceAnalyzerEngine.analyzeSource(rel, text)
             rawSymbols.addAll(analysis.declaredSymbols)
             analysis.diagnostics.filter { it.severity == "ERROR" }.forEach { d ->
@@ -144,31 +180,53 @@ object KotlinUiAstCompilerEngine {
                 extractedAccent = "#${m.groupValues[1]}"
             }
 
+            val isPreferredActive = normalizedPreferred != null && rel == normalizedPreferred
             val baseLower = file.nameWithoutExtension.lowercase()
-            val isPureThemeOrModelFile = baseLower in setOf("color", "colors", "theme", "type", "typography", "shape", "shapes", "constants", "buildconfig")
-            if (!isPureThemeOrModelFile) {
+            val isPureThemeOrNonScreenFile = baseLower in setOf(
+                "color", "colors", "theme", "type", "typography", "shape", "shapes",
+                "constants", "buildconfig", "studioapp", "appnavigation", "navgraph"
+            ) || baseLower.endsWith("dialogs") || baseLower.endsWith("dialog") ||
+                baseLower.endsWith("sheet") || baseLower.endsWith("sheets") ||
+                baseLower.endsWith("repository") || baseLower.endsWith("engine") ||
+                baseLower.endsWith("viewmodel") || baseLower.endsWith("dao") ||
+                baseLower.endsWith("model") || baseLower.endsWith("models") ||
+                baseLower.endsWith("helper") || baseLower.endsWith("helpers") ||
+                baseLower.endsWith("utils") || baseLower.endsWith("state")
+            val isSecondaryFileWhenPrimaryExists = hasPrimaryUiFiles && (
+                baseLower.endsWith("components") || baseLower.endsWith("widgets") ||
+                    (!baseLower.endsWith("screen") && !baseLower.endsWith("screens") &&
+                        !baseLower.endsWith("activity") && !baseLower.endsWith("fragment") &&
+                        rel != project.entryFile)
+                )
+
+            if (isPreferredActive || (!isPureThemeOrNonScreenFile && !isSecondaryFileWhenPrimaryExists)) {
                 val parsedFromFile = extractUiNodesFromCode(rel, text, stringMap)
-                val isComponentOnlyLibrary = (baseLower.endsWith("components") || baseLower.endsWith("widgets")) &&
+                val isComponentOnlyLibrary = !isPreferredActive &&
+                    (baseLower.endsWith("components") || baseLower.endsWith("widgets")) &&
                     parsedFromFile.none { it.kind in setOf("heading", "button", "listitem") }
                 if (parsedFromFile.isNotEmpty() && !isComponentOnlyLibrary) {
                     val baseTitle = formatScreenTitle(file, effectiveAppName)
                     val screenTitle = if (seenScreens.add(baseTitle)) baseTitle else "${baseTitle} (${file.nameWithoutExtension})"
-                    nodes.add(NativeUiNode("section", screenTitle))
+                    nodes.add(NativeUiNode("section", screenTitle, sourceRelPath = rel))
                     nodes.addAll(parsedFromFile)
                 }
             }
         }
 
-        // Also inspect XML layout files if present
+        // Also inspect XML layout files if present (preferring active unsaved layout first if edited)
         allFiles.filter {
             it.extension.equals("xml", true) &&
                 it.relativeTo(projectDir).path.replace(File.separatorChar, '/').contains("layout/")
+        }.sortedBy {
+            val r = it.relativeTo(projectDir).path.replace(File.separatorChar, '/')
+            if (normalizedPreferred != null && r == normalizedPreferred) 0 else 1
         }.forEach { layoutFile ->
-            val xmlText = runCatching { layoutFile.readText() }.getOrDefault("")
-            val layoutNodes = extractUiNodesFromXmlLayout(xmlText, stringMap)
+            val rel = layoutFile.relativeTo(projectDir).path.replace(File.separatorChar, '/')
+            val xmlText = readTextWithTabs(layoutFile, unsavedTabsByCanonicalPath)
+            val layoutNodes = extractUiNodesFromXmlLayout(xmlText, stringMap, rel)
             if (layoutNodes.isNotEmpty()) {
                 val screenTitle = humanizeIdentifier(layoutFile.nameWithoutExtension.removePrefix("activity_").removePrefix("fragment_"))
-                nodes.add(NativeUiNode("section", screenTitle))
+                nodes.add(NativeUiNode("section", screenTitle, sourceRelPath = rel))
                 nodes.addAll(layoutNodes)
             }
         }
@@ -298,23 +356,33 @@ object KotlinUiAstCompilerEngine {
         fallbackTitle: String
     ): List<NativeUiNode> {
         val nodes = if (relPath.endsWith(".xml", ignoreCase = true)) {
-            extractUiNodesFromXmlLayout(code, emptyMap())
+            extractUiNodesFromXmlLayout(code, emptyMap(), relPath)
         } else {
             extractUiNodesFromCode(relPath, code, emptyMap())
         }
         if (nodes.isNotEmpty()) return nodes
         return listOf(
-            NativeUiNode("heading", fallbackTitle.ifBlank { relPath }),
-            NativeUiNode("text", "Source ready in $relPath (${code.lines().size} lines)"),
-            NativeUiNode("button", "Run $fallbackTitle", "Executed $relPath on NativeApp runtime")
+            NativeUiNode("heading", fallbackTitle.ifBlank { relPath }, sourceRelPath = relPath, lineNumber = 1),
+            NativeUiNode("text", "Source ready in $relPath (${code.lines().size} lines)", sourceRelPath = relPath, lineNumber = 1),
+            NativeUiNode("button", "Run $fallbackTitle", "Executed $relPath on NativeApp runtime", sourceRelPath = relPath, lineNumber = 1)
         )
+    }
+
+    private fun lineNumberAt(source: String, offset: Int): Int {
+        val safe = offset.coerceIn(0, source.length)
+        var line = 1
+        for (i in 0 until safe) {
+            if (source[i] == '\n') line++
+        }
+        return line
     }
 
     private fun extractUiNodesFromCode(
         relPath: String,
-        source: String,
+        rawSource: String,
         strings: Map<String, String>
     ): List<NativeUiNode> {
+        val source = stripOverlayContainerBlocks(rawSource)
         val headings = mutableListOf<NativeUiNode>()
         val inputs = mutableListOf<NativeUiNode>()
         val chips = mutableListOf<NativeUiNode>()
@@ -336,11 +404,19 @@ object KotlinUiAstCompilerEngine {
                 ?: textCallRegex.find(argsSnippet)?.groupValues?.get(1)
             val resolved = rawTitle?.let { sanitizeUiText(resolveStringRef(it, strings)) }
             if (!resolved.isNullOrBlank() && consumedLabels.add(resolved)) {
-                headings.add(NativeUiNode("heading", resolved))
+                headings.add(
+                    NativeUiNode(
+                        kind = "heading",
+                        text = resolved,
+                        sourceRelPath = relPath,
+                        lineNumber = lineNumberAt(source, match.range.first),
+                        rawLiteral = rawTitle.orEmpty()
+                    )
+                )
             }
         }
 
-        // 1. Balanced Compose Button / FAB / IconButton extraction
+        // 1. Balanced Compose Button / FAB / IconButton extraction (ignore Modifier.testTag and onClick lambdas)
         val btnStartRegex = Regex(
             """\b(?:Button|OutlinedButton|ElevatedButton|TextButton|FloatingActionButton|ExtendedFloatingActionButton|IconButton|StudioPrimaryButton|StudioSecondaryButton)\s*\("""
         )
@@ -353,22 +429,38 @@ object KotlinUiAstCompilerEngine {
                 readBalanced(source, nextPos, '{', '}')?.first.orEmpty()
             } else ""
 
+            val cleanedArgs = stripButtonNoiseArgs(argsSnippet)
             val trailingLabel = textCallRegex.find(bodySnippet)?.groupValues?.get(1)
                 ?: stringResCallRegex.find(bodySnippet)?.groupValues?.get(1)?.let { strings[it] ?: humanizeIdentifier(it) }
                 ?: iconDescRegex.find(bodySnippet)?.groupValues?.get(1)
-            val argTextAttr = labelTextAttrRegex.find(argsSnippet)?.groupValues?.get(1)
-                ?: textCallRegex.find(argsSnippet)?.groupValues?.get(1)
-                ?: stringResCallRegex.find(argsSnippet)?.groupValues?.get(1)?.let { strings[it] ?: humanizeIdentifier(it) }
-                ?: iconDescRegex.find(argsSnippet)?.groupValues?.get(1)
+            val argTextAttr = labelTextAttrRegex.find(cleanedArgs)?.groupValues?.get(1)
+                ?: textCallRegex.find(cleanedArgs)?.groupValues?.get(1)
+                ?: stringResCallRegex.find(cleanedArgs)?.groupValues?.get(1)?.let { strings[it] ?: humanizeIdentifier(it) }
+                ?: iconDescRegex.find(cleanedArgs)?.groupValues?.get(1)
             val toastInClick = toastRegex.find(argsSnippet)?.groupValues?.get(1)
                 ?: toastRegex.find(bodySnippet)?.groupValues?.get(1)
                 ?: toastMsgs.firstOrNull().orEmpty()
-            val lbl = trailingLabel ?: argTextAttr ?: if (toastRegex.containsMatchIn(argsSnippet)) null else Regex("""["']([^"'\n]+)["']""").find(argsSnippet)?.groupValues?.get(1)
+            val directArgLiteral = if (toastRegex.containsMatchIn(cleanedArgs)) {
+                null
+            } else {
+                Regex("""["']([^"'\n]+)["']""").find(cleanedArgs)?.groupValues?.get(1)
+                    ?.takeUnless { isTechnicalTokenString(it) }
+            }
+            val lbl = trailingLabel ?: argTextAttr ?: directArgLiteral
             val resolved = lbl?.let { sanitizeUiText(resolveStringRef(it, strings)) }
-            if (!resolved.isNullOrBlank() && buttonLabelsSeen.add(resolved)) {
+            if (!resolved.isNullOrBlank() && !isTechnicalTokenString(resolved) && buttonLabelsSeen.add(resolved)) {
                 consumedLabels.add(resolved)
                 val safeToast = sanitizeUiText(toastInClick).orEmpty()
-                buttons.add(NativeUiNode("button", resolved, safeToast))
+                buttons.add(
+                    NativeUiNode(
+                        kind = "button",
+                        text = resolved,
+                        detail = safeToast,
+                        sourceRelPath = relPath,
+                        lineNumber = lineNumberAt(source, match.range.first),
+                        rawLiteral = lbl
+                    )
+                )
             }
         }
 
@@ -391,7 +483,16 @@ object KotlinUiAstCompilerEngine {
             val resolved = rawLbl?.let { sanitizeUiText(resolveStringRef(it, strings)) }
             if (!resolved.isNullOrBlank() && seenChips.add(resolved)) {
                 consumedLabels.add(resolved)
-                chips.add(NativeUiNode("chip", resolved, "$resolved selected"))
+                chips.add(
+                    NativeUiNode(
+                        kind = "chip",
+                        text = resolved,
+                        detail = "$resolved selected",
+                        sourceRelPath = relPath,
+                        lineNumber = lineNumberAt(source, match.range.first),
+                        rawLiteral = rawLbl
+                    )
+                )
             }
         }
 
@@ -399,15 +500,23 @@ object KotlinUiAstCompilerEngine {
         val listItemRegex = Regex("""\b(?:ListItem|DropdownMenuItem)\s*\(""")
         listItemRegex.findAll(source).forEach { match ->
             val argsSnippet = readBalanced(source, match.range.last, '(', ')')?.first.orEmpty()
-            val allTexts = textCallRegex.findAll(argsSnippet).mapNotNull {
-                sanitizeUiText(resolveStringRef(it.groupValues[1], strings))
-            }.toList()
+            val rawTexts = textCallRegex.findAll(argsSnippet).map { it.groupValues[1] }.toList()
+            val allTexts = rawTexts.mapNotNull { sanitizeUiText(resolveStringRef(it, strings)) }
             val head = allTexts.firstOrNull()
             if (!head.isNullOrBlank()) {
                 val sub = allTexts.getOrNull(1).orEmpty()
                 consumedLabels.add(head)
                 if (sub.isNotBlank()) consumedLabels.add(sub)
-                listItems.add(NativeUiNode("listitem", head, sub))
+                listItems.add(
+                    NativeUiNode(
+                        kind = "listitem",
+                        text = head,
+                        detail = sub,
+                        sourceRelPath = relPath,
+                        lineNumber = lineNumberAt(source, match.range.first),
+                        rawLiteral = rawTexts.firstOrNull().orEmpty()
+                    )
+                )
             }
         }
 
@@ -443,10 +552,19 @@ object KotlinUiAstCompilerEngine {
                 ?.takeIf { it.lowercase() !in setOf("it", "text", "value", "state", "str", "input", "v") }
                 ?.let { humanizeIdentifier(it) }
 
-            val candidate = nestedLbl ?: directLbl ?: resLbl ?: inferredVarLbl ?: contextDefaultInputLabel
+            val rawEditableLiteral = nestedLbl ?: directLbl
+            val candidate = rawEditableLiteral ?: resLbl ?: inferredVarLbl ?: contextDefaultInputLabel
             val resolved = sanitizeUiText(resolveStringRef(candidate, strings)) ?: contextDefaultInputLabel
             consumedLabels.add(resolved)
-            inputs.add(NativeUiNode("input", resolved))
+            inputs.add(
+                NativeUiNode(
+                    kind = "input",
+                    text = resolved,
+                    sourceRelPath = relPath,
+                    lineNumber = lineNumberAt(source, match.range.first),
+                    rawLiteral = rawEditableLiteral.orEmpty()
+                )
+            )
         }
 
         // 5. Switch / Checkbox extraction with smart adjacent label / checked variable inference
@@ -464,25 +582,38 @@ object KotlinUiAstCompilerEngine {
                 ?.substringAfterLast('.')
                 ?.takeIf { it.lowercase() !in setOf("checked", "selected", "enabled", "value", "it", "state") }
                 ?.let { humanizeIdentifier(it) }
-            val nearbyText = textCallRegex.find(contextWindow)?.groupValues?.get(1)
-                ?.let { sanitizeUiText(resolveStringRef(it, strings)) }
+            val rawNearby = textCallRegex.find(contextWindow)?.groupValues?.get(1)
+            val nearbyText = rawNearby?.let { sanitizeUiText(resolveStringRef(it, strings)) }
             val resolved = nearbyText ?: varLabel
             if (!resolved.isNullOrBlank() && seenSwitches.add(resolved)) {
                 consumedLabels.add(resolved)
-                switches.add(NativeUiNode("switch", resolved))
+                switches.add(
+                    NativeUiNode(
+                        kind = "switch",
+                        text = resolved,
+                        sourceRelPath = relPath,
+                        lineNumber = lineNumberAt(source, match.range.first),
+                        rawLiteral = if (nearbyText != null) rawNearby else ""
+                    )
+                )
             }
         }
 
         // 6. Standalone Text(...) & setText(...) nodes
         textCallRegex.findAll(source).forEach { m ->
-            val txt = sanitizeUiText(resolveStringRef(m.groupValues[1], strings))
+            val rawLit = m.groupValues[1]
+            val txt = sanitizeUiText(resolveStringRef(rawLit, strings))
             if (txt != null && txt !in consumedLabels) {
                 consumedLabels.add(txt)
-                if (headings.isEmpty()) {
-                    headings.add(NativeUiNode("heading", txt))
-                } else {
-                    texts.add(NativeUiNode("text", txt))
-                }
+                val kind = if (headings.isEmpty()) "heading" else "text"
+                val node = NativeUiNode(
+                    kind = kind,
+                    text = txt,
+                    sourceRelPath = relPath,
+                    lineNumber = lineNumberAt(source, m.range.first),
+                    rawLiteral = rawLit
+                )
+                if (kind == "heading") headings.add(node) else texts.add(node)
             }
         }
 
@@ -490,23 +621,31 @@ object KotlinUiAstCompilerEngine {
             val resolved = sanitizeUiText(strings[m.groupValues[1]] ?: humanizeIdentifier(m.groupValues[1]))
             if (resolved != null && resolved !in consumedLabels) {
                 consumedLabels.add(resolved)
-                if (headings.isEmpty()) {
-                    headings.add(NativeUiNode("heading", resolved))
-                } else {
-                    texts.add(NativeUiNode("text", resolved))
-                }
+                val kind = if (headings.isEmpty()) "heading" else "text"
+                val node = NativeUiNode(
+                    kind = kind,
+                    text = resolved,
+                    sourceRelPath = relPath,
+                    lineNumber = lineNumberAt(source, m.range.first)
+                )
+                if (kind == "heading") headings.add(node) else texts.add(node)
             }
         }
 
         setTextRegex.findAll(source).forEach { m ->
-            val txt = sanitizeUiText(resolveStringRef(m.groupValues[1], strings))
+            val rawLit = m.groupValues[1]
+            val txt = sanitizeUiText(resolveStringRef(rawLit, strings))
             if (txt != null && txt !in consumedLabels) {
                 consumedLabels.add(txt)
-                if (headings.isEmpty()) {
-                    headings.add(NativeUiNode("heading", txt))
-                } else {
-                    texts.add(NativeUiNode("text", txt))
-                }
+                val kind = if (headings.isEmpty()) "heading" else "text"
+                val node = NativeUiNode(
+                    kind = kind,
+                    text = txt,
+                    sourceRelPath = relPath,
+                    lineNumber = lineNumberAt(source, m.range.first),
+                    rawLiteral = rawLit
+                )
+                if (kind == "heading") headings.add(node) else texts.add(node)
             }
         }
 
@@ -523,7 +662,8 @@ object KotlinUiAstCompilerEngine {
 
     private fun extractUiNodesFromXmlLayout(
         xml: String,
-        strings: Map<String, String>
+        strings: Map<String, String>,
+        relPath: String = ""
     ): List<NativeUiNode> {
         val out = mutableListOf<NativeUiNode>()
         xmlAttrTextRegex.findAll(xml).forEach { m ->
@@ -531,11 +671,12 @@ object KotlinUiAstCompilerEngine {
             val attrs = m.groupValues[2]
             val rawText = androidTextAttrRegex.find(attrs)?.groupValues?.get(1).orEmpty()
             val resolved = resolveStringRef(rawText, strings)
+            val lineNum = lineNumberAt(xml, m.range.first)
             when (tag) {
-                "textview" -> if (resolved.isNotBlank()) out.add(NativeUiNode("text", resolved))
-                "button" -> out.add(NativeUiNode("button", resolved.ifBlank { "Action" }))
-                "edittext" -> out.add(NativeUiNode("input", resolved.ifBlank { "Enter value" }))
-                "switch", "checkbox" -> out.add(NativeUiNode("switch", resolved.ifBlank { "Toggle" }))
+                "textview" -> if (resolved.isNotBlank()) out.add(NativeUiNode("text", resolved, sourceRelPath = relPath, lineNumber = lineNum, rawLiteral = rawText))
+                "button" -> out.add(NativeUiNode("button", resolved.ifBlank { "Action" }, sourceRelPath = relPath, lineNumber = lineNum, rawLiteral = rawText))
+                "edittext" -> out.add(NativeUiNode("input", resolved.ifBlank { "Enter value" }, sourceRelPath = relPath, lineNumber = lineNum, rawLiteral = rawText))
+                "switch", "checkbox" -> out.add(NativeUiNode("switch", resolved.ifBlank { "Toggle" }, sourceRelPath = relPath, lineNumber = lineNum, rawLiteral = rawText))
             }
         }
         return out
@@ -551,13 +692,14 @@ object KotlinUiAstCompilerEngine {
 
     private fun parseProjectManifest(
         allFiles: List<File>,
-        strings: Map<String, String>
+        strings: Map<String, String>,
+        unsavedTabs: Map<String, String> = emptyMap()
     ): ParsedManifestInfo {
         val manifest = allFiles.firstOrNull {
             it.name == "AndroidManifest.xml" && it.absolutePath.contains("src/main")
         } ?: allFiles.firstOrNull { it.name == "AndroidManifest.xml" } ?: return ParsedManifestInfo()
 
-        val xml = runCatching { manifest.readText() }.getOrNull() ?: return ParsedManifestInfo()
+        val xml = readTextWithTabs(manifest, unsavedTabs).ifBlank { return ParsedManifestInfo() }
         val parsed = runCatching {
             val factory = XmlPullParserFactory.newInstance().apply {
                 runCatching { setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
@@ -610,7 +752,10 @@ object KotlinUiAstCompilerEngine {
         return ParsedManifestInfo(pkg, label, verName, verCode, perms)
     }
 
-    private fun parseStringsXmlMap(allFiles: List<File>): Map<String, String> {
+    private fun parseStringsXmlMap(
+        allFiles: List<File>,
+        unsavedTabs: Map<String, String> = emptyMap()
+    ): Map<String, String> {
         val stringFiles = allFiles.filter { it.name == "strings.xml" }
             .sortedBy { if (it.absolutePath.contains("values${File.separator}strings.xml")) 0 else 1 }
         if (stringFiles.isEmpty()) return emptyMap()
@@ -618,7 +763,7 @@ object KotlinUiAstCompilerEngine {
         val regex = Regex("""<string\s+name=["']([A-Za-z0-9_]+)["'][^>]*>([\s\S]*?)</string>""")
         stringFiles.forEach { stringsFile ->
             runCatching {
-                val xml = stringsFile.readText()
+                val xml = readTextWithTabs(stringsFile, unsavedTabs)
                 regex.findAll(xml).forEach { m ->
                     val key = m.groupValues[1]
                     val cleanedVal = m.groupValues[2]
@@ -650,7 +795,10 @@ object KotlinUiAstCompilerEngine {
         val versionCode: Int? = null
     )
 
-    private fun parseGradleProjectMetadata(allFiles: List<File>): ParsedGradleMetadata {
+    private fun parseGradleProjectMetadata(
+        allFiles: List<File>,
+        unsavedTabs: Map<String, String> = emptyMap()
+    ): ParsedGradleMetadata {
         val gradleFiles = allFiles.filter {
             it.name.equals("build.gradle.kts", true) || it.name.equals("build.gradle", true)
         }.sortedBy { if (it.absolutePath.contains("/app/")) 0 else 1 }
@@ -659,7 +807,7 @@ object KotlinUiAstCompilerEngine {
         var verName: String? = null
         var verCode: Int? = null
         gradleFiles.forEach { file ->
-            val text = runCatching { file.readText() }.getOrNull().orEmpty()
+            val text = readTextWithTabs(file, unsavedTabs)
             if (pkg == null) {
                 pkg = Regex("""applicationId\s*=?\s*["']([A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+)["']""")
                     .find(text)?.groupValues?.getOrNull(1)
@@ -682,18 +830,144 @@ object KotlinUiAstCompilerEngine {
         var text = raw.trim()
         if (text.isEmpty()) return null
         if (text.contains("androidx.") || text.contains("java.lang.") || text.contains("kotlin.")) return null
-        // Preserve strings with Kotlin template expressions by humanizing ${expr} instead of discarding
-        text = text.replace(Regex("""\$\{([^}]+)\}""")) { mr ->
-            val exprToken = mr.groupValues[1].trim()
-                .substringAfterLast('.')
-                .substringBefore('(')
-                .replace(Regex("[^A-Za-z0-9_]"), "")
-            if (exprToken.isNotBlank()) humanizeIdentifier(exprToken) else ""
+        if (isTechnicalTokenString(text)) return null
+
+        val hadTemplate = text.contains("\${") || Regex("""\$[A-Za-z_]""").containsMatchIn(raw)
+        val hadComplexTemplate = text.contains("\${") && (text.contains("?.") || text.contains("if (") || text.contains("when (") || text.contains(".joinToString") || text.count { it == '{' } > 2)
+        text = cleanBalancedKotlinTemplates(text)
+        text = text.replace(Regex("""\$[A-Za-z_][A-Za-z0-9_]*"""), "")
+            .replace(Regex("""\(\s*\)"""), "")
+            .replace(Regex("""\s*•\s*(?:•\s*)+"""), " • ")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+            .trim('•', '-', '|', ':', ',')
+            .trim()
+
+        if (hadComplexTemplate && (text.length < 4 || text.count { it.isLetter() } < 3 || text.endsWith("ms"))) {
+            return null
         }
-        text = text.replace(Regex("""\$[A-Za-z_][A-Za-z0-9_]*"""), "").replace(Regex("""\s{2,}"""), " ").trim()
+        if (hadTemplate) {
+            if (text.startsWith("(") || text.endsWith("(")) return null
+            if (text.firstOrNull()?.isLowerCase() == true) return null
+            if (text.count { it.isLetter() } < 4) return null
+        }
+        if (isTechnicalTokenString(text)) return null
         if (text.length < 2) return null
-        if (text.all { !it.isLetterOrDigit() }) return null
+        if (text.count { it.isLetter() } < 2 && text.none { it.isDigit() }) return null
         return text
+    }
+
+    private fun cleanBalancedKotlinTemplates(input: String): String {
+        val sb = StringBuilder(input.length)
+        var i = 0
+        val n = input.length
+        while (i < n) {
+            if (i + 1 < n && input[i] == '$' && input[i + 1] == '{') {
+                var depth = 1
+                var j = i + 2
+                var inStr = false
+                var strChar = '"'
+                var escaped = false
+                while (j < n && depth > 0) {
+                    val c = input[j]
+                    if (inStr) {
+                        if (escaped) escaped = false
+                        else if (c == '\\') escaped = true
+                        else if (c == strChar) inStr = false
+                    } else {
+                        if (c == '"' || c == '\'') {
+                            inStr = true
+                            strChar = c
+                        } else if (c == '{') {
+                            depth++
+                        } else if (c == '}') {
+                            depth--
+                        }
+                    }
+                    j++
+                }
+                val expr = input.substring(i + 2, (j - 1).coerceAtLeast(i + 2)).trim()
+                val leaf = expr.substringAfterLast('.').substringBefore('(').trim()
+                when {
+                    leaf in setOf("size", "count", "length", "totalCount") -> sb.append("0")
+                    expr.contains("?.") || expr.contains('{') || expr.contains("if ") || expr.contains("when ") -> {
+                        // Drop complex conditional/lambda template cleanly
+                    }
+                    else -> {
+                        // Drop bare variable placeholders instead of polluting UI with 'Name', 'Duration Ms', 'File Count'
+                    }
+                }
+                i = j
+            } else {
+                sb.append(input[i])
+                i++
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun isTechnicalTokenString(raw: String): Boolean {
+        val t = raw.trim()
+        if (t.isEmpty()) return true
+        // snake_case testTags / IDs / preferences keys (e.g. home_new_project_button)
+        if (Regex("""^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$""").matches(t)) return true
+        // MIME types (e.g. application/zip, image/*, */*)
+        if (Regex("""^[a-z*]+/[a-z0-9.+*-]+$""", RegexOption.IGNORE_CASE).matches(t)) return true
+        // package IDs or dotted code references
+        if (Regex("""^[a-z]+(\.[a-z0-9_]+){2,}$""").matches(t)) return true
+        // bare file paths or globs
+        if (t.startsWith("assets/") || t.startsWith("*.") || t.startsWith("res/")) return true
+        return false
+    }
+
+    private fun stripButtonNoiseArgs(argsSnippet: String): String {
+        var cleaned = argsSnippet
+        // Strip onClick = { ... }
+        val onClickRegex = Regex("""\bonClick\s*=\s*\{""")
+        var safety = 0
+        while (safety++ < 8) {
+            val m = onClickRegex.find(cleaned) ?: break
+            val openIdx = m.range.last
+            val bal = readBalanced(cleaned, openIdx, '{', '}') ?: break
+            cleaned = cleaned.removeRange(m.range.first, bal.second)
+        }
+        // Strip .testTag("...") and .contentDescription(...) style modifier calls inside args
+        cleaned = cleaned.replace(Regex("""\.testTag\s*\([^)]*\)"""), "")
+        cleaned = cleaned.replace(Regex("""\.launch\s*\([^)]*\)"""), "")
+        return cleaned
+    }
+
+    private fun stripOverlayContainerBlocks(source: String): String {
+        val overlayRegex = Regex("""\b(?:AlertDialog|Dialog|StudioDialog|ModalBottomSheet|BottomSheet|DropdownMenu|Popup)\s*\(""")
+        val sb = StringBuilder(source.length)
+        var cursor = 0
+        while (cursor < source.length) {
+            val match = overlayRegex.find(source, cursor)
+            if (match == null) {
+                sb.append(source, cursor, source.length)
+                break
+            }
+            sb.append(source, cursor, match.range.first)
+            val parenBal = readBalanced(source, match.range.last, '(', ')')
+            if (parenBal == null) {
+                sb.append(source, match.range.first, source.length)
+                break
+            }
+            var endPos = parenBal.second
+            while (endPos < source.length && source[endPos].isWhitespace()) endPos++
+            if (endPos < source.length && source[endPos] == '{') {
+                val bodyBal = readBalanced(source, endPos, '{', '}')
+                if (bodyBal != null) {
+                    endPos = bodyBal.second
+                }
+            }
+            // Preserve newlines so 1-based lineNumber calculations stay exact
+            for (k in match.range.first until endPos) {
+                sb.append(if (source[k] == '\n') '\n' else ' ')
+            }
+            cursor = endPos
+        }
+        return sb.toString()
     }
 
     private fun filterMeaningfulSymbols(rawSymbols: Collection<String>): List<String> {

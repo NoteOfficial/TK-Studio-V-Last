@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.data.GitHubApiDiagnostics
 import com.example.data.WorkflowBuilderEngine
+import com.example.data.tr
 import com.example.model.AppSettingsState
 import com.example.model.CiArtifactInfo
 import com.example.model.DownloadedArtifactRecord
@@ -111,16 +112,16 @@ fun LazyListScope.localGitTabItems(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Git Engine Status", style = MaterialTheme.typography.titleSmall, color = p.text)
+                Text(tr("Git Engine Status"), style = MaterialTheme.typography.titleSmall, color = p.text)
                 StatusPill(
                     text = if (state.localGitStatus.hasSystemGitBinary) "System Git + TK Engine" else "TK Pure-Kotlin Git",
                     color = p.cyan
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text(state.localGitStatus.runtimeNote, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+            Text(tr(state.localGitStatus.runtimeNote), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
             Text(
-                "Identity: ${settings.gitAuthorName} <${settings.gitAuthorEmail}>",
+                tr("Identity: ${settings.gitAuthorName} <${settings.gitAuthorEmail}>"),
                 style = MaterialTheme.typography.labelSmall,
                 color = p.cyan
             )
@@ -130,7 +131,7 @@ fun LazyListScope.localGitTabItems(
     if (activeProj == null) {
         item {
             GlassCard {
-                Text("Create or clone a project first to track branches, staging, diffs, and commits.", color = StudioTheme.palette.textSecondary)
+                Text(tr("Create or clone a project first to track branches, staging, diffs, and commits."), color = StudioTheme.palette.textSecondary)
             }
         }
         return
@@ -157,10 +158,10 @@ fun LazyListScope.localGitTabItems(
         item {
             val p = StudioTheme.palette
             GlassCard(glowAccent = p.primary) {
-                Text("Repository Not Initialized", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Repository Not Initialized"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Initialize a local .tkstudio_git repository inside '${activeProj.name}' to unlock staging, branches, stashing, and commits.",
+                    tr("Initialize a local .tkstudio_git repository inside '${activeProj.name}' to unlock staging, branches, stashing, and commits."),
                     style = MaterialTheme.typography.bodySmall,
                     color = p.textSecondary
                 )
@@ -186,7 +187,7 @@ fun LazyListScope.localGitTabItems(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Branch: ${st.currentBranch}", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Branch: ${st.currentBranch}"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 StudioSecondaryButton(text = "New Branch", icon = Icons.Rounded.Add, onClick = onRequestCreateBranch)
             }
             Spacer(Modifier.height(8.dp))
@@ -233,13 +234,13 @@ fun LazyListScope.localGitTabItems(
     // Conflicts if any
     if (state.localGitStatus.conflicts.isNotEmpty()) {
         item {
-            Text("Merge Conflicts (${state.localGitStatus.conflicts.size})", style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.error)
+            Text(tr("Merge Conflicts (${state.localGitStatus.conflicts.size})"), style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.error)
         }
         items(state.localGitStatus.conflicts) { conflict ->
             val p = StudioTheme.palette
             GlassCard(glowAccent = p.error, contentPadding = PaddingValues(12.dp)) {
                 Text(conflict.relativePath, style = MaterialTheme.typography.titleSmall, color = p.error)
-                Text("Resolve conflict before committing.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text(tr("Resolve conflict before committing."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 Spacer(Modifier.height(6.dp))
                 StudioPrimaryButton(text = "Open Conflict Resolver", onClick = { onResolveConflict(conflict) })
             }
@@ -253,7 +254,7 @@ fun LazyListScope.localGitTabItems(
         val totalChanges = state.localGitStatus.stagedFiles.size + state.localGitStatus.unstagedFiles.size
         GlassCard(glowAccent = p.primary) {
             Text(
-                "Changes: ${state.localGitStatus.stagedFiles.size} staged • ${state.localGitStatus.unstagedFiles.size} unstaged",
+                tr("Changes: ${state.localGitStatus.stagedFiles.size} staged • ${state.localGitStatus.unstagedFiles.size} unstaged"),
                 style = MaterialTheme.typography.titleMedium,
                 color = p.text
             )
@@ -261,7 +262,7 @@ fun LazyListScope.localGitTabItems(
             OutlinedTextField(
                 value = commitMsg,
                 onValueChange = { commitMsg = it },
-                label = { Text("Commit Message") },
+                label = { Text(tr("Commit Message")) },
                 placeholder = { Text("feat: update workspace") },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -315,7 +316,7 @@ fun LazyListScope.localGitTabItems(
     // Stashes
     if (state.localGitStatus.stashes.isNotEmpty()) {
         item {
-            Text("Stashes (${state.localGitStatus.stashes.size})", style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text)
+            Text(tr("Stashes (${state.localGitStatus.stashes.size})"), style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text)
         }
         items(state.localGitStatus.stashes) { st ->
             val p = StudioTheme.palette
@@ -323,7 +324,7 @@ fun LazyListScope.localGitTabItems(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("${st.id} — ${st.label}", style = MaterialTheme.typography.titleSmall, color = p.text)
-                        Text("${st.branch} • ${st.fileCount} files", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(tr("${st.branch} • ${st.fileCount} files"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                     StudioSecondaryButton(text = "Pop", onClick = { onPopStash(activeProj, st.id) })
                 }
@@ -333,7 +334,7 @@ fun LazyListScope.localGitTabItems(
 
     // Staged & Unstaged Diffs
     if (state.localGitStatus.stagedFiles.isNotEmpty()) {
-        item { Text("Staged Files", style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.success) }
+        item { Text(tr("Staged Files"), style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.success) }
         items(state.localGitStatus.stagedFiles, key = { "st_${it.relativePath}" }) { diff ->
             val p = StudioTheme.palette
             GlassCard(glowAccent = p.success, contentPadding = PaddingValues(12.dp)) {
@@ -351,7 +352,7 @@ fun LazyListScope.localGitTabItems(
     }
 
     if (state.localGitStatus.unstagedFiles.isNotEmpty()) {
-        item { Text("Unstaged Changes", style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.warning) }
+        item { Text(tr("Unstaged Changes"), style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.warning) }
         items(state.localGitStatus.unstagedFiles, key = { "un_${it.relativePath}" }) { diff ->
             val p = StudioTheme.palette
             GlassCard(contentPadding = PaddingValues(12.dp)) {
@@ -369,12 +370,12 @@ fun LazyListScope.localGitTabItems(
     }
 
     if (state.localGitCommits.isNotEmpty()) {
-        item { Text("Local Commit History", style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text) }
+        item { Text(tr("Local Commit History"), style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text) }
         items(state.localGitCommits) { c ->
             val p = StudioTheme.palette
             GlassCard(contentPadding = PaddingValues(12.dp)) {
                 Text("${c.id} [${c.branch}] — ${c.message}", style = MaterialTheme.typography.titleSmall, color = p.cyan)
-                Text("${c.author} • ${c.fileCount} files", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text(tr("${c.author} • ${c.fileCount} files"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
             }
         }
     }
@@ -407,7 +408,7 @@ fun LazyListScope.workflowBuilderTabItems(
             )
         }
         GlassCard(glowAccent = p.cyan) {
-            Text("CI/CD Readiness Checklist", style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr("CI/CD Readiness Checklist"), style = MaterialTheme.typography.titleMedium, color = p.text)
             Spacer(Modifier.height(6.dp))
             readiness.forEach { chk ->
                 Row(
@@ -416,8 +417,8 @@ fun LazyListScope.workflowBuilderTabItems(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(chk.label, style = MaterialTheme.typography.titleSmall, color = p.text)
-                        Text(chk.detail, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(tr(chk.label), style = MaterialTheme.typography.titleSmall, color = p.text)
+                        Text(tr(chk.detail), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                     StatusPill(if (chk.passed) "Ready" else "Needed", if (chk.passed) p.success else p.warning)
                 }
@@ -429,8 +430,8 @@ fun LazyListScope.workflowBuilderTabItems(
         val p = StudioTheme.palette
         val audit = remember(wfYaml) { WorkflowBuilderEngine.auditWorkflow(wfYaml) }
         GlassCard(glowAccent = p.violet) {
-            Text("Visual + YAML Workflow Builder", style = MaterialTheme.typography.titleMedium, color = p.text)
-            Text("Basic structural & secret linter (not a full GitHub runner schema validator).", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+            Text(tr("Visual + YAML Workflow Builder"), style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr("Basic structural & secret linter (not a full GitHub runner schema validator)."), style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -447,17 +448,17 @@ fun LazyListScope.workflowBuilderTabItems(
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Auto-run on push (opt-in)", style = MaterialTheme.typography.bodySmall, color = p.text)
-                    Text("Off by default to protect Actions minutes", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+                    Text(tr("Auto-run on push (opt-in)"), style = MaterialTheme.typography.bodySmall, color = p.text)
+                    Text(tr("Off by default to protect Actions minutes"), style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
                 }
                 SoftSwitch(checked = enablePushTrigger, onCheckedChange = onTogglePushTrigger)
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Trigger on pull_request", style = MaterialTheme.typography.bodySmall, color = p.text)
+                Text(tr("Trigger on pull_request"), style = MaterialTheme.typography.bodySmall, color = p.text)
                 SoftSwitch(checked = enablePrTrigger, onCheckedChange = onTogglePrTrigger)
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Include unit test step", style = MaterialTheme.typography.bodySmall, color = p.text)
+                Text(tr("Include unit test step"), style = MaterialTheme.typography.bodySmall, color = p.text)
                 SoftSwitch(checked = includeTests, onCheckedChange = onToggleIncludeTests)
             }
             Spacer(Modifier.height(8.dp))
@@ -496,7 +497,7 @@ fun LazyListScope.workflowBuilderTabItems(
                     modifier = Modifier.fillMaxWidth().testTag("workflow_preview_save_button")
                 )
             } else {
-                Text("Create a project first to save into .github/workflows/.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text(tr("Create a project first to save into .github/workflows/."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
             }
         }
     }
@@ -504,10 +505,10 @@ fun LazyListScope.workflowBuilderTabItems(
     item {
         val p = StudioTheme.palette
         GlassCard {
-            Text("GitHub Secrets Setup Guide", style = MaterialTheme.typography.titleSmall, color = p.cyan)
+            Text(tr("GitHub Secrets Setup Guide"), style = MaterialTheme.typography.titleSmall, color = p.cyan)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Store release keystores in GitHub Repo Settings -> Secrets -> Actions as SIGNING_KEYSTORE_B64, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS, and SIGNING_KEY_PASSWORD. Never store private keys or passwords inside workflow YAML or pull_request triggers.",
+                tr("Store release keystores in GitHub Repo Settings -> Secrets -> Actions as SIGNING_KEYSTORE_B64, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS, and SIGNING_KEY_PASSWORD. Never store private keys or passwords inside workflow YAML or pull_request triggers."),
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )
@@ -579,12 +580,12 @@ fun LazyListScope.githubRemoteCiTabItems(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        if (settings.hasGitHubToken) "Authorized (${state.githubAccount?.login ?: "Keystore Token"})" else "Connect GitHub",
+                        tr(if (settings.hasGitHubToken) "Authorized (${state.githubAccount?.login ?: "Keystore Token"})" else "Connect GitHub"),
                         style = MaterialTheme.typography.titleMedium,
                         color = p.text
                     )
                     state.githubAccount?.scopes?.takeIf { it.isNotEmpty() }?.let { sc ->
-                        Text("Scopes: ${sc.joinToString(", ")}", style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                        Text("${tr("Scopes")}: ${sc.joinToString(", ")}", style = MaterialTheme.typography.labelSmall, color = p.cyan)
                     }
                 }
                 state.githubRateLimitInfo?.let { StatusPill(it, p.cyan) }
@@ -610,7 +611,7 @@ fun LazyListScope.githubRemoteCiTabItems(
                 OutlinedTextField(
                     value = clientId,
                     onValueChange = { clientId = it },
-                    label = { Text("GitHub OAuth App Client ID (Device Flow)") },
+                    label = { Text(tr("GitHub OAuth App Client ID (Device Flow)")) },
                     placeholder = { Text("Ov23li...") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -640,8 +641,8 @@ fun LazyListScope.githubRemoteCiTabItems(
                 state.githubDeviceCode?.let { dc ->
                     Spacer(Modifier.height(8.dp))
                     GlassCard(glowAccent = p.violet, contentPadding = PaddingValues(12.dp)) {
-                        Text("User Code: ${dc.userCode}", style = MaterialTheme.typography.titleLarge, color = p.cyan)
-                        Text("Open ${dc.verificationUri}, enter this code, then tap Check Token.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text("${tr("User Code")}: ${dc.userCode}", style = MaterialTheme.typography.titleLarge, color = p.cyan)
+                        Text(tr("Open ${dc.verificationUri}, enter this code, then tap Check Token."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             StudioSecondaryButton(text = "Copy Code", icon = Icons.Rounded.ContentCopy, onClick = { clipboard.setText(AnnotatedString(dc.userCode)) })
@@ -654,9 +655,9 @@ fun LazyListScope.githubRemoteCiTabItems(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = owner, onValueChange = { owner = it }, label = { Text("Owner / Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = owner, onValueChange = { owner = it }, label = { Text(tr("Owner / Username")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(6.dp))
-                OutlinedTextField(value = repo, onValueChange = { repo = it }, label = { Text("Repository") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = repo, onValueChange = { repo = it }, label = { Text(tr("Repository")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             } else {
                 OutlinedTextField(
                     value = repoUrlInput,
@@ -667,7 +668,7 @@ fun LazyListScope.githubRemoteCiTabItems(
                             repo = r
                         }
                     },
-                    label = { Text("GitHub Repo URL or owner/repo") },
+                    label = { Text(tr("GitHub Repo URL or owner/repo")) },
                     placeholder = { Text("https://github.com/username/my-repo") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("github_repo_url_input")
@@ -675,16 +676,16 @@ fun LazyListScope.githubRemoteCiTabItems(
                 val parsedSlug = GitHubApiDiagnostics.parseGitRepoInput(repoUrlInput)
                 if (parsedSlug != null) {
                     Spacer(Modifier.height(4.dp))
-                    Text("Target: ${parsedSlug.first}/${parsedSlug.second}", style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                    Text("${tr("Target")}: ${parsedSlug.first}/${parsedSlug.second}", style = MaterialTheme.typography.labelSmall, color = p.cyan)
                 }
             }
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(value = branch, onValueChange = { branch = it }, label = { Text("Branch") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = branch, onValueChange = { branch = it }, label = { Text(tr("Branch")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = tokenInput,
                 onValueChange = { tokenInput = it },
-                label = { Text(if (settings.hasGitHubToken) "Replace PAT (Encrypted in Keystore)" else "GitHub Personal Access Token (repo, workflow)") },
+                label = { Text(tr(if (settings.hasGitHubToken) "Replace PAT (Encrypted in Keystore)" else "GitHub Personal Access Token (repo, workflow)")) },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("github_pat_input")
@@ -733,10 +734,10 @@ fun LazyListScope.githubRemoteCiTabItems(
         GlassCard(glowAccent = p.violet) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Upload ZIP -> Extract -> Push to GitHub", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text(tr("Upload ZIP -> Extract -> Push to GitHub"), style = MaterialTheme.typography.titleMedium, color = p.text)
                     Text(
-                        if (owner.isNotBlank() && repo.isNotBlank()) "Target: $owner/$repo (${branch.ifBlank { "main" }})"
-                        else "Connect GitHub or enter Repo URL above first",
+                        if (owner.isNotBlank() && repo.isNotBlank()) "${tr("Target")}: $owner/$repo (${branch.ifBlank { "main" }})"
+                        else tr("Connect GitHub or enter Repo URL above first"),
                         style = MaterialTheme.typography.bodySmall,
                         color = p.cyan
                     )
@@ -747,7 +748,7 @@ fun LazyListScope.githubRemoteCiTabItems(
             OutlinedTextField(
                 value = zipCommitMessage,
                 onValueChange = { zipCommitMessage = it },
-                label = { Text("Commit Message") },
+                label = { Text(tr("Commit Message")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -766,7 +767,7 @@ fun LazyListScope.githubRemoteCiTabItems(
 
     if (state.githubAccessibleRepos.isNotEmpty()) {
         item {
-            Text("Accessible Repositories (${state.githubAccessibleRepos.size})", style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text)
+            Text(tr("Accessible Repositories (${state.githubAccessibleRepos.size})"), style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text)
         }
         item {
             Row(
@@ -803,7 +804,7 @@ fun LazyListScope.githubRemoteCiTabItems(
         item {
             val p = StudioTheme.palette
             GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(12.dp)) {
-                Text("Remote Job Steps / Logs", style = MaterialTheme.typography.titleSmall, color = p.cyan)
+                Text(tr("Remote Job Steps / Logs"), style = MaterialTheme.typography.titleSmall, color = p.cyan)
                 state.ciRunLogs.forEach { line ->
                     Text(line, style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.text)
                 }
@@ -818,7 +819,7 @@ fun LazyListScope.githubRemoteCiTabItems(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(ov.fullName, style = MaterialTheme.typography.titleLarge, color = p.text)
-                        Text("${if (ov.isPrivate) "Private" else "Public"} • ${ov.defaultBranch} • ★ ${ov.stars} • Issues: ${ov.openIssues}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text("${tr(if (ov.isPrivate) "Private" else "Public")} • ${ov.defaultBranch} • ★ ${ov.stars} • ${tr("Issues")}: ${ov.openIssues}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                     SoftChip(
                         label = if (state.isPollingCi) "Polling On" else "Auto Poll",
@@ -829,7 +830,7 @@ fun LazyListScope.githubRemoteCiTabItems(
             }
         }
         if (ov.workflows.isNotEmpty()) {
-            item { Text("Workflows (${ov.workflows.size})", style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text) }
+            item { Text(tr("Workflows (${ov.workflows.size})"), style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text) }
             items(ov.workflows) { wf ->
                 val p = StudioTheme.palette
                 GlassCard(contentPadding = PaddingValues(12.dp)) {
@@ -844,7 +845,7 @@ fun LazyListScope.githubRemoteCiTabItems(
             }
         }
         if (ov.runs.isNotEmpty()) {
-            item { Text("Workflow Runs (${ov.runs.size})", style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text) }
+            item { Text(tr("Workflow Runs (${ov.runs.size})"), style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text) }
             items(ov.runs) { run ->
                 val p = StudioTheme.palette
                 val active = run.status == "queued" || run.status == "in_progress"
@@ -875,14 +876,14 @@ fun LazyListScope.githubRemoteCiTabItems(
             }
         }
         if (ov.artifacts.isNotEmpty()) {
-            item { Text("Remote CI Artifacts (${ov.artifacts.size})", style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text) }
+            item { Text(tr("Remote CI Artifacts (${ov.artifacts.size})"), style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.text) }
             items(ov.artifacts) { art ->
                 val p = StudioTheme.palette
                 GlassCard(contentPadding = PaddingValues(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(art.name, style = MaterialTheme.typography.titleSmall, color = p.text)
-                            Text("${formatBytes(art.sizeBytes)} • Expired: ${art.expired}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text("${formatBytes(art.sizeBytes)} • ${tr("Expired")}: ${art.expired}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                         StudioPrimaryButton(
                             text = if (state.isDownloadingArtifact) "Wait..." else "Download",
@@ -898,7 +899,7 @@ fun LazyListScope.githubRemoteCiTabItems(
 
     if (state.downloadedArtifacts.isNotEmpty()) {
         item {
-            Text("Downloaded Artifacts (${state.downloadedArtifacts.size})", style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.cyan)
+            Text(tr("Downloaded Artifacts (${state.downloadedArtifacts.size})"), style = MaterialTheme.typography.titleMedium, color = StudioTheme.palette.cyan)
         }
         items(state.downloadedArtifacts, key = { it.localPath }) { rec ->
             DownloadedArtifactCard(

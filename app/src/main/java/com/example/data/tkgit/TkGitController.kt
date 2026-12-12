@@ -170,7 +170,14 @@ class TkGitController(
 
     fun updateBuildConfig(transform: (TkGitBuildConfig) -> TkGitBuildConfig) {
         _state.update { cur ->
-            val next = transform(cur.buildConfig)
+            var next = transform(cur.buildConfig)
+            if (next.variant == TkGitVariant.RELEASE && next.selectedKeystoreId == null) {
+                val defaultRel = cur.keystoreProfiles.firstOrNull { !it.isDebugProfile }
+                    ?: cur.keystoreProfiles.firstOrNull()
+                if (defaultRel != null) {
+                    next = next.copy(selectedKeystoreId = defaultRel.id)
+                }
+            }
             val ksSelected = cur.keystoreProfiles.firstOrNull { it.id == next.selectedKeystoreId }
             val audit = cur.analysis?.let { a ->
                 toolchainEngine.auditProjectToolchainAndDependencies(
@@ -269,6 +276,19 @@ class TkGitController(
                     res.blockedByPlatformLimit -> "BLOCKED"
                     else -> "FAILED"
                 }
+                val primaryArtifactPath = when {
+                    cfg.outputFormat == com.example.model.BuildOutputFormat.AAB && res.outputAabPath != null -> res.outputAabPath
+                    else -> res.outputApkPath ?: res.outputAabPath
+                }
+                val secondaryArtifactPath = if (res.outputApkPath != null && res.outputAabPath != null &&
+                    cfg.outputFormat != com.example.model.BuildOutputFormat.AAB
+                ) res.outputAabPath else null
+                val resolvedArtifactKind = when {
+                    res.outputApkPath != null && res.outputAabPath != null && cfg.outputFormat == com.example.model.BuildOutputFormat.APK_AND_AAB -> "SIGNED_APK_AND_AAB"
+                    primaryArtifactPath?.endsWith(".aab", ignoreCase = true) == true -> "SIGNED_AAB"
+                    else -> "SIGNED_APK"
+                }
+
                 val historyEntity = TkGitBuildHistoryEntity(
                     buildId = res.buildId,
                     projectId = res.projectId,
@@ -281,13 +301,15 @@ class TkGitController(
                     buildDurationMs = res.durationMs,
                     gradleVersion = res.gradleVersionUsed,
                     jdkVersion = res.jdkRuntimeUsed,
-                    apkLocation = res.outputApkPath.orEmpty(),
-                    apkSizeBytes = res.apkVerification?.fileSizeBytes ?: 0L,
-                    packageName = res.apkVerification?.packageName.orEmpty(),
-                    versionName = res.apkVerification?.versionName.orEmpty(),
-                    versionCode = res.apkVerification?.versionCode?.toInt() ?: 0,
-                    signingVerified = res.apkVerification?.signingVerified ?: false,
-                    signingSchemes = res.apkVerification?.signingSchemes?.joinToString("+").orEmpty(),
+                    apkLocation = primaryArtifactPath.orEmpty(),
+                    apkSizeBytes = primaryArtifactPath?.let { p -> File(p).takeIf { it.exists() }?.length() }
+                        ?: res.apkVerification?.fileSizeBytes ?: 0L,
+                    packageName = res.apkVerification?.packageName?.ifBlank { project.packageId } ?: project.packageId,
+                    versionName = res.apkVerification?.versionName?.ifBlank { "1.0.0" } ?: "1.0.0",
+                    versionCode = res.apkVerification?.versionCode?.toInt() ?: 1,
+                    signingVerified = res.success && (res.apkVerification?.signingVerified ?: (res.outputAabPath != null)),
+                    signingSchemes = res.apkVerification?.signingSchemes?.joinToString("+")
+                        ?: if (res.outputAabPath != null) "JAR v1 (PKCS#7)" else "",
                     certFingerprint = res.apkVerification?.certFingerprints?.firstOrNull().orEmpty(),
                     errorReportLocation = res.reportFilePath.orEmpty(),
                     logLocation = res.logFilePath.orEmpty()
@@ -313,10 +335,15 @@ class TkGitController(
                     )
                 }
 
-                if (res.success && res.outputApkPath != null) {
-                    val outFile = File(res.outputApkPath)
-                    val title = "TK Git APK Verified"
-                    val msg = "${outFile.name} (${outFile.length() / 1024} KB)"
+                if (res.success && primaryArtifactPath != null) {
+                    val outFile = File(primaryArtifactPath)
+                    val title = when (resolvedArtifactKind) {
+                        "SIGNED_AAB" -> "TK Git AAB Verified"
+                        "SIGNED_APK_AND_AAB" -> "TK Git APK & AAB Verified"
+                        else -> "TK Git APK Verified"
+                    }
+                    val secNote = secondaryArtifactPath?.let { " + ${File(it).name}" }.orEmpty()
+                    val msg = "${outFile.name} (${outFile.length() / 1024} KB)$secNote"
                     onShowBanner(title, msg, false, false)
                     notificationManager.postTaskNotification(4902, title, msg, "tk_git")
                     val bridgeRecord = BuildRecord(
@@ -324,18 +351,19 @@ class TkGitController(
                         projectId = res.projectId,
                         projectName = res.projectName,
                         profile = if (res.variant == TkGitVariant.RELEASE) BuildProfile.RELEASE else BuildProfile.DEBUG,
-                        mode = BuildMode.AUTO,
+                        mode = if (res.mode == TkGitBuildMode.AUTOMATIC) BuildMode.AUTO else BuildMode.MANUAL,
                         stage = BuildStage.DONE,
                         success = true,
                         startedAt = res.startedAt,
                         durationMs = res.durationMs,
-                        outputPath = res.outputApkPath,
+                        outputPath = primaryArtifactPath,
+                        secondaryOutputPath = secondaryArtifactPath,
                         outputSha256 = res.apkVerification?.apkSha256,
                         logLines = res.logs,
-                        artifactKind = "SIGNED_APK",
+                        artifactKind = resolvedArtifactKind,
                         appName = res.projectName,
-                        packageId = res.apkVerification?.packageName.orEmpty(),
-                        versionName = res.apkVerification?.versionName ?: "1.0.0",
+                        packageId = res.apkVerification?.packageName?.ifBlank { project.packageId } ?: project.packageId,
+                        versionName = res.apkVerification?.versionName?.ifBlank { "1.0.0" } ?: "1.0.0",
                         versionCode = res.apkVerification?.versionCode?.toInt() ?: 1,
                         signingAlias = ksProfile?.alias ?: "TK Git Debug Key",
                         signingFingerprint = res.apkVerification?.certFingerprints?.firstOrNull().orEmpty(),

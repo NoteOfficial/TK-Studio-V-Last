@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.data.ApkToolRepository
 import com.example.data.LocalStrings
+import com.example.data.tr
 import com.example.model.BuildConfigSpec
 import com.example.model.BuildMode
 import com.example.model.BuildOutputFormat
@@ -173,7 +174,7 @@ fun BuildCenterScreen(
                     StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack)
                     Column {
                         Text(str.buildCenter, style = MaterialTheme.typography.headlineSmall, color = p.text)
-                        Text("18-Step Pipeline • Web-to-APK • Compatibility", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(tr("18-Step Pipeline • Web-to-APK • Compatibility"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                 }
                 StudioIconButton(icon = Icons.Rounded.Build, contentDescription = "Open Toolchain", onClick = onOpenToolchain)
@@ -192,7 +193,7 @@ fun BuildCenterScreen(
 
         // Project Selector
         item {
-            Text("Target Project", style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr("Target Project"), style = MaterialTheme.typography.titleMedium, color = p.text)
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
@@ -212,7 +213,7 @@ fun BuildCenterScreen(
 
         // Build Mode Selector (Auto / Manual / Custom)
         item {
-            Text("Build Mode", style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr("Build Mode"), style = MaterialTheme.typography.titleMedium, color = p.text)
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
@@ -229,12 +230,12 @@ fun BuildCenterScreen(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            Text(state.selectedBuildMode.description, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+            Text(tr(state.selectedBuildMode.description), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
         }
 
         // Profile Selector (Real mapped settings)
         item {
-            Text("Build Profile", style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr("Build Profile"), style = MaterialTheme.typography.titleMedium, color = p.text)
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
@@ -253,12 +254,12 @@ fun BuildCenterScreen(
             Spacer(Modifier.height(4.dp))
             val prof = state.selectedBuildProfile
             Text(
-                "Workers: ${prof.workers} • Cache: ${if (prof.cleanCacheFirst) "Clean" else if (prof.useIncrementalCache) "Incremental" else "Off"}",
+                tr("Workers: ${prof.workers} • Cache: ${if (prof.cleanCacheFirst) "Clean" else if (prof.useIncrementalCache) "Incremental" else "Off"}"),
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )
             Spacer(Modifier.height(10.dp))
-            Text("Output Format", style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr("Output Format"), style = MaterialTheme.typography.titleMedium, color = p.text)
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
@@ -276,11 +277,13 @@ fun BuildCenterScreen(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                when (cfg.outputFormat) {
-                    BuildOutputFormat.APK -> "Signed installable Android .apk package"
-                    BuildOutputFormat.AAB -> "Signed Android App Bundle (.aab) with BundleConfig.pb, proto manifest & resources"
-                    BuildOutputFormat.APK_AND_AAB -> "Builds both signed .apk + signed .aab together"
-                },
+                tr(
+                    when (cfg.outputFormat) {
+                        BuildOutputFormat.APK -> "Signed installable Android .apk package"
+                        BuildOutputFormat.AAB -> "Signed Android App Bundle (.aab) with BundleConfig.pb, proto manifest & resources"
+                        BuildOutputFormat.APK_AND_AAB -> "Builds both signed .apk + signed .aab together"
+                    }
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )
@@ -296,16 +299,16 @@ fun BuildCenterScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Auto Build Analysis", style = MaterialTheme.typography.titleMedium, color = p.text)
+                            Text(tr("Auto Build Analysis"), style = MaterialTheme.typography.titleMedium, color = p.text)
                             StatusPill(
                                 text = prop.detectedType.badge,
                                 color = if (prop.canCompileBinaryApkLocally) p.success else p.cyan
                             )
                         }
                         Spacer(Modifier.height(6.dp))
-                        Text(prop.targetArtifactLabel, style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                        Text(tr(prop.targetArtifactLabel), style = MaterialTheme.typography.bodySmall, color = p.cyan)
                         Spacer(Modifier.height(4.dp))
-                        Text(prop.summaryNote, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(tr(prop.summaryNote), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             StudioSecondaryButton(
@@ -324,12 +327,12 @@ fun BuildCenterScreen(
                 }
             } else {
                 GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(14.dp)) {
-                    Text("${state.selectedBuildMode.label} Configuration", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text("${tr(state.selectedBuildMode.label)} ${tr("Configuration")}", style = MaterialTheme.typography.titleMedium, color = p.text)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = cfg.appName,
                         onValueChange = { onUpdateConfig(cfg.copy(appName = it)) },
-                        label = { Text("Application Name") },
+                        label = { Text(tr("Application Name")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -337,7 +340,7 @@ fun BuildCenterScreen(
                     OutlinedTextField(
                         value = cfg.packageId,
                         onValueChange = { onUpdateConfig(cfg.copy(packageId = it)) },
-                        label = { Text("Android Package ID") },
+                        label = { Text(tr("Android Package ID")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -355,7 +358,7 @@ fun BuildCenterScreen(
                         OutlinedTextField(
                             value = cfg.versionName,
                             onValueChange = { onUpdateConfig(cfg.copy(versionName = it)) },
-                            label = { Text("Version Name") },
+                            label = { Text(tr("Version Name")) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -368,7 +371,7 @@ fun BuildCenterScreen(
                                     onUpdateConfig(cfg.copy(versionCode = valid))
                                 }
                             },
-                            label = { Text("Version Code") },
+                            label = { Text(tr("Version Code")) },
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
@@ -388,7 +391,7 @@ fun BuildCenterScreen(
                                     onUpdateConfig(cfg.copy(minSdk = valid, targetSdk = fixedTarget))
                                 }
                             },
-                            label = { Text("minSdk (21–36)") },
+                            label = { Text(tr("minSdk (21–36)")) },
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
@@ -403,7 +406,7 @@ fun BuildCenterScreen(
                                     onUpdateConfig(cfg.copy(targetSdk = valid.coerceAtLeast(cfg.minSdk)))
                                 }
                             },
-                            label = { Text("targetSdk (24–36)") },
+                            label = { Text(tr("targetSdk (24–36)")) },
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
@@ -411,7 +414,7 @@ fun BuildCenterScreen(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("Orientation", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+                    Text(tr("Orientation"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("unspecified", "portrait", "landscape").forEach { ori ->
                             SoftChip(label = ori, selected = cfg.orientation == ori, onClick = { onUpdateConfig(cfg.copy(orientation = ori)) })
@@ -423,7 +426,7 @@ fun BuildCenterScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("WebView JavaScript & DOM Storage", style = MaterialTheme.typography.bodySmall, color = p.text)
+                        Text(tr("WebView JavaScript & DOM Storage"), style = MaterialTheme.typography.bodySmall, color = p.text)
                         SoftSwitch(
                             checked = cfg.enableJs && cfg.domStorage,
                             onCheckedChange = { on -> onUpdateConfig(cfg.copy(enableJs = on, domStorage = on)) }
@@ -432,7 +435,7 @@ fun BuildCenterScreen(
                     OutlinedTextField(
                         value = cfg.allowlistDomains,
                         onValueChange = { onUpdateConfig(cfg.copy(allowlistDomains = it)) },
-                        label = { Text("HTTPS Allowlist Domains (comma-separated)") },
+                        label = { Text(tr("HTTPS Allowlist Domains (comma-separated)")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -440,13 +443,13 @@ fun BuildCenterScreen(
                     OutlinedTextField(
                         value = cfg.outputFileName,
                         onValueChange = { onUpdateConfig(cfg.copy(outputFileName = it)) },
-                        label = { Text("Custom Output Filename (optional)") },
+                        label = { Text(tr("Custom Output Filename (optional)")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (state.signingKeys.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
-                        Text("Signing Key Identity", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+                        Text(tr("Signing Key Identity"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -461,7 +464,7 @@ fun BuildCenterScreen(
                     }
                     if (state.selectedBuildMode == BuildMode.CUSTOM) {
                         Spacer(Modifier.height(8.dp))
-                        Text("ZIP Compression Level", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+                        Text(tr("ZIP Compression Level"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(0 to "Store (0)", 6 to "Balanced (6)", 9 to "Best (9)").forEach { (lvl, lbl) ->
                                 SoftChip(lbl, cfg.compressionLevel == lvl, onClick = { onUpdateConfig(cfg.copy(compressionLevel = lvl)) })
@@ -471,7 +474,7 @@ fun BuildCenterScreen(
                         OutlinedTextField(
                             value = cfg.customCompilerFlags,
                             onValueChange = { onUpdateConfig(cfg.copy(customCompilerFlags = it)) },
-                            label = { Text("Compiler / Validator Flags") },
+                            label = { Text(tr("Compiler / Validator Flags")) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -492,9 +495,9 @@ fun BuildCenterScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Code, contentDescription = null, tint = p.success)
                             Column {
-                                Text("Web-to-APK Compiler Ready", style = MaterialTheme.typography.titleSmall, color = p.text)
+                                Text(tr("Web-to-APK Compiler Ready"), style = MaterialTheme.typography.titleSmall, color = p.text)
                                 Text(
-                                    "${wp.assetRefs.size} asset refs • ${wp.missingAssets.size} missing • Real DEX+ARSC APK",
+                                    tr("${wp.assetRefs.size} asset refs • ${wp.missingAssets.size} missing • Real DEX+ARSC APK"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.textSecondary
                                 )
@@ -521,9 +524,9 @@ fun BuildCenterScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.Shield, contentDescription = null, tint = if (rep.isLocallyCompilable) p.success else p.warning)
                             Column {
-                                Text("Native Android & UI AST Compiler", style = MaterialTheme.typography.titleSmall, color = p.text)
+                                Text(tr("Native Android & UI AST Compiler"), style = MaterialTheme.typography.titleSmall, color = p.text)
                                 Text(
-                                    "${rep.issues.size} diagnostic(s) • Native DEX APK ready",
+                                    tr("${rep.issues.size} diagnostic(s) • Native DEX APK ready"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.textSecondary
                                 )
@@ -555,7 +558,7 @@ fun BuildCenterScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Preflight Checklist", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text(tr("Preflight Checklist"), style = MaterialTheme.typography.titleMedium, color = p.text)
                     StudioIconButton(icon = Icons.Rounded.Refresh, contentDescription = "Refresh preflight", onClick = onRefreshPreflight)
                 }
                 Spacer(Modifier.height(8.dp))
@@ -570,7 +573,7 @@ fun BuildCenterScreen(
                             contentDescription = null,
                             tint = if (ok) p.success else p.warning
                         )
-                        Text(label, style = MaterialTheme.typography.bodySmall, color = p.text)
+                        Text(tr(label), style = MaterialTheme.typography.bodySmall, color = p.text)
                     }
                 }
             }
@@ -598,23 +601,25 @@ fun BuildCenterScreen(
                                 Icon(Icons.Rounded.Android, contentDescription = null, tint = p.success)
                                 Column {
                                     Text(
-                                        when {
-                                            isApk && secondaryAabFile != null -> "Signed APK + AAB Ready"
-                                            isApk -> "Signed APK Ready"
-                                            isAab -> "Signed App Bundle (.aab) Ready"
-                                            else -> "Verified Output Ready"
-                                        },
+                                        tr(
+                                            when {
+                                                isApk && secondaryAabFile != null -> "Signed APK + AAB Ready"
+                                                isApk -> "Signed APK Ready"
+                                                isAab -> "Signed App Bundle (.aab) Ready"
+                                                else -> "Verified Output Ready"
+                                            }
+                                        ),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = p.text
                                     )
                                     Text(
-                                        "${builtFile.name} • ${formatBytes(builtFile.length())} • ${latestBuilt.signingAlias.ifBlank { "SHA-256 Verified" }}",
+                                        "${builtFile.name} • ${formatBytes(builtFile.length())} • ${latestBuilt.signingAlias.ifBlank { tr("SHA-256 Verified") }}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = p.cyan
                                     )
                                     if (secondaryAabFile != null) {
                                         Text(
-                                            "Bundle: ${secondaryAabFile.name} • ${formatBytes(secondaryAabFile.length())}",
+                                            "${tr("Bundle:")} ${secondaryAabFile.name} • ${formatBytes(secondaryAabFile.length())}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = p.primary
                                         )
@@ -634,7 +639,7 @@ fun BuildCenterScreen(
                         if (state.completedBuildRecord?.id == latestBuilt.id && state.completedBuildSavedPath != null) {
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Saved to device storage: ${state.completedBuildSavedPath}",
+                                text = "${tr("Saved to device storage:")} ${state.completedBuildSavedPath}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 color = p.success
@@ -738,7 +743,7 @@ fun BuildCenterScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("18-Step Pipeline Circuit", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text(tr("18-Step Pipeline Circuit"), style = MaterialTheme.typography.titleMedium, color = p.text)
                     StatusPill(
                         text = state.activeBuildStage.label,
                         color = if (state.isBuilding) p.cyan else p.primary
@@ -747,9 +752,9 @@ fun BuildCenterScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (state.lastCacheHitSummary.isNotBlank()) {
-                        "${state.lastCacheHitSummary} • ${state.incrementalCacheCount} cached entries"
+                        "${state.lastCacheHitSummary} • ${tr("${state.incrementalCacheCount} cached entries")}"
                     } else {
-                        "Incremental SHA-256 Cache: ${state.incrementalCacheCount} entries indexed"
+                        tr("Incremental SHA-256 Cache: ${state.incrementalCacheCount} entries indexed")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = p.textSecondary
@@ -802,7 +807,7 @@ fun BuildCenterScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Step Timeline (${state.activeBuildSteps.size}/18)", style = MaterialTheme.typography.titleSmall, color = p.cyan)
+                        Text(tr("Step Timeline (${state.activeBuildSteps.size}/18)"), style = MaterialTheme.typography.titleSmall, color = p.cyan)
                         SoftChip(if (showAllSteps) "Show Recent" else "Show All", selected = showAllSteps, onClick = { showAllSteps = !showAllSteps })
                     }
                     val shownSteps = if (showAllSteps) state.activeBuildSteps else state.activeBuildSteps.takeLast(5)
@@ -830,7 +835,7 @@ fun BuildCenterScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Redacted Build Log (${state.activeBuildLogs.size})", style = MaterialTheme.typography.titleSmall, color = p.cyan)
+                        Text(tr("Redacted Build Log (${state.activeBuildLogs.size})"), style = MaterialTheme.typography.titleSmall, color = p.cyan)
                         StudioIconButton(
                             icon = Icons.Rounded.ContentCopy,
                             contentDescription = "Copy build log",
@@ -849,7 +854,7 @@ fun BuildCenterScreen(
                     OutlinedTextField(
                         value = logSearch,
                         onValueChange = { logSearch = it },
-                        label = { Text("Filter logs...") },
+                        label = { Text(tr("Filter logs...")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -871,7 +876,7 @@ fun BuildCenterScreen(
 
         // Build History & Reports
         item {
-            Text("Build History & Reports (${state.buildHistory.size})", style = MaterialTheme.typography.titleLarge, color = p.text)
+            Text(tr("Build History & Reports (${state.buildHistory.size})"), style = MaterialTheme.typography.titleLarge, color = p.text)
         }
         items(state.buildHistory, key = { it.id }) { rec ->
             val recFile = rec.outputPath?.let { File(it) }?.takeIf { it.exists() }
@@ -889,7 +894,7 @@ fun BuildCenterScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(rec.projectName, style = MaterialTheme.typography.titleMedium, color = p.text)
                         Text(
-                            "${rec.mode.label} • ${rec.profile.label} • ${rec.durationMs}ms",
+                            "${tr(rec.mode.label)} • ${tr(rec.profile.label)} • ${rec.durationMs}ms",
                             style = MaterialTheme.typography.bodySmall,
                             color = p.textSecondary
                         )
@@ -898,12 +903,12 @@ fun BuildCenterScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Artifact: ${rec.artifactKind}${recFile?.let { " • ${formatBytes(it.length())}" } ?: ""} • Report #${rec.reportId}",
+                    "${tr("Artifact:")} ${rec.artifactKind}${recFile?.let { " • ${formatBytes(it.length())}" } ?: ""} • ${tr("Report #${rec.reportId}")}",
                     style = MaterialTheme.typography.labelSmall,
                     color = p.cyan
                 )
                 rec.errorCode?.let { err ->
-                    Text("Error $err (${rec.failedStage ?: ""})", style = MaterialTheme.typography.labelSmall, color = p.error)
+                    Text("${tr("Error:")} $err (${rec.failedStage ?: ""})", style = MaterialTheme.typography.labelSmall, color = p.error)
                 }
                 rec.outputSha256?.let { sha ->
                     Text("SHA-256: ${sha.take(36)}...", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)

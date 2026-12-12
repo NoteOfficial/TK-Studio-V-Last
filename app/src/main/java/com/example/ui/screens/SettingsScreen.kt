@@ -86,6 +86,7 @@ import com.example.BuildConfig
 import com.example.data.LocalizationEngine
 import com.example.data.StudioLanguage
 import com.example.data.TechnicalLtrText
+import com.example.data.tr
 import com.example.model.AppSettingsState
 import com.example.model.BuildProfile
 import com.example.model.PreviewViewport
@@ -150,26 +151,28 @@ fun SettingsScreen(
     var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
     var searchQuery by remember { mutableStateOf("") }
 
-    val categories = remember(str) {
+    val langCode = settings.languageCode
+    val categories = remember(str, langCode) {
+        fun loc(raw: String) = LocalizationEngine.translateUi(raw, langCode)
         listOf(
-            SettingsCategorySpec("General", "General", "Startup route, recent limit & exit prompt", Icons.Rounded.Settings),
-            SettingsCategorySpec("Appearance/Themes", "Appearance/Themes", "7 Studio themes, Light/Dark/System & opacity", Icons.Rounded.Palette),
-            SettingsCategorySpec("Animation/Motion", "Animation/Motion", "Reduce Motion, Low Perf & speed multiplier", Icons.Rounded.Animation),
-            SettingsCategorySpec("Editor", "Editor", "Font size, syntax highlight, indent & autosave", Icons.Rounded.Code),
-            SettingsCategorySpec("Live Coding/Preview", "Live Coding/Preview", "JS toggle, console, split ratio & viewport", Icons.Rounded.PlayCircle),
-            SettingsCategorySpec("Build/Compiler", "Build/Compiler", "Build profile, workers & output naming", Icons.Rounded.Build),
-            SettingsCategorySpec("Toolchain/SDK", str.toolchain, "On-device tools, ABI targets & self-test", Icons.Rounded.Construction),
-            SettingsCategorySpec("Git/GitHub", str.gitAndCi, "Identity, pull strategy, OAuth & PAT", Icons.Rounded.AccountTree),
-            SettingsCategorySpec("CI/CD", "CI/CD", "Workflow dispatch, safety & remote run monitoring", Icons.Rounded.CloudUpload),
-            SettingsCategorySpec("APK/Signing", "APK / ${str.signingKeys}", "Keystore defaults, install confirm & inspector", Icons.Rounded.Key),
-            SettingsCategorySpec("Permissions", str.permissionsLabel, "Declared Android permissions & SAF compliance", Icons.Rounded.VerifiedUser),
-            SettingsCategorySpec("Privacy/Security", str.security, "Secret scan, ZIP-slip guard & backup encryption", Icons.Rounded.Security),
-            SettingsCategorySpec("Storage", "Storage", "Workspace disk breakdown & safe cache cleanup", Icons.Rounded.Storage),
-            SettingsCategorySpec("Notifications", str.notificationsLabel, "Build, toolchain, storage, backup & security alerts", Icons.Rounded.Notifications),
-            SettingsCategorySpec("Accessibility", "Accessibility", "High-contrast borders, text scale & 48dp targets", Icons.Rounded.AccessibilityNew),
-            SettingsCategorySpec("Language", "Language", "5 languages (EN/BN/AR/ZH/UR) & RTL mirroring", Icons.Rounded.Language),
-            SettingsCategorySpec("Advanced", "Advanced", "Diagnostics, settings JSON export, reset & QA", Icons.Rounded.Tune),
-            SettingsCategorySpec("About", str.aboutLabel, "TK Studio v0.6.8, TK OFFICIAL & open-source notices", Icons.Rounded.Info)
+            SettingsCategorySpec("General", loc("General"), loc("Startup route, recent limit & exit prompt"), Icons.Rounded.Settings),
+            SettingsCategorySpec("Appearance/Themes", loc("Appearance/Themes"), loc("7 Studio themes, Light/Dark/System & opacity"), Icons.Rounded.Palette),
+            SettingsCategorySpec("Animation/Motion", loc("Animation/Motion"), loc("Reduce Motion, Low Perf & speed multiplier"), Icons.Rounded.Animation),
+            SettingsCategorySpec("Editor", loc("Editor"), loc("Font size, syntax highlight, indent & autosave"), Icons.Rounded.Code),
+            SettingsCategorySpec("Live Coding/Preview", loc("Live Coding/Preview"), loc("JS toggle, console, split ratio & viewport"), Icons.Rounded.PlayCircle),
+            SettingsCategorySpec("Build/Compiler", loc("Build/Compiler"), loc("Build profile, workers & output naming"), Icons.Rounded.Build),
+            SettingsCategorySpec("Toolchain/SDK", str.toolchain, loc("On-device tools, ABI targets & self-test"), Icons.Rounded.Construction),
+            SettingsCategorySpec("Git/GitHub", str.gitAndCi, loc("Identity, pull strategy, OAuth & PAT"), Icons.Rounded.AccountTree),
+            SettingsCategorySpec("CI/CD", loc("CI/CD"), loc("Workflow dispatch, safety & remote run monitoring"), Icons.Rounded.CloudUpload),
+            SettingsCategorySpec("APK/Signing", loc("APK/Signing"), loc("Keystore defaults, install confirm & inspector"), Icons.Rounded.Key),
+            SettingsCategorySpec("Permissions", str.permissionsLabel, loc("Declared Android permissions & SAF compliance"), Icons.Rounded.VerifiedUser),
+            SettingsCategorySpec("Privacy/Security", str.security, loc("Secret scan, ZIP-slip guard & backup encryption"), Icons.Rounded.Security),
+            SettingsCategorySpec("Storage", loc("Storage"), loc("Workspace disk breakdown & safe cache cleanup"), Icons.Rounded.Storage),
+            SettingsCategorySpec("Notifications", str.notificationsLabel, loc("Build, toolchain, storage, backup & security alerts"), Icons.Rounded.Notifications),
+            SettingsCategorySpec("Accessibility", loc("Accessibility"), loc("High-contrast borders, text scale & 48dp targets"), Icons.Rounded.AccessibilityNew),
+            SettingsCategorySpec("Language", loc("Language"), loc("5 languages (EN/BN/AR/ZH/UR) & RTL mirroring"), Icons.Rounded.Language),
+            SettingsCategorySpec("Advanced", loc("Advanced"), loc("Diagnostics, settings JSON export, reset & QA"), Icons.Rounded.Tune),
+            SettingsCategorySpec("About", str.aboutLabel, loc("TK Studio v0.6.8, TK OFFICIAL & open-source notices"), Icons.Rounded.Info)
         )
     }
 
@@ -242,7 +245,7 @@ fun SettingsScreen(
                 )
                 Column {
                     Text(str.settings, style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text("${settings.themeId.displayName} • ${settings.brightnessMode.label} • ${StudioLanguage.fromCode(settings.languageCode).displayName}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                    Text("${tr(settings.themeId.displayName)} • ${tr(settings.brightnessMode.label)} • ${StudioLanguage.fromCode(settings.languageCode).displayName}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
                 }
             }
         }
@@ -333,7 +336,7 @@ private fun SettingsSubpage(
             "Appearance/Themes" -> {
                 item {
                     GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(14.dp)) {
-                        Text("Brightness Mode", style = MaterialTheme.typography.titleMedium, color = p.text)
+                        Text(tr("Brightness Mode"), style = MaterialTheme.typography.titleMedium, color = p.text)
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             ThemeBrightnessMode.entries.forEach { mode ->
@@ -350,7 +353,7 @@ private fun SettingsSubpage(
                     }
                 }
                 item {
-                    Text("Studio Themes (7 Palettes)", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text(tr("Studio Themes (7 Palettes)"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 }
                 items(StudioThemeId.entries) { themeId ->
                     val previewDark = settings.brightnessMode != ThemeBrightnessMode.LIGHT
@@ -368,8 +371,8 @@ private fun SettingsSubpage(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(themeId.displayName, style = MaterialTheme.typography.titleMedium, color = p.text)
-                                Text(themeId.tagline, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                                Text(tr(themeId.displayName), style = MaterialTheme.typography.titleMedium, color = p.text)
+                                Text(tr(themeId.tagline), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 listOf(previewPalette.background, previewPalette.primary, previewPalette.cyan, previewPalette.violet).forEach { col ->
@@ -388,21 +391,21 @@ private fun SettingsSubpage(
                 }
                 item {
                     GlassCard(glowAccent = p.cyan) {
-                        Text("Surface & Readability Tuning", style = MaterialTheme.typography.titleMedium, color = p.text)
+                        Text(tr("Surface & Readability Tuning"), style = MaterialTheme.typography.titleMedium, color = p.text)
                         Spacer(Modifier.height(8.dp))
-                        Text("Glow Intensity: ${(settings.glowIntensity * 100).toInt()}%", style = MaterialTheme.typography.titleSmall, color = p.text)
+                        Text(tr("Glow Intensity: ${(settings.glowIntensity * 100).toInt()}%"), style = MaterialTheme.typography.titleSmall, color = p.text)
                         SoftSlider(
                             value = settings.glowIntensity,
                             onValueChange = { v -> onUpdateSettings { it.copy(glowIntensity = v) } },
                             valueRange = 0.4f..1.5f
                         )
-                        Text("Glass Surface Opacity: ${(settings.glassOpacity * 100).toInt()}%", style = MaterialTheme.typography.titleSmall, color = p.text)
+                        Text(tr("Glass Surface Opacity: ${(settings.glassOpacity * 100).toInt()}%"), style = MaterialTheme.typography.titleSmall, color = p.text)
                         SoftSlider(
                             value = settings.glassOpacity,
                             onValueChange = { v -> onUpdateSettings { it.copy(glassOpacity = v) } },
                             valueRange = 0.55f..1.0f
                         )
-                        Text("Text Scale: ${(settings.textScale * 100).toInt()}%", style = MaterialTheme.typography.titleSmall, color = p.text)
+                        Text(tr("Text Scale: ${(settings.textScale * 100).toInt()}%"), style = MaterialTheme.typography.titleSmall, color = p.text)
                         SoftSlider(
                             value = settings.textScale,
                             onValueChange = { v -> onUpdateSettings { it.copy(textScale = v) } },
@@ -454,7 +457,7 @@ private fun SettingsSubpage(
                         onCheckedChange = { v -> onUpdateSettings { it.copy(lowPerformanceMode = v) } }
                     )
                     Spacer(Modifier.height(8.dp))
-                    Text("Animation Speed Multiplier", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Animation Speed Multiplier"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         listOf(0.5f to "0.5x Calm", 1.0f to "1.0x Normal", 1.5f to "1.5x Snappy").forEach { (mult, label) ->
@@ -477,8 +480,8 @@ private fun SettingsSubpage(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Motion Telemetry Preview", style = MaterialTheme.typography.titleSmall, color = p.text)
-                            Text("Standard transition: ${motion.standardDurationMs} ms • Pulse: ${if (motion.pulseEnabled) "Active" else "Stopped"}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text(tr("Motion Telemetry Preview"), style = MaterialTheme.typography.titleSmall, color = p.text)
+                            Text("${tr("Standard transition:")} ${motion.standardDurationMs} ms • ${tr("Pulse:")} ${tr(if (motion.pulseEnabled) "Active" else "Stopped")}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                         Box(
                             modifier = Modifier
@@ -497,13 +500,13 @@ private fun SettingsSubpage(
 
             "Editor" -> item {
                 GlassCard {
-                    Text("Font Size: ${settings.editorFontSizeSp} sp", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Font Size: ${settings.editorFontSizeSp} sp"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     SoftSlider(
                         value = settings.editorFontSizeSp.toFloat(),
                         onValueChange = { v -> onUpdateSettings { it.copy(editorFontSizeSp = v.toInt()) } },
                         valueRange = 10f..22f
                     )
-                    Text("Tab Width: ${settings.editorTabSize} spaces", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Tab Width: ${settings.editorTabSize} spaces"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     SoftSlider(
                         value = settings.editorTabSize.toFloat(),
                         onValueChange = { v -> onUpdateSettings { it.copy(editorTabSize = v.toInt()) } },
@@ -531,7 +534,7 @@ private fun SettingsSubpage(
                         onUpdateSettings { it.copy(editorAutosave = v) }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text("Autosave Delay", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Autosave Delay"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         listOf(0 to "Instant", 3 to "3 sec", 10 to "10 sec").forEach { (sec, label) ->
@@ -561,14 +564,14 @@ private fun SettingsSubpage(
                         onUpdateSettings { it.copy(webViewSafeMode = v) }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("Default Split Ratio: ${(settings.defaultSplitRatio * 100).toInt()}%", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Default Split Ratio: ${(settings.defaultSplitRatio * 100).toInt()}%"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     SoftSlider(
                         value = settings.defaultSplitRatio,
                         onValueChange = { v -> onUpdateSettings { it.copy(defaultSplitRatio = v) } },
                         valueRange = 0.25f..0.75f
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text("Default Viewport", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Default Viewport"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PreviewViewport.entries.forEach { vp ->
@@ -585,11 +588,11 @@ private fun SettingsSubpage(
             "Build/Compiler" -> item {
                 var prefix by remember(settings.outputNamePrefix) { mutableStateOf(settings.outputNamePrefix) }
                 GlassCard {
-                    Text("Default Build Profile", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Default Build Profile"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     Spacer(Modifier.height(6.dp))
                     BuildProfile.entries.forEach { prof ->
                         SoftChip(
-                            label = "${prof.label} — ${prof.description}",
+                            label = "${tr(prof.label)} — ${tr(prof.description)}",
                             selected = settings.defaultBuildProfile == prof,
                             onClick = { onUpdateSettings { it.copy(defaultBuildProfile = prof) } },
                             modifier = Modifier
@@ -598,7 +601,7 @@ private fun SettingsSubpage(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("Max Build Workers: ${settings.maxBuildWorkers}", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Max Build Workers: ${settings.maxBuildWorkers}"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     SoftSlider(
                         value = settings.maxBuildWorkers.toFloat(),
                         onValueChange = { v -> onUpdateSettings { it.copy(maxBuildWorkers = v.toInt()) } },
@@ -614,7 +617,7 @@ private fun SettingsSubpage(
                     OutlinedTextField(
                         value = prefix,
                         onValueChange = { prefix = it },
-                        label = { Text("Default Output Filename Prefix") },
+                        label = { Text(tr("Default Output Filename Prefix")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -629,11 +632,11 @@ private fun SettingsSubpage(
 
             "Toolchain/SDK" -> item {
                 GlassCard {
-                    Text("Active On-Device Tools: ${state.toolchainItems.count { it.isAvailable }}/${state.toolchainItems.size}", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text("${tr("Active On-Device Tools:")} ${state.toolchainItems.count { it.isAvailable }}/${state.toolchainItems.size}", style = MaterialTheme.typography.titleMedium, color = p.text)
                     state.toolchainEnvReport?.let { env ->
                         Spacer(Modifier.height(4.dp))
-                        Text(env.summaryNote, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                        Text("ABIs: ${env.supportedAbis.joinToString(", ")} • Heap Ceiling: ${env.maxHeapMb} MB", style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                        Text(tr(env.summaryNote), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text("${tr("ABIs:")} ${env.supportedAbis.joinToString(", ")} • ${tr("Heap Ceiling:")} ${env.maxHeapMb} MB", style = MaterialTheme.typography.labelSmall, color = p.cyan)
                     }
                     Spacer(Modifier.height(10.dp))
                     StudioPrimaryButton(text = "Open Toolchain Inspector", onClick = onOpenToolchain, modifier = Modifier.fillMaxWidth())
@@ -650,7 +653,7 @@ private fun SettingsSubpage(
                 var token by remember { mutableStateOf("") }
                 GlassCard {
                     Text(
-                        if (settings.hasGitHubToken) "Encrypted GitHub Token Active (AndroidKeyStore)" else "No GitHub Token Stored",
+                        tr(if (settings.hasGitHubToken) "Encrypted GitHub Token Active (AndroidKeyStore)" else "No GitHub Token Stored"),
                         style = MaterialTheme.typography.titleSmall,
                         color = if (settings.hasGitHubToken) p.success else p.warning
                     )
@@ -668,7 +671,7 @@ private fun SettingsSubpage(
                         onCheckedChange = { v -> onUpdateSettings { it.copy(autoBuildOnPush = v) } }
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text("Pull Strategy", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Pull Strategy"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         listOf("merge" to "Merge Sync", "ff-only" to "Fast-Forward Only").forEach { (key, label) ->
@@ -681,22 +684,22 @@ private fun SettingsSubpage(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(value = authorName, onValueChange = { authorName = it }, label = { Text("Git Author Name") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = authorName, onValueChange = { authorName = it }, label = { Text(tr("Git Author Name")) }, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(value = authorEmail, onValueChange = { authorEmail = it }, label = { Text("Git Author Email") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = authorEmail, onValueChange = { authorEmail = it }, label = { Text(tr("Git Author Email")) }, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = owner, onValueChange = { owner = it }, label = { Text("GitHub Owner / Org") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = owner, onValueChange = { owner = it }, label = { Text(tr("GitHub Owner / Org")) }, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(value = repo, onValueChange = { repo = it }, label = { Text("Repository Name") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = repo, onValueChange = { repo = it }, label = { Text(tr("Repository Name")) }, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(value = branch, onValueChange = { branch = it }, label = { Text("Default Branch") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = branch, onValueChange = { branch = it }, label = { Text(tr("Default Branch")) }, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(value = clientId, onValueChange = { clientId = it }, label = { Text("OAuth App Client ID (Device Flow)") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = clientId, onValueChange = { clientId = it }, label = { Text(tr("OAuth App Client ID (Device Flow)")) }, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(6.dp))
                     OutlinedTextField(
                         value = token,
                         onValueChange = { token = it },
-                        label = { Text(if (settings.hasGitHubToken) "Replace PAT (Encrypted Vault)" else "Personal Access Token (Encrypted Vault)") },
+                        label = { Text(tr(if (settings.hasGitHubToken) "Replace PAT (Encrypted Vault)" else "Personal Access Token (Encrypted Vault)")) },
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -723,7 +726,7 @@ private fun SettingsSubpage(
 
             "APK/Signing" -> item {
                 GlassCard {
-                    Text("Stored Signing Keys: ${state.signingKeys.size}", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text("${tr("Stored Signing Keys:")} ${state.signingKeys.size}", style = MaterialTheme.typography.titleMedium, color = p.text)
                     Spacer(Modifier.height(6.dp))
                     SettingSwitchRow(
                         title = "Confirm Before System Installer Handoff",
@@ -760,7 +763,7 @@ private fun SettingsSubpage(
                     onRefreshPermissions()
                 }
                 GlassCard {
-                    Text("Device & Play-Safe Permissions", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text(tr("Device & Play-Safe Permissions"), style = MaterialTheme.typography.titleMedium, color = p.text)
                     Spacer(Modifier.height(10.dp))
 
                     // 1. Notifications runtime permission (Android 13+)
@@ -772,8 +775,8 @@ private fun SettingsSubpage(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("POST_NOTIFICATIONS", style = MaterialTheme.typography.labelLarge, color = p.cyan)
                             Text(
-                                if (notifGranted) "Granted — alerts enabled for builds, downloads & CI"
-                                else "Needed on Android 13+ for build & download status alerts",
+                                tr(if (notifGranted) "Granted — alerts enabled for builds, downloads & CI"
+                                else "Needed on Android 13+ for build & download status alerts"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
@@ -797,10 +800,10 @@ private fun SettingsSubpage(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Device Folder Access (SAF)", style = MaterialTheme.typography.labelLarge, color = p.cyan)
+                            Text(tr("Device Folder Access (SAF)"), style = MaterialTheme.typography.labelLarge, color = p.cyan)
                             Text(
-                                if (persistedFolders.isEmpty()) "Grant persistent read/write access to Downloads or Projects folder"
-                                else "${persistedFolders.size} folder(s) granted • Active: ${state.activeDownloadFolderLabel ?: "Device Folder"}",
+                                if (persistedFolders.isEmpty()) tr("Grant persistent read/write access to Downloads or Projects folder")
+                                else "${persistedFolders.size} ${tr("folder(s) granted")} • ${tr("Active")}: ${state.activeDownloadFolderLabel ?: tr("Device Folder")}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
@@ -828,7 +831,7 @@ private fun SettingsSubpage(
                             TextButton(
                                 onClick = { onRevokeFolderUri(folderUriStr) }
                             ) {
-                                Text("Revoke", color = p.warning)
+                                Text(tr("Revoke"), color = p.warning)
                             }
                         }
                     }
@@ -841,10 +844,10 @@ private fun SettingsSubpage(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Install Built APKs", style = MaterialTheme.typography.labelLarge, color = p.cyan)
+                            Text(tr("Install Built APKs"), style = MaterialTheme.typography.labelLarge, color = p.cyan)
                             Text(
-                                if (installGranted) "Granted — built APKs install directly via system PackageInstaller"
-                                else "Allow 'Install unknown apps' in Android Settings to install built APKs",
+                                tr(if (installGranted) "Granted — built APKs install directly via system PackageInstaller"
+                                else "Allow 'Install unknown apps' in Android Settings to install built APKs"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
@@ -879,19 +882,19 @@ private fun SettingsSubpage(
                     Spacer(Modifier.height(10.dp))
                     state.declaredPermissions.forEach { perm ->
                         if (!perm.contains("POST_NOTIFICATIONS") && !perm.contains("REQUEST_INSTALL_PACKAGES")) {
-                            val rationale = when {
+                            val rationale = tr(when {
                                 perm.contains("INTERNET") -> "GitHub OAuth / REST API & CI artifact downloads"
                                 perm.contains("ACCESS_NETWORK_STATE") -> "Offline vs online diagnostics"
                                 perm.contains("FOREGROUND_SERVICE") -> "Active local build pipeline notifications"
                                 else -> "Required Android system capability"
-                            }
+                            })
                             Text("• $perm", style = MaterialTheme.typography.labelMedium, color = p.cyan)
                             Text("  $rationale", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Scoped Storage & Photo Picker compliant: zero broad storage or MANAGE_EXTERNAL_STORAGE permissions.",
+                        tr("Scoped Storage & Photo Picker compliant: zero broad storage or MANAGE_EXTERNAL_STORAGE permissions."),
                         style = MaterialTheme.typography.bodySmall,
                         color = p.textSecondary
                     )
@@ -916,7 +919,7 @@ private fun SettingsSubpage(
             "Privacy/Security" -> item {
                 GlassCard {
                     Text(
-                        if (settings.pinLockEnabled) "App Lock PIN: Enabled (${settings.autoLockSeconds}s)" else "App Lock PIN: Disabled",
+                        tr(if (settings.pinLockEnabled) "App Lock PIN: Enabled (${settings.autoLockSeconds}s)" else "App Lock PIN: Disabled"),
                         style = MaterialTheme.typography.titleSmall,
                         color = if (settings.pinLockEnabled) p.success else p.textSecondary
                     )
@@ -938,13 +941,13 @@ private fun SettingsSubpage(
             "Storage" -> item {
                 val sb = state.storageBreakdown
                 GlassCard {
-                    Text("Total Studio Storage: ${formatBytes(state.storageUsageBytes)}", style = MaterialTheme.typography.titleMedium, color = p.cyan)
-                    Text("${state.projects.size} projects • ${state.backups.size} snapshots • ${state.buildHistory.size} build logs", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text("${tr("Total Studio Storage:")} ${formatBytes(state.storageUsageBytes)}", style = MaterialTheme.typography.titleMedium, color = p.cyan)
+                    Text("${tr("${state.projects.size} project(s)")} • ${tr("${state.backups.size} snapshots")} • ${state.buildHistory.size} ${tr("Builds")}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     if (sb != null) {
                         Spacer(Modifier.height(8.dp))
-                        Text("Projects: ${formatBytes(sb.projectsBytes)} • Builds: ${formatBytes(sb.buildsBytes)}", style = MaterialTheme.typography.bodySmall, color = p.text)
-                        Text("Backups: ${formatBytes(sb.backupsBytes)} • DB Backups: ${formatBytes(sb.dbBackupsBytes)}", style = MaterialTheme.typography.bodySmall, color = p.text)
-                        Text("Cleanable Temp Cache (APK cache + extracted): ${formatBytes(sb.cleanableCacheBytes)}", style = MaterialTheme.typography.bodySmall, color = p.warning)
+                        Text("${tr("Projects:")} ${formatBytes(sb.projectsBytes)} • ${tr("Builds:")} ${formatBytes(sb.buildsBytes)}", style = MaterialTheme.typography.bodySmall, color = p.text)
+                        Text("${tr("Backups:")} ${formatBytes(sb.backupsBytes)} • ${tr("DB Backups:")} ${formatBytes(sb.dbBackupsBytes)}", style = MaterialTheme.typography.bodySmall, color = p.text)
+                        Text("${tr("Cleanable Temp Cache:")} ${formatBytes(sb.cleanableCacheBytes)}", style = MaterialTheme.typography.bodySmall, color = p.warning)
                     }
                     state.envHealth?.let { env ->
                         if (env.usableStorageBytes < 250L * 1024L * 1024L) {
@@ -977,8 +980,8 @@ private fun SettingsSubpage(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("System Notification Permission", style = MaterialTheme.typography.titleSmall, color = p.text)
-                                Text(if (notifGranted) "Granted for build, CI & security alerts" else "Not granted — tap Allow to enable tray alerts", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                                Text(tr("System Notification Permission"), style = MaterialTheme.typography.titleSmall, color = p.text)
+                                Text(tr(if (notifGranted) "Granted for build, CI & security alerts" else "Not granted — tap Allow to enable tray alerts"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                             }
                             if (!notifGranted) {
                                 StudioPrimaryButton(text = "Allow", onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) })
@@ -1008,7 +1011,7 @@ private fun SettingsSubpage(
 
             "Accessibility" -> item {
                 GlassCard {
-                    StatusPill("Active Text Scale ${(settings.textScale * 100).toInt()}% • Min Target 48dp", p.cyan)
+                    StatusPill("${tr("Active Text Scale ${(settings.textScale * 100).toInt()}%")} • ${tr("Min Target 48dp")}", p.cyan)
                     Spacer(Modifier.height(8.dp))
                     SettingSwitchRow("High-Contrast Borders", "Strengthen primary/glass outlines across cards & chips", settings.highContrastBorders) { v ->
                         onUpdateSettings { it.copy(highContrastBorders = v) }
@@ -1020,7 +1023,7 @@ private fun SettingsSubpage(
                         onUpdateSettings { it.copy(reduceMotion = v) }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text("Text Scale: ${(settings.textScale * 100).toInt()}%", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Text Scale: ${(settings.textScale * 100).toInt()}%"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     SoftSlider(
                         value = settings.textScale,
                         onValueChange = { v -> onUpdateSettings { it.copy(textScale = v) } },
@@ -1032,7 +1035,7 @@ private fun SettingsSubpage(
             "Language" -> item {
                 val audit = remember { LocalizationEngine.auditCompleteness() }
                 GlassCard {
-                    Text("Interface Language", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Interface Language"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         StudioLanguage.entries.forEach { lang ->
@@ -1101,8 +1104,8 @@ private fun SettingsSubpage(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text("Developer: TK OFFICIAL", style = MaterialTheme.typography.bodyMedium, color = p.text)
-                    Text("Offline Android IDE, APK Tool & Git/CI Studio.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("Developer: TK OFFICIAL"), style = MaterialTheme.typography.bodyMedium, color = p.text)
+                    Text(tr("Offline Android IDE, APK Tool & Git/CI Studio."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     Spacer(Modifier.height(10.dp))
                     StudioSecondaryButton(
                         text = "tkofficial68@gmail.com",
@@ -1127,7 +1130,7 @@ private fun SettingsSubpage(
                     )
                     Spacer(Modifier.height(8.dp))
                     StudioSecondaryButton(
-                        text = "${str.tutorials} (266 Labs)",
+                        text = "${str.tutorials} (${tr("266 Guided Labs")})",
                         icon = Icons.AutoMirrored.Rounded.MenuBook,
                         onClick = onOpenTutorials,
                         modifier = Modifier.fillMaxWidth()
@@ -1145,7 +1148,7 @@ private fun SettingsSubpage(
                     "profile" to str.navProfile
                 )
                 GlassCard {
-                    Text("Startup Tab", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Startup Tab"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
@@ -1169,7 +1172,7 @@ private fun SettingsSubpage(
                         onUpdateSettings { it.copy(confirmOnExit = v) }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text("Recent Projects on Home: ${settings.recentProjectsLimit}", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Recent Projects on Home: ${settings.recentProjectsLimit}"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     SoftSlider(
                         value = settings.recentProjectsLimit.toFloat(),
                         onValueChange = { v -> onUpdateSettings { it.copy(recentProjectsLimit = v.toInt()) } },
@@ -1215,7 +1218,7 @@ private fun SettingsSubpage(
             }
         ) {
             Text(
-                "Restores Cyber Blue dark theme, default glass opacity, and standard text scaling.",
+                tr("Restores Cyber Blue dark theme, default glass opacity, and standard text scaling."),
                 style = MaterialTheme.typography.bodyMedium,
                 color = p.textSecondary
             )
@@ -1234,7 +1237,7 @@ private fun SettingsSubpage(
             }
         ) {
             Text(
-                "Resets UI, editor, preview, build, and notification preferences to defaults. Your encrypted GitHub token, App Lock PIN, projects, and tutorial progress are preserved.",
+                tr("Resets UI, editor, preview, build, and notification preferences to defaults. Your encrypted GitHub token, App Lock PIN, projects, and tutorial progress are preserved."),
                 style = MaterialTheme.typography.bodyMedium,
                 color = p.textSecondary
             )
@@ -1255,9 +1258,9 @@ private fun SettingsSubpage(
         ) {
             Text(
                 text = if (sb != null) {
-                    "APK Inspector cache: ${formatBytes(sb.apkCacheBytes)}\nExtracted inspect artifacts: ${formatBytes(sb.extractedBytes)}\nTotal cleanable: ${formatBytes(sb.cleanableCacheBytes)}\n\nWorkspace projects, build outputs, snapshots, and signing keys will NOT be touched."
+                    "${tr("APK Inspector cache:")} ${formatBytes(sb.apkCacheBytes)}\n${tr("Extracted inspect artifacts:")} ${formatBytes(sb.extractedBytes)}\n${tr("Total cleanable:")} ${formatBytes(sb.cleanableCacheBytes)}\n\n${tr("Workspace projects, build outputs, snapshots, and signing keys will NOT be touched.")}"
                 } else {
-                    "Removes temporary APK inspection and extraction cache only. Projects, snapshots, and signing keys stay untouched."
+                    tr("Removes temporary APK inspection and extraction cache only. Projects, snapshots, and signing keys stay untouched.")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
@@ -1282,8 +1285,8 @@ private fun SettingSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = p.text)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+            Text(tr(title), style = MaterialTheme.typography.titleSmall, color = p.text)
+            Text(tr(subtitle), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
         }
         SoftSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }

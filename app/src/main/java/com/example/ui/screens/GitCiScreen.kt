@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.WorkflowBuilderEngine
+import com.example.data.tr
 import com.example.model.AppSettingsState
 import com.example.model.CiArtifactInfo
 import com.example.model.DownloadedArtifactRecord
@@ -153,10 +154,10 @@ fun GitCiScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack)
+                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Back"), onClick = onBack)
                 Column {
-                    Text("Git, Workflows & CI/CD", style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text("Branches • Staging • Actions • Artifacts • Releases", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("Git, Workflows & CI/CD"), style = MaterialTheme.typography.headlineSmall, color = p.text)
+                    Text(tr("Branches • Staging • Actions • Artifacts • Releases"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
             }
         }
@@ -266,7 +267,7 @@ fun GitCiScreen(
                 showCreateBranchDialog = false
             }
         ) {
-            OutlinedTextField(value = newBranch, onValueChange = { newBranch = it }, label = { Text("Branch Name") }, placeholder = { Text("feature/ui-polish") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = newBranch, onValueChange = { newBranch = it }, label = { Text(tr("Branch Name")) }, placeholder = { Text("feature/ui-polish") }, modifier = Modifier.fillMaxWidth())
         }
     }
 
@@ -281,7 +282,7 @@ fun GitCiScreen(
                     pendingDiscardSwitchBranch = null
                 }
             ) {
-                Text("Switching to '$target' will discard uncommitted workspace changes unless you Stash or Commit first.", color = p.warning)
+                Text(tr("Switching to '$target' will discard uncommitted workspace changes unless you Stash or Commit first."), color = p.warning)
             }
         }
     }
@@ -296,7 +297,7 @@ fun GitCiScreen(
                 showResetConfirm = false
             }
         ) {
-            Text("This destructive action discards all staged and unstaged edits back to the last commit on '${state.localGitStatus.currentBranch}'.", color = p.error)
+            Text(tr("This destructive action discards all staged and unstaged edits back to the last commit on '${state.localGitStatus.currentBranch}'."), color = p.error)
         }
     }
 
@@ -308,9 +309,9 @@ fun GitCiScreen(
                 confirmText = if (preview.isClean) "Apply Merge" else "Apply with Conflicts",
                 onConfirm = { onApplyMerge(activeProj, preview.sourceBranch) }
             ) {
-                Text("Clean files (${preview.cleanFiles.size}): ${preview.cleanFiles.take(5).joinToString(", ").ifEmpty { "none" }}", style = MaterialTheme.typography.bodySmall, color = p.success)
+                Text(tr("Clean files (${preview.cleanFiles.size}): ${preview.cleanFiles.take(5).joinToString(", ").ifEmpty { "none" }}"), style = MaterialTheme.typography.bodySmall, color = p.success)
                 Spacer(Modifier.height(6.dp))
-                Text("Conflicting files (${preview.conflictingFiles.size}): ${preview.conflictingFiles.joinToString(", ") { it.relativePath }.ifEmpty { "none" }}", style = MaterialTheme.typography.bodySmall, color = if (preview.isClean) p.textSecondary else p.error)
+                Text(tr("Conflicting files (${preview.conflictingFiles.size}): ${preview.conflictingFiles.joinToString(", ") { it.relativePath }.ifEmpty { "none" }}"), style = MaterialTheme.typography.bodySmall, color = if (preview.isClean) p.textSecondary else p.error)
             }
         }
     }
@@ -326,10 +327,10 @@ fun GitCiScreen(
                     conflictTarget = null
                 }
             ) {
-                Text("OURS:", style = MaterialTheme.typography.labelLarge, color = p.cyan)
+                Text(tr("OURS:"), style = MaterialTheme.typography.labelLarge, color = p.cyan)
                 Text(c.oursContent.take(260), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.text)
                 Spacer(Modifier.height(8.dp))
-                Text("THEIRS:", style = MaterialTheme.typography.labelLarge, color = p.warning)
+                Text(tr("THEIRS:"), style = MaterialTheme.typography.labelLarge, color = p.warning)
                 Text(c.theirsContent.take(260), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.text)
                 Spacer(Modifier.height(8.dp))
                 StudioSecondaryButton(
@@ -353,8 +354,10 @@ fun GitCiScreen(
                 onConfirm = { onSaveWorkflowYaml(activeProj, prev.fileName, prev.proposedYaml) }
             ) {
                 Text(
-                    if (prev.existedBefore) "Overwriting .github/workflows/${prev.fileName} (backup saved as ${prev.backupFileName})"
-                    else "Creating .github/workflows/${prev.fileName}",
+                    tr(
+                        if (prev.existedBefore) "Overwriting .github/workflows/${prev.fileName} (backup saved as ${prev.backupFileName})"
+                        else "Creating .github/workflows/${prev.fileName}"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = p.cyan
                 )
@@ -377,12 +380,12 @@ fun GitCiScreen(
                 showCreateRepoDialog = false
             }
         ) {
-            OutlinedTextField(value = rName, onValueChange = { rName = it }, label = { Text("Repository Name") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = rName, onValueChange = { rName = it }, label = { Text(tr("Repository Name")) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(value = rDesc, onValueChange = { rDesc = it }, label = { Text("Description") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = rDesc, onValueChange = { rDesc = it }, label = { Text(tr("Description")) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Private Repository", color = p.text)
+                Text(tr("Private Repository"), color = p.text)
                 SoftSwitch(checked = rPriv, onCheckedChange = { rPriv = it })
             }
         }
@@ -404,19 +407,19 @@ fun GitCiScreen(
                 showReleaseDialog = false
             }
         ) {
-            OutlinedTextField(value = tag, onValueChange = { tag = it }, label = { Text("Tag Name") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = tag, onValueChange = { tag = it }, label = { Text(tr("Tag Name")) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(value = releaseTitle, onValueChange = { releaseTitle = it }, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = releaseTitle, onValueChange = { releaseTitle = it }, label = { Text(tr("Title")) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(value = changelog, onValueChange = { changelog = it }, label = { Text("Changelog") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = changelog, onValueChange = { changelog = it }, label = { Text(tr("Changelog")) }, minLines = 3, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Save as Draft (Recommended)", style = MaterialTheme.typography.bodyMedium, color = p.text)
+                Text(tr("Save as Draft (Recommended)"), style = MaterialTheme.typography.bodyMedium, color = p.text)
                 SoftSwitch(checked = isDraft, onCheckedChange = { isDraft = it })
             }
             if (attachableApk != null) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Upload ${File(attachableApk).name}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                    Text(tr("Upload ${File(attachableApk).name}"), style = MaterialTheme.typography.bodySmall, color = p.cyan)
                     SoftSwitch(checked = attachApk, onCheckedChange = { attachApk = it })
                 }
             }

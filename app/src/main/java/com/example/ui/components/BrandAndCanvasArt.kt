@@ -230,12 +230,23 @@ fun TutorialDiagramCanvas(
         val w = this.size.width
         val h = this.size.height
         val nodeW = w * 0.24f
-        val nodeH = h * 0.36f
+        val nodeH = h * 0.38f
         val yMid = h * 0.5f - nodeH / 2f
 
-        fun drawNode(x: Float, y: Float, accent: Color) {
+        // Subtle technical blueprint grid lines
+        val gridStepX = w / 8f
+        val gridStepY = h / 4f
+        val gridCol = p.border.copy(alpha = 0.25f)
+        for (gx in 1..7) {
+            drawLine(gridCol, Offset(gridStepX * gx, 0f), Offset(gridStepX * gx, h), strokeWidth = 1f)
+        }
+        for (gy in 1..3) {
+            drawLine(gridCol, Offset(0f, gridStepY * gy), Offset(w, gridStepY * gy), strokeWidth = 1f)
+        }
+
+        fun drawNode(x: Float, y: Float, accent: Color, bars: Int = 2) {
             drawRoundRect(
-                color = accent.copy(alpha = 0.18f),
+                color = accent.copy(alpha = 0.16f),
                 topLeft = Offset(x, y),
                 size = Size(nodeW, nodeH),
                 cornerRadius = CornerRadius(14f, 14f)
@@ -245,86 +256,200 @@ fun TutorialDiagramCanvas(
                 topLeft = Offset(x, y),
                 size = Size(nodeW, nodeH),
                 cornerRadius = CornerRadius(14f, 14f),
-                style = Stroke(width = 2.5f)
+                style = Stroke(width = 2.4f)
             )
-            drawCircle(accent, radius = 5f, center = Offset(x + 14f, y + 14f))
+            drawCircle(accent, radius = 4.5f, center = Offset(x + 12f, y + 12f))
+            for (b in 0 until bars) {
+                val ly = y + nodeH * (0.48f + b * 0.24f)
+                drawLine(
+                    accent.copy(alpha = 0.78f),
+                    Offset(x + 12f, ly),
+                    Offset(x + nodeW - 14f - b * 10f, ly),
+                    strokeWidth = 2.6f,
+                    cap = StrokeCap.Round
+                )
+            }
         }
 
         fun drawArrow(x1: Float, x2: Float, y: Float, color: Color) {
-            drawLine(color, Offset(x1, y), Offset(x2, y), strokeWidth = 3f, cap = StrokeCap.Round)
-            drawLine(color, Offset(x2 - 10f, y - 7f), Offset(x2, y), strokeWidth = 3f, cap = StrokeCap.Round)
-            drawLine(color, Offset(x2 - 10f, y + 7f), Offset(x2, y), strokeWidth = 3f, cap = StrokeCap.Round)
+            drawLine(color, Offset(x1, y), Offset(x2, y), strokeWidth = 2.8f, cap = StrokeCap.Round)
+            val dir = if (x2 >= x1) 1f else -1f
+            drawLine(color, Offset(x2 - 8f * dir, y - 6f), Offset(x2, y), strokeWidth = 2.8f, cap = StrokeCap.Round)
+            drawLine(color, Offset(x2 - 8f * dir, y + 6f), Offset(x2, y), strokeWidth = 2.8f, cap = StrokeCap.Round)
         }
 
         when (diagramType) {
             TutorialDiagramType.WORKSPACE_FLOW -> {
-                drawNode(w * 0.06f, yMid, p.primary)
+                drawNode(w * 0.06f, yMid, p.primary, bars = 2)
                 drawArrow(w * 0.31f, w * 0.37f, h * 0.5f, p.cyan)
-                drawNode(w * 0.38f, yMid, p.cyan)
+                drawNode(w * 0.38f, yMid, p.cyan, bars = 2)
                 drawArrow(w * 0.63f, w * 0.69f, h * 0.5f, p.success)
-                drawNode(w * 0.70f, yMid, p.success)
+                drawNode(w * 0.70f, yMid, p.success, bars = 1)
+                drawCircle(p.success, radius = 5f, center = Offset(w * 0.89f, yMid + nodeH * 0.28f))
             }
             TutorialDiagramType.LIVE_CODING_SPLIT -> {
-                // Split editor | preview pane diagram
+                // Code Editor pane with + File tab pill
                 drawRoundRect(
-                    color = p.primary.copy(alpha = 0.16f),
-                    topLeft = Offset(w * 0.08f, h * 0.16f),
-                    size = Size(w * 0.38f, h * 0.68f),
+                    color = p.primary.copy(alpha = 0.14f),
+                    topLeft = Offset(w * 0.06f, h * 0.14f),
+                    size = Size(w * 0.38f, h * 0.72f),
                     cornerRadius = CornerRadius(14f, 14f)
                 )
                 drawRoundRect(
                     color = p.primary,
-                    topLeft = Offset(w * 0.08f, h * 0.16f),
-                    size = Size(w * 0.38f, h * 0.68f),
+                    topLeft = Offset(w * 0.06f, h * 0.14f),
+                    size = Size(w * 0.38f, h * 0.72f),
                     cornerRadius = CornerRadius(14f, 14f),
-                    style = Stroke(2.5f)
+                    style = Stroke(2.4f)
                 )
-                for (i in 0..3) {
-                    drawLine(p.cyan, Offset(w * 0.13f, h * (0.28f + i * 0.13f)), Offset(w * (0.34f - i * 0.03f), h * (0.28f + i * 0.13f)), 3f, StrokeCap.Round)
-                }
-                drawArrow(w * 0.47f, w * 0.53f, h * 0.5f, p.cyan)
                 drawRoundRect(
-                    color = p.success.copy(alpha = 0.14f),
-                    topLeft = Offset(w * 0.54f, h * 0.16f),
-                    size = Size(w * 0.38f, h * 0.68f),
+                    color = p.cyan.copy(alpha = 0.32f),
+                    topLeft = Offset(w * 0.10f, h * 0.20f),
+                    size = Size(w * 0.14f, h * 0.12f),
+                    cornerRadius = CornerRadius(6f, 6f)
+                )
+                for (i in 0..2) {
+                    val ly = h * (0.42f + i * 0.14f)
+                    drawLine(p.cyan, Offset(w * 0.11f, ly), Offset(w * (0.35f - i * 0.04f), ly), 2.8f, StrokeCap.Round)
+                }
+                // Bidirectional edit sync arrows (<->)
+                drawArrow(w * 0.45f, w * 0.54f, h * 0.42f, p.cyan)
+                drawArrow(w * 0.54f, w * 0.45f, h * 0.58f, p.success)
+                // Live Preview pane with UI widget card & button
+                drawRoundRect(
+                    color = p.success.copy(alpha = 0.12f),
+                    topLeft = Offset(w * 0.56f, h * 0.14f),
+                    size = Size(w * 0.38f, h * 0.72f),
                     cornerRadius = CornerRadius(14f, 14f)
                 )
                 drawRoundRect(
                     color = p.success,
-                    topLeft = Offset(w * 0.54f, h * 0.16f),
-                    size = Size(w * 0.38f, h * 0.68f),
+                    topLeft = Offset(w * 0.56f, h * 0.14f),
+                    size = Size(w * 0.38f, h * 0.72f),
                     cornerRadius = CornerRadius(14f, 14f),
-                    style = Stroke(2.5f)
+                    style = Stroke(2.4f)
                 )
-                drawCircle(p.success, radius = h * 0.14f, center = Offset(w * 0.73f, h * 0.5f), style = Stroke(3f))
+                drawRoundRect(
+                    color = p.success.copy(alpha = 0.28f),
+                    topLeft = Offset(w * 0.61f, h * 0.25f),
+                    size = Size(w * 0.28f, h * 0.22f),
+                    cornerRadius = CornerRadius(8f, 8f)
+                )
+                drawRoundRect(
+                    color = p.primary.copy(alpha = 0.8f),
+                    topLeft = Offset(w * 0.64f, h * 0.55f),
+                    size = Size(w * 0.22f, h * 0.18f),
+                    cornerRadius = CornerRadius(8f, 8f)
+                )
             }
             TutorialDiagramType.APK_ANATOMY -> {
-                val boxW = w * 0.76f
-                val left = w * 0.12f
+                val boxW = w * 0.56f
+                val left = w * 0.08f
                 listOf(p.primary, p.cyan, p.violet).forEachIndexed { idx, col ->
                     val top = h * (0.14f + idx * 0.26f)
                     drawRoundRect(col.copy(alpha = 0.18f), Offset(left, top), Size(boxW, h * 0.18f), CornerRadius(10f, 10f))
-                    drawRoundRect(col, Offset(left, top), Size(boxW, h * 0.18f), CornerRadius(10f, 10f), style = Stroke(2f))
+                    drawRoundRect(col, Offset(left, top), Size(boxW, h * 0.18f), CornerRadius(10f, 10f), style = Stroke(2.2f))
+                    drawLine(col, Offset(left + boxW, top + h * 0.09f), Offset(w * 0.72f, h * 0.5f), strokeWidth = 2f)
                 }
+                // Output APK / AAB sealed package badge
+                drawRoundRect(p.success.copy(alpha = 0.18f), Offset(w * 0.72f, yMid), Size(w * 0.20f, nodeH), CornerRadius(14f, 14f))
+                drawRoundRect(p.success, Offset(w * 0.72f, yMid), Size(w * 0.20f, nodeH), CornerRadius(14f, 14f), style = Stroke(2.5f))
+                drawCircle(p.success, radius = 6f, center = Offset(w * 0.82f, h * 0.5f))
             }
             TutorialDiagramType.SIGNING_VAULT -> {
-                drawCircle(p.warning.copy(alpha = 0.2f), radius = h * 0.34f, center = Offset(w * 0.34f, h * 0.5f))
-                drawCircle(p.warning, radius = h * 0.34f, center = Offset(w * 0.34f, h * 0.5f), style = Stroke(3f))
-                drawArrow(w * 0.49f, w * 0.60f, h * 0.5f, p.success)
-                drawNode(w * 0.62f, yMid, p.success)
+                drawCircle(p.warning.copy(alpha = 0.18f), radius = h * 0.34f, center = Offset(w * 0.26f, h * 0.5f))
+                drawCircle(p.warning, radius = h * 0.34f, center = Offset(w * 0.26f, h * 0.5f), style = Stroke(2.6f))
+                drawCircle(p.warning, radius = h * 0.10f, center = Offset(w * 0.24f, h * 0.44f), style = Stroke(2.4f))
+                drawLine(p.warning, Offset(w * 0.26f, h * 0.54f), Offset(w * 0.26f, h * 0.68f), 2.8f, StrokeCap.Round)
+                drawArrow(w * 0.41f, w * 0.58f, h * 0.5f, p.success)
+                drawNode(w * 0.60f, yMid, p.success, bars = 2)
             }
             TutorialDiagramType.GITHUB_CI_PIPELINE -> {
-                drawNode(w * 0.06f, yMid, p.violet)
+                drawNode(w * 0.06f, yMid, p.violet, bars = 2)
                 drawArrow(w * 0.31f, w * 0.37f, h * 0.5f, p.primary)
-                drawNode(w * 0.38f, yMid, p.primary)
+                drawNode(w * 0.38f, yMid, p.primary, bars = 2)
                 drawArrow(w * 0.63f, w * 0.69f, h * 0.5f, p.cyan)
-                drawNode(w * 0.70f, yMid, p.cyan)
+                drawNode(w * 0.70f, yMid, p.cyan, bars = 2)
+                drawCircle(p.violet, radius = 5.5f, center = Offset(w * 0.18f, yMid - 8f))
+                drawCircle(p.success, radius = 5.5f, center = Offset(w * 0.82f, yMid - 8f))
             }
             TutorialDiagramType.BACKUP_ROLLBACK -> {
-                drawNode(w * 0.10f, yMid, p.cyan)
-                drawArrow(w * 0.36f, w * 0.62f, h * 0.36f, p.success)
-                drawArrow(w * 0.62f, w * 0.36f, h * 0.64f, p.warning)
-                drawNode(w * 0.66f, yMid, p.violet)
+                drawNode(w * 0.08f, yMid, p.cyan, bars = 2)
+                drawArrow(w * 0.34f, w * 0.62f, h * 0.35f, p.success)
+                drawArrow(w * 0.62f, w * 0.34f, h * 0.65f, p.warning)
+                drawNode(w * 0.66f, yMid, p.violet, bars = 2)
+            }
+        }
+    }
+}
+
+/**
+ * Compact per-step code-drawn icon for TutorialStepCard checklists.
+ */
+@Composable
+fun TutorialStepSymbolCanvas(
+    stepIndex: Int,
+    diagramType: TutorialDiagramType,
+    size: Dp = 26.dp,
+    modifier: Modifier = Modifier
+) {
+    val p = StudioTheme.palette
+    val accent = when {
+        stepIndex == 0 -> p.cyan
+        stepIndex >= 2 -> p.success
+        diagramType == TutorialDiagramType.SIGNING_VAULT -> p.warning
+        diagramType == TutorialDiagramType.GITHUB_CI_PIPELINE -> p.violet
+        else -> p.primary
+    }
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.09f
+        drawRoundRect(
+            color = accent.copy(alpha = 0.14f),
+            topLeft = Offset.Zero,
+            size = Size(w, h),
+            cornerRadius = CornerRadius(w * 0.28f, w * 0.28f)
+        )
+        drawRoundRect(
+            color = accent.copy(alpha = 0.55f),
+            topLeft = Offset.Zero,
+            size = Size(w, h),
+            cornerRadius = CornerRadius(w * 0.28f, w * 0.28f),
+            style = Stroke(width = 1.6f)
+        )
+        when {
+            stepIndex == 0 -> {
+                // Launch play / open triangle
+                val tri = Path().apply {
+                    moveTo(w * 0.36f, h * 0.28f)
+                    lineTo(w * 0.72f, h * 0.50f)
+                    lineTo(w * 0.36f, h * 0.72f)
+                    close()
+                }
+                drawPath(tri, color = accent)
+            }
+            stepIndex >= 2 -> {
+                // Verified checkmark
+                drawLine(accent, Offset(w * 0.28f, h * 0.52f), Offset(w * 0.44f, h * 0.68f), stroke, StrokeCap.Round)
+                drawLine(accent, Offset(w * 0.44f, h * 0.68f), Offset(w * 0.74f, h * 0.34f), stroke, StrokeCap.Round)
+            }
+            diagramType == TutorialDiagramType.LIVE_CODING_SPLIT -> {
+                // Code angle brackets < >
+                drawLine(accent, Offset(w * 0.42f, h * 0.32f), Offset(w * 0.24f, h * 0.50f), stroke, StrokeCap.Round)
+                drawLine(accent, Offset(w * 0.24f, h * 0.50f), Offset(w * 0.42f, h * 0.68f), stroke, StrokeCap.Round)
+                drawLine(accent, Offset(w * 0.58f, h * 0.32f), Offset(w * 0.76f, h * 0.50f), stroke, StrokeCap.Round)
+                drawLine(accent, Offset(w * 0.76f, h * 0.50f), Offset(w * 0.58f, h * 0.68f), stroke, StrokeCap.Round)
+            }
+            diagramType == TutorialDiagramType.SIGNING_VAULT -> {
+                drawCircle(accent, radius = w * 0.14f, center = Offset(w * 0.38f, h * 0.44f), style = Stroke(stroke))
+                drawLine(accent, Offset(w * 0.50f, h * 0.48f), Offset(w * 0.74f, h * 0.68f), stroke, StrokeCap.Round)
+            }
+            else -> {
+                // Stacked execution bars
+                drawLine(accent, Offset(w * 0.26f, h * 0.35f), Offset(w * 0.74f, h * 0.35f), stroke, StrokeCap.Round)
+                drawLine(accent, Offset(w * 0.26f, h * 0.52f), Offset(w * 0.66f, h * 0.52f), stroke, StrokeCap.Round)
+                drawLine(accent, Offset(w * 0.26f, h * 0.69f), Offset(w * 0.54f, h * 0.69f), stroke, StrokeCap.Round)
             }
         }
     }

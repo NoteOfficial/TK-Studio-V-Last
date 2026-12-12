@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.AssetStudioEngine
 import com.example.data.TechnicalLtrText
+import com.example.data.tr
 import com.example.model.ProjectMetadata
 import com.example.model.ResourceAuditItem
 import com.example.ui.components.EmptyStateView
@@ -99,10 +100,10 @@ fun AssetStudioScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack)
+                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Back"), onClick = onBack)
                 Column {
-                    Text("Asset & Resource Studio", style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text("Photo Picker • Resize/Convert • Coded Icon • Duplicate/Unused Audit", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("Asset & Resource Studio"), style = MaterialTheme.typography.headlineSmall, color = p.text)
+                    Text(tr("Photo Picker • Resize/Convert • Coded Icon • Duplicate/Unused Audit"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
             }
         }
@@ -136,21 +137,21 @@ fun AssetStudioScreen(
 
         item {
             GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(16.dp)) {
-                Text("User Image Converter & Resizer", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("User Image Converter & Resizer"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = assetName,
                     onValueChange = { assetName = it },
-                    label = { Text("Resource Base Name") },
+                    label = { Text(tr("Resource Base Name")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(4.dp))
                 StatusPill("Validated Android name: $sanitizedPreview.${format.ext}", p.cyan)
                 Spacer(Modifier.height(8.dp))
-                Text("Target Size: ${targetSize}x${targetSize} px", style = MaterialTheme.typography.titleSmall, color = p.text)
+                Text("${tr("Target Size")}: ${targetSize}x${targetSize} px", style = MaterialTheme.typography.titleSmall, color = p.text)
                 SoftSlider(value = targetSize.toFloat(), onValueChange = { targetSize = it.toInt() }, valueRange = 64f..1024f)
-                Text("Compression Quality: $quality%", style = MaterialTheme.typography.titleSmall, color = p.text)
+                Text("${tr("Compression Quality")}: $quality%", style = MaterialTheme.typography.titleSmall, color = p.text)
                 SoftSlider(value = quality.toFloat(), onValueChange = { quality = it.toInt() }, valueRange = 40f..100f)
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -180,15 +181,15 @@ fun AssetStudioScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     StudioBrandMark(size = 48.dp)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Code-Drawn Icon / Splash Exporter", style = MaterialTheme.typography.titleMedium, color = p.text)
-                        Text("Generates PNG into ${activeProj.name}/assets/ using active theme palette", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(tr("Code-Drawn Icon / Splash Exporter"), style = MaterialTheme.typography.titleMedium, color = p.text)
+                        Text(tr("Generates PNG into ${activeProj.name}/assets/ using active theme palette"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = monogram,
                     onValueChange = { monogram = it.take(2) },
-                    label = { Text("2-Letter Monogram") },
+                    label = { Text(tr("2-Letter Monogram")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -213,8 +214,8 @@ fun AssetStudioScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Duplicate, Large & Unused Asset Audit", style = MaterialTheme.typography.titleMedium, color = p.text)
-                        Text("Finds SHA-256 duplicates, >250KB images, and unreferenced assets", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(tr("Duplicate, Large & Unused Asset Audit"), style = MaterialTheme.typography.titleMedium, color = p.text)
+                        Text(tr("Finds SHA-256 duplicates, >250KB images, and unreferenced assets"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                     StudioPrimaryButton(
                         text = "Scan",
@@ -245,10 +246,10 @@ fun AssetStudioScreen(
                             }
                             Spacer(Modifier.height(4.dp))
                             TechnicalLtrText(text = item.relativePath, style = MaterialTheme.typography.titleSmall, color = p.text)
-                            Text(item.detail, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text(tr(item.detail), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                         IconButton(onClick = { deleteTarget = item }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete asset ${item.relativePath}", tint = p.error)
+                            Icon(Icons.Rounded.Delete, contentDescription = "${tr("Delete asset")} ${item.relativePath}", tint = p.error)
                         }
                     }
                 }
@@ -269,7 +270,7 @@ fun AssetStudioScreen(
                 }
             ) {
                 Text(
-                    text = "Removes ${target.relativePath} (${formatBytes(target.sizeBytes)}) from ${proj.name}. Issue: ${target.detail}",
+                    text = tr("Removes ${target.relativePath} (${formatBytes(target.sizeBytes)}) from ${proj.name}. Issue: ${target.detail}"),
                     style = MaterialTheme.typography.bodySmall,
                     color = p.textSecondary
                 )

@@ -49,6 +49,7 @@ import androidx.core.content.FileProvider
 import com.example.data.ApkToolRepository
 import com.example.data.LocalizationEngine
 import com.example.data.TechnicalLtrText
+import com.example.data.tr
 import com.example.model.AppSettingsState
 import com.example.model.MyApplicationRecord
 import com.example.model.ProjectMetadata
@@ -140,7 +141,7 @@ fun MyApplicationsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(str.myApplications, style = MaterialTheme.typography.headlineSmall, color = p.text)
                     Text(
-                        "${state.myApplications.size} tracked build/APK output(s) • Signing continuity guard",
+                        tr("${state.myApplications.size} tracked build/APK output(s) • Signing continuity guard"),
                         style = MaterialTheme.typography.bodySmall,
                         color = p.cyan
                     )
@@ -206,21 +207,21 @@ fun MyApplicationsScreen(
 
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Source: ${app.sourceProjectName} • ${app.buildType}",
+                        text = "${tr("Source:")} ${app.sourceProjectName} • ${tr(app.buildType)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (app.sourceProjectExists) p.textSecondary else p.warning
                     )
                     Text(
-                        text = "Built: ${LocalizationEngine.formatShortDateTime(settings.languageCode, app.lastBuildAt)} • Kind: ${app.artifactKind}",
+                        text = "${tr("Built:")} ${LocalizationEngine.formatShortDateTime(settings.languageCode, app.lastBuildAt)} • ${tr("Kind:")} ${app.artifactKind}",
                         style = MaterialTheme.typography.bodySmall,
                         color = p.textSecondary
                     )
                     if (app.artifactPath != null) {
                         TechnicalLtrText(
                             text = if (app.artifactExists) {
-                                "Artifact: ${File(app.artifactPath).name} • SHA-256 ${app.outputSha256?.take(14) ?: "—"}..."
+                                "${tr("Artifact:")} ${File(app.artifactPath).name} • SHA-256 ${app.outputSha256?.take(14) ?: "—"}..."
                             } else {
-                                "Artifact Missing: ${File(app.artifactPath).name}"
+                                "${tr("Artifact Missing:")} ${File(app.artifactPath).name}"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (app.artifactExists) p.textSecondary else p.error
@@ -236,7 +237,7 @@ fun MyApplicationsScreen(
                             Icon(Icons.Rounded.Warning, contentDescription = null, tint = continuityColor)
                         }
                         Text(
-                            text = app.continuityNote,
+                            text = tr(app.continuityNote),
                             style = MaterialTheme.typography.bodySmall,
                             color = continuityColor
                         )
@@ -400,16 +401,16 @@ fun MyApplicationsScreen(
                 StatusPill(target.continuityNote, p.warning)
                 Spacer(Modifier.height(8.dp))
             }
-            OutlinedTextField(value = appName, onValueChange = { appName = it }, label = { Text("App Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = appName, onValueChange = { appName = it }, label = { Text(tr("App Name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(value = pkg, onValueChange = { pkg = it }, label = { Text("Package ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = pkg, onValueChange = { pkg = it }, label = { Text(tr("Package ID")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = verName, onValueChange = { verName = it }, label = { Text("Version Name") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = verName, onValueChange = { verName = it }, label = { Text(tr("Version Name")) }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(
                     value = verCodeText,
                     onValueChange = { if (it.all(Char::isDigit)) verCodeText = it },
-                    label = { Text("Version Code") },
+                    label = { Text(tr("Version Code")) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -435,7 +436,7 @@ fun MyApplicationsScreen(
             }
         ) {
             Text(
-                text = "Package: ${target.packageId} • v${target.versionName} (${target.versionCode})\nSigning status: ${target.continuityState.label}\n${target.continuityNote}",
+                text = "${tr("Package:")} ${target.packageId} • v${target.versionName} (${target.versionCode})\n${tr("Signing status:")} ${tr(target.continuityState.label)}\n${tr(target.continuityNote)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )

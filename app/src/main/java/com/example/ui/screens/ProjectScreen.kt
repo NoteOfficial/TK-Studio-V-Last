@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalStrings
+import com.example.data.tr
 import com.example.model.ExplorerSortMode
 import com.example.model.ProjectFilter
 import com.example.model.ProjectMetadata
@@ -187,7 +188,7 @@ fun ProjectScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioIconButton(
                         icon = if (state.projectGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                        contentDescription = "Toggle list or grid layout",
+                        contentDescription = tr("Toggle list or grid layout"),
                         onClick = onToggleGridView
                     )
                     StudioPrimaryButton(
@@ -338,7 +339,7 @@ fun ProjectScreen(
             OutlinedTextField(
                 value = newName,
                 onValueChange = { newName = it },
-                label = { Text("Project Name") },
+                label = { Text(tr("Project Name")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -357,7 +358,7 @@ fun ProjectScreen(
             }
         ) {
             Text(
-                "This permanently removes ${proj.fileCount} files (${formatBytes(proj.sizeBytes)}) from disk.",
+                tr("This permanently removes ${proj.fileCount} files (${formatBytes(proj.sizeBytes)}) from disk."),
                 style = MaterialTheme.typography.bodyMedium,
                 color = p.textSecondary
             )
@@ -411,26 +412,26 @@ private fun ProjectTileCard(
                 IconButton(onClick = onToggleFavorite, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = if (project.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                        contentDescription = "Favorite project",
+                        contentDescription = tr("Favorite project"),
                         tint = if (project.isFavorite) p.warning else p.textSecondary
                     )
                 }
                 Box {
                     IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "Project menu", tint = p.textSecondary)
+                        Icon(Icons.Rounded.MoreVert, contentDescription = tr("Project menu"), tint = p.textSecondary)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text("Build APK") }, onClick = { menuOpen = false; onBuild() })
-                        DropdownMenuItem(text = { Text("Open Explorer") }, onClick = { menuOpen = false; onOpen() })
-                        DropdownMenuItem(text = { Text("Rename") }, onClick = { menuOpen = false; onRename() })
-                        DropdownMenuItem(text = { Text("Duplicate") }, onClick = { menuOpen = false; onDuplicate() })
-                        DropdownMenuItem(text = { Text("Export ZIP") }, onClick = { menuOpen = false; onExport() })
-                        DropdownMenuItem(text = { Text("Create Backup") }, onClick = { menuOpen = false; onBackup() })
+                        DropdownMenuItem(text = { Text(tr("Build APK")) }, onClick = { menuOpen = false; onBuild() })
+                        DropdownMenuItem(text = { Text(tr("Open Explorer")) }, onClick = { menuOpen = false; onOpen() })
+                        DropdownMenuItem(text = { Text(tr("Rename")) }, onClick = { menuOpen = false; onRename() })
+                        DropdownMenuItem(text = { Text(tr("Duplicate")) }, onClick = { menuOpen = false; onDuplicate() })
+                        DropdownMenuItem(text = { Text(tr("Export ZIP")) }, onClick = { menuOpen = false; onExport() })
+                        DropdownMenuItem(text = { Text(tr("Create Backup")) }, onClick = { menuOpen = false; onBackup() })
                         DropdownMenuItem(
-                            text = { Text(if (project.isArchived) "Unarchive" else "Archive") },
+                            text = { Text(tr(if (project.isArchived) "Unarchive" else "Archive")) },
                             onClick = { menuOpen = false; onArchive() }
                         )
-                        DropdownMenuItem(text = { Text("Delete", color = p.error) }, onClick = { menuOpen = false; onDelete() })
+                        DropdownMenuItem(text = { Text(tr("Delete"), color = p.error) }, onClick = { menuOpen = false; onDelete() })
                     }
                 }
             }
@@ -443,7 +444,7 @@ private fun ProjectTileCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "${project.fileCount} files • ${formatBytes(project.sizeBytes)} • $dateStr",
+                text = "${tr("${project.fileCount} files")} • ${formatBytes(project.sizeBytes)} • $dateStr",
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary,
                 modifier = Modifier.weight(1f)
@@ -511,7 +512,7 @@ private fun ProjectExplorerView(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                     StudioIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back to projects",
+                        contentDescription = tr("Back"),
                         onClick = {
                             if (state.explorerRelativePath.isNotBlank()) {
                                 onNavigateDir(state.explorerRelativePath.substringBeforeLast('/', ""))
@@ -520,13 +521,13 @@ private fun ProjectExplorerView(
                     )
                     Column {
                         Text(project.name, style = MaterialTheme.typography.titleLarge, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${visibleNodes.size} items in folder", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(tr("${visibleNodes.size} items in folder"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioIconButton(icon = Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = "New File", onClick = { createIsDir = false })
-                    StudioIconButton(icon = Icons.Rounded.CreateNewFolder, contentDescription = "New Folder", onClick = { createIsDir = true })
-                    StudioIconButton(icon = Icons.Rounded.UploadFile, contentDescription = "Import File", onClick = { fileImporter.launch(arrayOf("*/*")) })
+                    StudioIconButton(icon = Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = tr("New File"), onClick = { createIsDir = false })
+                    StudioIconButton(icon = Icons.Rounded.CreateNewFolder, contentDescription = tr("New Folder"), onClick = { createIsDir = true })
+                    StudioIconButton(icon = Icons.Rounded.UploadFile, contentDescription = tr("Import File"), onClick = { fileImporter.launch(arrayOf("*/*")) })
                 }
             }
         }
@@ -649,7 +650,7 @@ private fun ProjectExplorerView(
             OutlinedTextField(
                 value = newName,
                 onValueChange = { newName = it },
-                label = { Text(if (isDir) "Folder Name" else "File Name (e.g. script.js)") },
+                label = { Text(tr(if (isDir) "Folder Name" else "File Name (e.g. script.js)")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -670,7 +671,7 @@ private fun ProjectExplorerView(
             OutlinedTextField(
                 value = newName,
                 onValueChange = { newName = it },
-                label = { Text("New Name") },
+                label = { Text(tr("New Name")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )

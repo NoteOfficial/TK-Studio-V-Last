@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.example.data.tr
 import com.example.model.TopBannerNotification
 import com.example.model.TutorialLesson
 import com.example.model.WorkspaceNode
@@ -225,11 +226,11 @@ fun NeuSurfaceCard(
     val p = StudioTheme.palette
     val motion = StudioTheme.motion
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val bgBrush = remember(p.elevated, p.card, p.glassSurface, p.isDark) {
+    val bgBrush = remember(p.elevated, p.card, p.isDark) {
         Brush.linearGradient(
             colors = listOf(
-                p.elevated.copy(alpha = if (p.isDark) 0.96f else 0.98f),
-                p.card.copy(alpha = if (p.isDark) 0.94f else 0.96f)
+                p.elevated,
+                p.card
             )
         )
     }
@@ -398,7 +399,7 @@ fun SoftChip(
             Spacer(Modifier.width(6.dp))
         }
         Text(
-            text = label,
+            text = tr(label),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) p.text else p.textSecondary,
@@ -437,7 +438,7 @@ fun StudioPrimaryButton(
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(tr(text), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -466,7 +467,7 @@ fun StudioSecondaryButton(
             Icon(icon, contentDescription = null, tint = p.cyan, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(tr(text), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -489,7 +490,7 @@ fun StudioDestructiveButton(
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(tr(text), style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -548,7 +549,7 @@ fun FolderTile(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${node.childCount} items",
+                    text = tr("${node.childCount} items"),
                     style = MaterialTheme.typography.bodySmall,
                     color = p.textSecondary
                 )
@@ -557,7 +558,7 @@ fun FolderTile(
                 IconButton(onClick = onLongClick, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
-                        contentDescription = "Folder actions",
+                        contentDescription = tr("Folder actions"),
                         tint = p.textSecondary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -614,7 +615,7 @@ fun FileRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 val meta = if (node.isDirectory) {
-                    "${node.childCount} items"
+                    tr("${node.childCount} items")
                 } else {
                     "${formatBytes(node.sizeBytes)} • ${node.extension.uppercase().ifBlank { "FILE" }}"
                 }
@@ -652,7 +653,7 @@ fun StatusPill(
                     .background(color)
             )
             Text(
-                text = text,
+                text = tr(text),
                 style = MaterialTheme.typography.labelMedium,
                 color = color,
                 maxLines = 1,
@@ -686,11 +687,11 @@ fun StudioSearchBar(
                 .defaultMinSize(minHeight = 48.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Search, contentDescription = "Search", tint = p.cyan, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Search, contentDescription = tr("Search"), tint = p.cyan, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             Box(modifier = Modifier.weight(1f)) {
                 if (query.isEmpty()) {
-                    Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
+                    Text(tr(placeholder), style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
                 }
                 BasicTextField(
                     value = query,
@@ -703,12 +704,12 @@ fun StudioSearchBar(
             }
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = p.textSecondary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = tr("Clear search"), tint = p.textSecondary, modifier = Modifier.size(18.dp))
                 }
             }
             if (onCancel != null) {
                 TextButton(onClick = onCancel) {
-                    Text("Cancel", color = p.primary)
+                    Text(tr("Cancel"), color = p.primary)
                 }
             }
         }
@@ -741,7 +742,7 @@ fun StudioDialog(
                 .fillMaxWidth(0.92f)
                 .widthIn(max = 500.dp)
         ) {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = p.text)
+            Text(tr(title), style = MaterialTheme.typography.titleLarge, color = p.text)
             Spacer(Modifier.height(12.dp))
             content()
             Spacer(Modifier.height(18.dp))
@@ -751,7 +752,7 @@ fun StudioDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
-                    Text(dismissText, color = p.textSecondary)
+                    Text(tr(dismissText), color = p.textSecondary)
                 }
                 if (confirmText != null && onConfirm != null) {
                     Spacer(Modifier.width(8.dp))
@@ -789,9 +790,9 @@ fun EmptyStateView(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             EmptyStateCanvasArt(size = 84.dp)
-            Text(title, style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr(title), style = MaterialTheme.typography.titleMedium, color = p.text)
             Text(
-                text = description,
+                text = tr(description),
                 style = MaterialTheme.typography.bodyMedium,
                 color = p.textSecondary
             )
@@ -822,10 +823,10 @@ fun ErrorStateView(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Rounded.ErrorOutline, contentDescription = "Error", tint = p.error)
-            Text(title, style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr(title), style = MaterialTheme.typography.titleMedium, color = p.text)
         }
         Spacer(Modifier.height(8.dp))
-        Text(reason, style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
+        Text(tr(reason), style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (onRetry != null) {
@@ -885,7 +886,7 @@ fun TaskLoadingCard(
             ScannerBeamBar(isScanning = true)
         }
         Spacer(Modifier.height(8.dp))
-        Text(detailText, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+        Text(tr(detailText), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
         if (onCancel != null) {
             Spacer(Modifier.height(10.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -996,6 +997,12 @@ fun TutorialStepCard(
                     onCheckedChange = { onToggleStep(key) },
                     colors = CheckboxDefaults.colors(checkedColor = p.success, uncheckedColor = p.textSecondary)
                 )
+                TutorialStepSymbolCanvas(
+                    stepIndex = index,
+                    diagramType = lesson.diagramType,
+                    size = 24.dp,
+                    modifier = Modifier.padding(top = 10.dp, end = 8.dp)
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         "${index + 1}. ${step.title}",
@@ -1004,7 +1011,7 @@ fun TutorialStepCard(
                     )
                     Text(step.instruction, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     Text(
-                        "Target: ${step.targetScreenHint}",
+                        "${tr("Target:")} ${step.targetScreenHint}",
                         style = MaterialTheme.typography.labelSmall,
                         color = p.cyan
                     )

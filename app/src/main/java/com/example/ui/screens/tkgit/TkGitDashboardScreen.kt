@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ApkToolRepository
 import com.example.data.LocalStrings
+import com.example.data.tr
 import com.example.data.db.TkGitBuildHistoryEntity
 import com.example.data.tkgit.TkGitBuildConfig
 import com.example.data.tkgit.TkGitBuildMode
@@ -161,6 +162,13 @@ fun TkGitDashboardScreen(
     }
     val saveApkLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        val f = pendingSaveApk
+        if (uri != null && f != null) onSaveApkToUri(f, uri)
+        pendingSaveApk = null
+    }
+    val saveAabLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         val f = pendingSaveApk
         if (uri != null && f != null) onSaveApkToUri(f, uri)
@@ -283,15 +291,15 @@ fun TkGitDashboardScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = selectedProject?.name ?: "No Project Selected",
+                                        text = selectedProject?.name ?: tr("No Project Selected"),
                                         style = MaterialTheme.typography.titleLarge,
                                         color = p.text,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val metaSub = tkGitState.analysis?.let { a ->
-                                        "${a.buildTypeKind.label} • ${a.gradleDslLabel} • Kt:${a.totalKotlinFiles} Java:${a.totalJavaFiles}"
-                                    } ?: "Import a project ZIP or choose an existing project below."
+                                        "${tr(a.buildTypeKind.label)} • ${a.gradleDslLabel} • Kt:${a.totalKotlinFiles} Java:${a.totalJavaFiles}"
+                                    } ?: tr("Import a project ZIP or choose an existing project below.")
                                     Text(
                                         text = metaSub,
                                         style = MaterialTheme.typography.bodySmall,
@@ -341,19 +349,19 @@ fun TkGitDashboardScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Offline Readiness Check", style = MaterialTheme.typography.titleSmall, color = p.text)
+                                Text(tr("Offline Readiness Check"), style = MaterialTheme.typography.titleSmall, color = p.text)
                                 StatusPill(text = readiness.label, color = readinessColor)
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = report?.offlineSummary ?: "Inspecting local build environment...",
+                                text = tr(report?.offlineSummary ?: "Inspecting local build environment..."),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
                             if (report?.platformBlockerDetail != null) {
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = "Platform Notice: ${report.platformBlockerDetail}",
+                                    text = "${tr("Platform Notice:")} ${tr(report.platformBlockerDetail)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.warning
                                 )
@@ -382,7 +390,7 @@ fun TkGitDashboardScreen(
                     item {
                         val cfg = tkGitState.buildConfig
                         GlassCard(contentPadding = PaddingValues(16.dp)) {
-                            Text("Build Configuration", style = MaterialTheme.typography.titleMedium, color = p.text)
+                            Text(tr("Build Configuration"), style = MaterialTheme.typography.titleMedium, color = p.text)
                             Spacer(Modifier.height(8.dp))
 
                             // Modes: Automatic / Manual / Advanced
@@ -402,7 +410,7 @@ fun TkGitDashboardScreen(
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
-                            Text(cfg.mode.description, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text(tr(cfg.mode.description), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
 
                             Spacer(Modifier.height(10.dp))
                             // Debug vs Release Variant
@@ -430,7 +438,7 @@ fun TkGitDashboardScreen(
                             }
 
                             Spacer(Modifier.height(10.dp))
-                            Text("Output Package Format", style = MaterialTheme.typography.labelLarge, color = p.cyan)
+                            Text(tr("Output Package Format"), style = MaterialTheme.typography.labelLarge, color = p.cyan)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -447,12 +455,12 @@ fun TkGitDashboardScreen(
                                 }
                             }
 
-                            // Manual / Advanced Extra Options
+                            // Manual / Advanced Target Module
                             if (cfg.mode != TkGitBuildMode.AUTOMATIC) {
                                 Spacer(Modifier.height(10.dp))
                                 val modules = tkGitState.analysis?.modules.orEmpty()
                                 if (modules.isNotEmpty()) {
-                                    Text("Target Module", style = MaterialTheme.typography.labelLarge, color = p.text)
+                                    Text(tr("Target Module"), style = MaterialTheme.typography.labelLarge, color = p.text)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -469,9 +477,12 @@ fun TkGitDashboardScreen(
                                         }
                                     }
                                 }
+                            }
 
-                                // Signing profile selector
-                                Text("Signing Keystore Profile", style = MaterialTheme.typography.labelLarge, color = p.text)
+                            // Signing Keystore selector (shown in Manual/Advanced AND whenever Release is chosen in Automatic)
+                            if (cfg.mode != TkGitBuildMode.AUTOMATIC || cfg.variant == TkGitVariant.RELEASE) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(tr("Signing Keystore Profile"), style = MaterialTheme.typography.labelLarge, color = p.text)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -494,6 +505,13 @@ fun TkGitDashboardScreen(
                                         )
                                     }
                                 }
+                                if (cfg.variant == TkGitVariant.RELEASE && tkGitState.keystoreProfiles.isEmpty()) {
+                                    Text(
+                                        text = tr("No keystore found. Create or import a keystore in Security & Keys."),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = p.warning
+                                    )
+                                }
                             }
 
                             if (cfg.selectedKeystoreId != null || cfg.variant == TkGitVariant.RELEASE) {
@@ -501,7 +519,7 @@ fun TkGitDashboardScreen(
                                 OutlinedTextField(
                                     value = keystorePasswordInput,
                                     onValueChange = { keystorePasswordInput = it },
-                                    label = { Text("Keystore Password (Required to unlock key)") },
+                                    label = { Text(tr("Keystore Password (Required to unlock key)")) },
                                     visualTransformation = PasswordVisualTransformation(),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
@@ -516,8 +534,8 @@ fun TkGitDashboardScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Allow On-Device UI-AST Packaging", style = MaterialTheme.typography.titleSmall, color = p.text)
-                                        Text("Compiles Kotlin/Java UI screens & Web layouts locally into a signed APK using built-in AXML + DEX runtime.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                                        Text(tr("Allow On-Device UI Preview Packaging"), style = MaterialTheme.typography.titleSmall, color = p.text)
+                                        Text(tr("Builds an interactive on-device UI preview APK/AAB (Kotlin/Java UI AST or WebWrapper runtime) without source code dumps. Use GitHub Actions CI for full Gradle bytecode."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                                     }
                                     SoftSwitch(
                                         checked = cfg.allowOnDeviceUiAstFallback,
@@ -533,8 +551,8 @@ fun TkGitDashboardScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Strict Offline Dependency Audit", style = MaterialTheme.typography.titleSmall, color = p.text)
-                                        Text("Stops build immediately if remote Gradle artifacts are absent locally.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                                        Text(tr("Strict Offline Dependency Audit"), style = MaterialTheme.typography.titleSmall, color = p.text)
+                                        Text(tr("Stops build immediately if remote Gradle artifacts are absent locally."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                                     }
                                     SoftSwitch(
                                         checked = cfg.strictOfflineMode,
@@ -587,12 +605,12 @@ fun TkGitDashboardScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Pipeline: ${tkGitState.currentStageName} (${tkGitState.progressPercent}%)",
+                                            text = "${tr("Pipeline:")} ${tr(tkGitState.currentStageName)} (${tkGitState.progressPercent}%)",
                                             style = MaterialTheme.typography.titleSmall,
                                             color = p.text
                                         )
                                         Text(
-                                            text = tkGitState.currentTaskName,
+                                            text = tr(tkGitState.currentTaskName),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = p.textSecondary,
                                             maxLines = 2
@@ -626,13 +644,13 @@ fun TkGitDashboardScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = "${st.stepIndex}. ${st.name}",
+                                            text = "${st.stepIndex}. ${tr(st.name)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (st.state == TkGitStageState.PENDING) p.textSecondary else p.text,
                                             modifier = Modifier.weight(1f)
                                         )
                                         Text(
-                                            text = if (st.durationMs > 0) "${st.state.name} (${st.durationMs}ms)" else st.state.name,
+                                            text = if (st.durationMs > 0) "${tr(st.state.name)} (${st.durationMs}ms)" else tr(st.state.name),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = stColor
                                         )
@@ -646,7 +664,7 @@ fun TkGitDashboardScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Live Console Output", style = MaterialTheme.typography.titleSmall, color = p.text)
+                                        Text(tr("Live Console Output"), style = MaterialTheme.typography.titleSmall, color = p.text)
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             StudioIconButton(
                                                 icon = Icons.Rounded.ContentCopy,
@@ -685,7 +703,7 @@ fun TkGitDashboardScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "${tkGitState.repairProposals.size} repair option(s) available",
+                                                text = tr("${tkGitState.repairProposals.size} repair option(s) available"),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = p.warning,
                                                 modifier = Modifier.weight(1f)
@@ -710,12 +728,12 @@ fun TkGitDashboardScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Build Outputs (${tkGitState.buildOutputs.size})", style = MaterialTheme.typography.titleMedium, color = p.text)
+                                Text(tr("Build Outputs (${tkGitState.buildOutputs.size})"), style = MaterialTheme.typography.titleMedium, color = p.text)
                                 Text("TK_Git/Builds/", style = MaterialTheme.typography.labelSmall, color = p.cyan)
                             }
                             Spacer(Modifier.height(8.dp))
                             if (tkGitState.buildOutputs.isEmpty()) {
-                                Text("No built APKs in TK_Git/Builds/ yet.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                                Text(tr("No built APKs in TK_Git/Builds/ yet."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                             } else {
                                 tkGitState.buildOutputs.forEach { path ->
                                     val file = File(path)
@@ -752,7 +770,11 @@ fun TkGitDashboardScreen(
                                                         onClick = {
                                                             onDownloadApk(file) {
                                                                 pendingSaveApk = file
-                                                                saveApkLauncher.launch(file.name)
+                                                                if (isOutApk) {
+                                                                    saveApkLauncher.launch(file.name)
+                                                                } else {
+                                                                    saveAabLauncher.launch(file.name)
+                                                                }
                                                             }
                                                         }
                                                     )
@@ -874,7 +896,7 @@ fun TkGitDashboardScreen(
             onConfirm = { controller.confirmUntrustedAndBuild(selectedProject, keystorePasswordInput) }
         ) {
             Text(
-                text = "Gradle scripts and imported ZIPs can declare plugins or security flags (${tkGitState.securityFindings.size} warning(s)). Offline mode does not replace script inspection. Continue local build verification?",
+                text = tr("Gradle scripts and imported ZIPs can declare plugins or security flags (${tkGitState.securityFindings.size} warning(s)). Offline mode does not replace script inspection. Continue local build verification?"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = p.textSecondary
             )
@@ -897,11 +919,11 @@ fun TkGitDashboardScreen(
             }
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(repair.summary, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text(tr(repair.summary), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 repair.targetFileRelPath?.let { path ->
-                    Text("Target: $path", style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                    Text("${tr("Target:")} $path", style = MaterialTheme.typography.labelSmall, color = p.cyan)
                 }
-                Text("Before:", style = MaterialTheme.typography.labelSmall, color = p.error)
+                Text(tr("Before:"), style = MaterialTheme.typography.labelSmall, color = p.error)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -910,7 +932,7 @@ fun TkGitDashboardScreen(
                 ) {
                     Text(repair.originalSnippet, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = p.textSecondary)
                 }
-                Text("Proposed Change:", style = MaterialTheme.typography.labelSmall, color = p.success)
+                Text(tr("Proposed Change:"), style = MaterialTheme.typography.labelSmall, color = p.success)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -926,7 +948,7 @@ fun TkGitDashboardScreen(
     // Rename Output Dialog
     renameApkTarget?.let { targetFile ->
         StudioDialog(
-            title = "Rename Built APK",
+            title = "Rename Build Output",
             onDismiss = { renameApkTarget = null },
             confirmText = "Rename",
             dismissText = "Cancel",
@@ -938,7 +960,7 @@ fun TkGitDashboardScreen(
             OutlinedTextField(
                 value = renameText,
                 onValueChange = { renameText = it },
-                label = { Text("APK Filename") },
+                label = { Text(tr("Output Filename")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )

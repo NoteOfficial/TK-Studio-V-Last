@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.tr
 import com.example.model.SigningKeyInfo
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SigningVaultCanvas
@@ -112,10 +113,10 @@ fun SigningWizardScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack)
+                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Back"), onClick = onBack)
                 Column {
-                    Text("Signing Wizard", style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text("Step ${step + 1} of 5 • ${stepTitles[step]}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                    Text(tr("Signing Wizard"), style = MaterialTheme.typography.headlineSmall, color = p.text)
+                    Text("${tr("Step ${step + 1} of 5")} • ${tr(stepTitles[step])}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
                 }
             }
         }
@@ -126,9 +127,9 @@ fun SigningWizardScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     SigningVaultCanvas(isLocked = keyCreatedSuccess || step == 4, size = 60.dp)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Key Vault Pipeline", style = MaterialTheme.typography.titleMedium, color = p.text)
+                        Text(tr("Key Vault Pipeline"), style = MaterialTheme.typography.titleMedium, color = p.text)
                         Text(
-                            "Identity → Key Details → Secure Storage → Review → Create",
+                            tr("Identity → Key Details → Secure Storage → Review → Create"),
                             style = MaterialTheme.typography.bodySmall,
                             color = p.textSecondary
                         )
@@ -137,37 +138,37 @@ fun SigningWizardScreen(
                 Spacer(Modifier.height(12.dp))
                 when (step) {
                     0 -> {
-                        OutlinedTextField(value = cn, onValueChange = { cn = it }, label = { Text("Common Name (CN)") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = cn, onValueChange = { cn = it }, label = { Text(tr("Common Name (CN)")) }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(value = ou, onValueChange = { ou = it }, label = { Text("Organizational Unit (OU)") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = ou, onValueChange = { ou = it }, label = { Text(tr("Organizational Unit (OU)")) }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(value = org, onValueChange = { org = it }, label = { Text("Organization (O)") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = org, onValueChange = { org = it }, label = { Text(tr("Organization (O)")) }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(value = locality, onValueChange = { locality = it }, label = { Text("City (L)") }, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = stateName, onValueChange = { stateName = it }, label = { Text("State (ST)") }, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = locality, onValueChange = { locality = it }, label = { Text(tr("City (L)")) }, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = stateName, onValueChange = { stateName = it }, label = { Text(tr("State (ST)")) }, modifier = Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(value = country, onValueChange = { country = it.take(2).uppercase() }, label = { Text("Country Code (C)") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = country, onValueChange = { country = it.take(2).uppercase() }, label = { Text(tr("Country Code (C)")) }, modifier = Modifier.fillMaxWidth())
                     }
                     1 -> {
-                        OutlinedTextField(value = alias, onValueChange = { alias = it }, label = { Text("Key Alias") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = alias, onValueChange = { alias = it }, label = { Text(tr("Key Alias")) }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(8.dp))
-                        Text("Algorithm", style = MaterialTheme.typography.labelLarge, color = p.text)
+                        Text(tr("Algorithm"), style = MaterialTheme.typography.labelLarge, color = p.text)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SoftChip(label = "RSA", selected = algorithm == "RSA", onClick = { algorithm = "RSA" })
                             SoftChip(label = "EC (P-256)", selected = algorithm == "EC", onClick = { algorithm = "EC" })
                         }
                         if (algorithm == "RSA") {
                             Spacer(Modifier.height(8.dp))
-                            Text("Key Size", style = MaterialTheme.typography.labelLarge, color = p.text)
+                            Text(tr("Key Size"), style = MaterialTheme.typography.labelLarge, color = p.text)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SoftChip(label = "2048 bit", selected = keySize == 2048, onClick = { keySize = 2048 })
                                 SoftChip(label = "4096 bit", selected = keySize == 4096, onClick = { keySize = 4096 })
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text("Validity: $validityYears years", style = MaterialTheme.typography.labelLarge, color = p.text)
+                        Text(tr("Validity: $validityYears years"), style = MaterialTheme.typography.labelLarge, color = p.text)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(10, 25, 50).forEach { yr ->
                                 SoftChip(label = "${yr}y", selected = validityYears == yr, onClick = { validityYears = yr })
@@ -178,7 +179,7 @@ fun SigningWizardScreen(
                         StatusPill("Key Continuity Warning", p.warning)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Losing your signing key or password prevents shipping updates to the same Android package ID. Keys are sealed with PBKDF2-HMAC-SHA256 + AES-256-GCM.",
+                            tr("Losing your signing key or password prevents shipping updates to the same Android package ID. Keys are sealed with PBKDF2-HMAC-SHA256 + AES-256-GCM."),
                             style = MaterialTheme.typography.bodySmall,
                             color = p.warning
                         )
@@ -186,13 +187,13 @@ fun SigningWizardScreen(
                         OutlinedTextField(
                             value = password,
                             onValueChange = { password = it },
-                            label = { Text("Keystore Password (min 6 chars)") },
+                            label = { Text(tr("Keystore Password (min 6 chars)")) },
                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 IconButton(onClick = { showPassword = !showPassword }) {
                                     Icon(
                                         imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                        contentDescription = if (showPassword) "Hide password" else "Show password"
+                                        contentDescription = tr(if (showPassword) "Hide password" else "Show password")
                                     )
                                 }
                             },
@@ -205,7 +206,7 @@ fun SigningWizardScreen(
                         OutlinedTextField(
                             value = confirmPassword,
                             onValueChange = { confirmPassword = it },
-                            label = { Text("Confirm Password") },
+                            label = { Text(tr("Confirm Password")) },
                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                             singleLine = true,
                             modifier = Modifier
@@ -214,26 +215,26 @@ fun SigningWizardScreen(
                         )
                         if (password.isNotEmpty() && confirmPassword.isNotEmpty() && password != confirmPassword) {
                             Spacer(Modifier.height(4.dp))
-                            Text("Passwords do not match.", style = MaterialTheme.typography.labelSmall, color = p.error)
+                            Text(tr("Passwords do not match."), style = MaterialTheme.typography.labelSmall, color = p.error)
                         }
                     }
                     3 -> {
-                        Text("Review Certificate Spec", style = MaterialTheme.typography.titleMedium, color = p.cyan)
+                        Text(tr("Review Certificate Spec"), style = MaterialTheme.typography.titleMedium, color = p.cyan)
                         Spacer(Modifier.height(6.dp))
-                        Text("Alias: $alias", style = MaterialTheme.typography.bodySmall, color = p.text)
-                        Text("Subject: CN=$cn, OU=$ou, O=$org, L=$locality, ST=$stateName, C=$country", style = MaterialTheme.typography.bodySmall, color = p.text)
-                        Text("Algorithm: $algorithm (${if (algorithm == "EC") 256 else keySize}-bit) • $validityYears years", style = MaterialTheme.typography.bodySmall, color = p.text)
-                        Text("Encryption: PBKDF2-HMAC-SHA256 + AES-256-GCM", style = MaterialTheme.typography.bodySmall, color = p.success)
+                        Text("${tr("Alias")}: $alias", style = MaterialTheme.typography.bodySmall, color = p.text)
+                        Text("${tr("Subject")}: CN=$cn, OU=$ou, O=$org, L=$locality, ST=$stateName, C=$country", style = MaterialTheme.typography.bodySmall, color = p.text)
+                        Text("${tr("Algorithm")}: $algorithm (${if (algorithm == "EC") 256 else keySize}-bit) • ${tr("$validityYears years")}", style = MaterialTheme.typography.bodySmall, color = p.text)
+                        Text("${tr("Encryption")}: PBKDF2-HMAC-SHA256 + AES-256-GCM", style = MaterialTheme.typography.bodySmall, color = p.success)
                     }
                     4 -> {
                         Text(
-                            if (keyCreatedSuccess) "Signing Key Stored in Vault!" else "Ready to Generate Keypair",
+                            tr(if (keyCreatedSuccess) "Signing Key Stored in Vault!" else "Ready to Generate Keypair"),
                             style = MaterialTheme.typography.titleMedium,
                             color = if (keyCreatedSuccess) p.success else p.text
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Generates an encrypted private key and computes its SHA-256 public key fingerprint.",
+                            tr("Generates an encrypted private key and computes its SHA-256 public key fingerprint."),
                             style = MaterialTheme.typography.bodySmall,
                             color = p.textSecondary
                         )
@@ -284,8 +285,8 @@ fun SigningWizardScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = p.success)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Verify Signed APK", style = MaterialTheme.typography.titleSmall, color = p.text)
-                        Text("Inspect APK Signature Scheme v1/v2/v3 & X.509 certificate SHA-256", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(tr("Verify Signed APK"), style = MaterialTheme.typography.titleSmall, color = p.text)
+                        Text(tr("Inspect APK Signature Scheme v1/v2/v3 & X.509 certificate SHA-256"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                 }
             }
@@ -293,7 +294,7 @@ fun SigningWizardScreen(
 
         // Stored Keys
         item {
-            Text("Stored Keys (${state.signingKeys.size})", style = MaterialTheme.typography.titleLarge, color = p.text)
+            Text(tr("Stored Keys (${state.signingKeys.size})"), style = MaterialTheme.typography.titleLarge, color = p.text)
         }
         items(state.signingKeys, key = { it.keystoreFileName }) { key ->
             GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(14.dp)) {
@@ -308,7 +309,7 @@ fun SigningWizardScreen(
                         Text("SHA-256: ${key.sha256Fingerprint.take(36)}...", style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
                     }
                     IconButton(onClick = { onDeleteKey(key) }) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Delete key ${key.alias}", tint = p.error)
+                        Icon(Icons.Rounded.Delete, contentDescription = "${tr("Delete key")} ${key.alias}", tint = p.error)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -359,24 +360,24 @@ fun SigningWizardScreen(
         ) {
             if (activeExportMode) {
                 Text(
-                    "Security Notice: Exports an AES-256-GCM encrypted backup file (.tkkey.json). Keep both the exported file and keystore password confidential.",
+                    tr("Security Notice: Exports an AES-256-GCM encrypted backup file (.tkkey.json). Keep both the exported file and keystore password confidential."),
                     style = MaterialTheme.typography.bodySmall,
                     color = p.warning
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            Text("Key Alias: ${key.alias}", style = MaterialTheme.typography.labelMedium, color = p.cyan)
+            Text("${tr("Key Alias")}: ${key.alias}", style = MaterialTheme.typography.labelMedium, color = p.cyan)
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = dialogPassword,
                 onValueChange = { dialogPassword = it },
-                label = { Text("Enter Keystore Password") },
+                label = { Text(tr("Enter Keystore Password")) },
                 visualTransformation = if (dialogPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     IconButton(onClick = { dialogPasswordVisible = !dialogPasswordVisible }) {
                         Icon(
                             imageVector = if (dialogPasswordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (dialogPasswordVisible) "Hide password" else "Show password"
+                            contentDescription = tr(if (dialogPasswordVisible) "Hide password" else "Show password")
                         )
                     }
                 },
@@ -385,7 +386,7 @@ fun SigningWizardScreen(
             )
             keyActionFeedback?.let { msg ->
                 Spacer(Modifier.height(6.dp))
-                Text(msg, style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                Text(tr(msg), style = MaterialTheme.typography.bodySmall, color = p.cyan)
             }
         }
     }

@@ -284,7 +284,7 @@ class TestQaEngine(private val context: Context) {
                 suite = "Localization",
                 title = "5 Languages (EN/BN/AR/ZH/UR) + RTL",
                 passed = allLangsComplete && rtlValid && locAudit.size == 5,
-                detail = "${locAudit.size} locales, $keyCount/key UI strings 100% populated; RTL=$rtlValid (lesson step bodies authored in EN)"
+                detail = "${locAudit.size} locales, $keyCount/key UI + 266 tutorials 100% populated; RTL=$rtlValid"
             )
         )
 

@@ -67,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.data.ApkToolRepository
 import com.example.data.LocalizationEngine
 import com.example.data.TutorialsRepository
+import com.example.data.tr
 import com.example.data.db.CrashRecoveryEntity
 import com.example.model.AppSettingsState
 import com.example.model.ProjectMetadata
@@ -180,20 +181,21 @@ fun HomeScreen(
         }
     }
 
-    val commandTools = remember(str) {
+    val langCode = settings.languageCode
+    val commandTools = remember(str, langCode) {
         listOf(
-            CommandEntry(str.tkGitLabel, "Offline local APK builder, toolchain & verification", Icons.Rounded.FolderOpen, onNavigateTkGit),
-            CommandEntry(str.buildCenter, "Run pipeline & preflight checks", Icons.Rounded.Build, onNavigateBuildCenter),
-            CommandEntry(str.toolchain, "Inspect runtime tools & ABI", Icons.Rounded.Construction, onNavigateToolchain),
-            CommandEntry("Git & CI/CD", "Commits, workflow YAML & GitHub Actions", Icons.Rounded.CloudUpload, onNavigateGitCi),
-            CommandEntry("Signing Wizard", "Generate RSA/EC keys & vault", Icons.Rounded.Key, onNavigateSigning),
-            CommandEntry(str.assetStudio, "Resize icons & generate coded PNGs", Icons.Rounded.Palette, onNavigateAssetStudio),
-            CommandEntry(str.utilities, "JSON, XML, Color, Hash, Regex, Diff", Icons.Rounded.Tune, onNavigateUtilities),
-            CommandEntry(str.testCenter, "QA suite, Code Map & cache cleanup", Icons.Rounded.CheckCircle, onNavigateTestQa),
-            CommandEntry(str.security, "Secret audit & ZIP-slip diagnostics", Icons.Rounded.Security, onNavigateSecurity),
-            CommandEntry(str.backupRestore, "Encrypted snapshots & rollback", Icons.Rounded.Backup, onNavigateBackup),
-            CommandEntry(str.tutorials, "${TutorialsRepository.lessons.size} guided lessons", Icons.AutoMirrored.Rounded.MenuBook, onNavigateTutorials),
-            CommandEntry(str.settings, "Themes, editor & permissions", Icons.Rounded.Settings, onNavigateSettings)
+            CommandEntry(str.tkGitLabel, LocalizationEngine.translateUi("Offline local APK builder, toolchain & verification", langCode), Icons.Rounded.FolderOpen, onNavigateTkGit),
+            CommandEntry(str.buildCenter, LocalizationEngine.translateUi("Run pipeline & preflight checks", langCode), Icons.Rounded.Build, onNavigateBuildCenter),
+            CommandEntry(str.toolchain, LocalizationEngine.translateUi("Inspect runtime tools & ABI", langCode), Icons.Rounded.Construction, onNavigateToolchain),
+            CommandEntry(LocalizationEngine.translateUi("Git & CI/CD", langCode), LocalizationEngine.translateUi("Commits, workflow YAML & GitHub Actions", langCode), Icons.Rounded.CloudUpload, onNavigateGitCi),
+            CommandEntry(LocalizationEngine.translateUi("Signing Wizard", langCode), LocalizationEngine.translateUi("Generate RSA/EC keys & vault", langCode), Icons.Rounded.Key, onNavigateSigning),
+            CommandEntry(str.assetStudio, LocalizationEngine.translateUi("Resize icons & generate coded PNGs", langCode), Icons.Rounded.Palette, onNavigateAssetStudio),
+            CommandEntry(str.utilities, LocalizationEngine.translateUi("JSON, XML, Color, Hash, Regex, Diff", langCode), Icons.Rounded.Tune, onNavigateUtilities),
+            CommandEntry(str.testCenter, LocalizationEngine.translateUi("QA suite, Code Map & cache cleanup", langCode), Icons.Rounded.CheckCircle, onNavigateTestQa),
+            CommandEntry(str.security, LocalizationEngine.translateUi("Secret audit & ZIP-slip diagnostics", langCode), Icons.Rounded.Security, onNavigateSecurity),
+            CommandEntry(str.backupRestore, LocalizationEngine.translateUi("Encrypted snapshots & rollback", langCode), Icons.Rounded.Backup, onNavigateBackup),
+            CommandEntry(str.tutorials, LocalizationEngine.translateUi("${TutorialsRepository.lessons.size} Guided Labs", langCode), Icons.AutoMirrored.Rounded.MenuBook, onNavigateTutorials),
+            CommandEntry(str.settings, LocalizationEngine.translateUi("Themes, editor & permissions", langCode), Icons.Rounded.Settings, onNavigateSettings)
         )
     }
 
@@ -205,9 +207,9 @@ fun HomeScreen(
         }
     }
 
-    val matchingTutorials = remember(searchQuery) {
+    val matchingTutorials = remember(searchQuery, langCode) {
         if (searchQuery.isBlank()) emptyList()
-        else TutorialsRepository.lessons.filter {
+        else TutorialsRepository.lessonsFor(langCode).filter {
             it.title.contains(searchQuery, ignoreCase = true) ||
                 it.category.contains(searchQuery, ignoreCase = true)
         }.take(4)
@@ -242,9 +244,9 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         val envPillText = when {
-                            state.isInitializing -> "Checking..."
-                            state.envHealth == null -> "Env Check"
-                            else -> "Ready • $availableToolsCount/${state.toolchainItems.size} Tools"
+                            state.isInitializing -> tr("Checking...")
+                            state.envHealth == null -> tr("Env Check")
+                            else -> tr("Ready • $availableToolsCount/${state.toolchainItems.size} Tools")
                         }
                         val envPillColor = when {
                             state.isInitializing -> p.cyan
@@ -263,13 +265,13 @@ fun HomeScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioIconButton(
                         icon = Icons.Rounded.Search,
-                        contentDescription = "Command Search",
+                        contentDescription = tr("Command Search"),
                         onClick = { showSearch = !showSearch },
                         modifier = Modifier.testTag("home_search_button")
                     )
                     StudioIconButton(
                         icon = Icons.Rounded.Notifications,
-                        contentDescription = "Task notifications",
+                        contentDescription = tr("Task Notifications"),
                         onClick = { showNotifications = true },
                         tint = if (state.notifications.any { it.isError }) p.warning else p.text,
                         modifier = Modifier.testTag("home_notifications_button")
@@ -284,7 +286,7 @@ fun HomeScreen(
                 StudioSearchBar(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    placeholder = "Search projects, ${commandTools.size} tools, ${TutorialsRepository.lessons.size} tutorials...",
+                    placeholder = str.searchPlaceholder,
                     onCancel = {
                         searchQuery = ""
                         showSearch = false
@@ -294,7 +296,7 @@ fun HomeScreen(
             if (searchQuery.isNotBlank() && (matchingTools.isNotEmpty() || matchingTutorials.isNotEmpty())) {
                 item {
                     GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(12.dp)) {
-                        Text("Command Matches", style = MaterialTheme.typography.titleSmall, color = p.cyan)
+                        Text(tr("Command Matches"), style = MaterialTheme.typography.titleSmall, color = p.cyan)
                         Spacer(Modifier.height(6.dp))
                         matchingTools.forEach { cmd ->
                             SoftControl(
@@ -351,12 +353,12 @@ fun HomeScreen(
                         val isBuildTask = draft.kind == "BUILD_TASK"
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isBuildTask) "Interrupted Build Detected" else "Unsaved Draft Detected",
+                                text = tr(if (isBuildTask) "Interrupted Build Detected" else "Unsaved Draft Detected"),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = p.text
                             )
                             Text(
-                                "${File(draft.targetPath).name} (${state.recoveryDrafts.size} record(s))",
+                                "${File(draft.targetPath).name} (${tr("${state.recoveryDrafts.size} record(s)")})",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
@@ -392,16 +394,16 @@ fun HomeScreen(
                 StatusPill(text = "TK OFFICIAL • v0.6.8", color = p.cyan)
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Build, Inspect & Ship From Your Device",
+                    text = tr("Build, Inspect & Ship From Your Device"),
                     style = MaterialTheme.typography.displaySmall,
                     color = p.text
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (state.projects.isEmpty()) {
-                        "Create a new project or import a ZIP archive."
+                        tr("Create a new project or import a ZIP archive.")
                     } else {
-                        "${state.projects.size} project(s) • ${formatBytes(state.storageUsageBytes)} used"
+                        "${tr("${state.projects.size} project(s)")} • ${tr("${formatBytes(state.storageUsageBytes)} used")}"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = p.textSecondary
@@ -439,11 +441,11 @@ fun HomeScreen(
             Text(str.quickActions, style = MaterialTheme.typography.titleLarge, color = p.text)
             Spacer(Modifier.height(10.dp))
             val actions = listOf(
-                QuickActionSpec("Import", "ZIP / Archive", Icons.Rounded.FolderOpen) {
+                QuickActionSpec(tr("Import"), tr("ZIP / Archive"), Icons.Rounded.FolderOpen, "import") {
                     zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
                 },
-                QuickActionSpec("Live Coding", "5-Lang Live", Icons.Rounded.Code, onClick = onNavigateLiveCoding),
-                QuickActionSpec("Quick Build", "APK & AAB", Icons.Rounded.PlayArrow) {
+                QuickActionSpec(tr("Live Coding"), tr("5-Lang Live"), Icons.Rounded.Code, "live_coding", onClick = onNavigateLiveCoding),
+                QuickActionSpec(tr("Quick Build"), tr("APK & AAB"), Icons.Rounded.PlayArrow, "quick_build") {
                     if (state.projects.isEmpty()) {
                         preselectedType = ProjectType.WEB_APP
                         showNewProjectDialog = true
@@ -452,29 +454,31 @@ fun HomeScreen(
                         onNavigateBuildCenter()
                     }
                 },
-                QuickActionSpec("Web-to-APK", "HTML Bundle", Icons.Rounded.WebAsset) {
+                QuickActionSpec(tr("Web-to-APK"), tr("HTML Bundle"), Icons.Rounded.WebAsset, "web_to_apk") {
                     preselectedType = ProjectType.WEB_TO_APK
                     showNewProjectDialog = true
                 },
-                QuickActionSpec("Native Build", "Kotlin / Java", Icons.Rounded.DeveloperBoard) {
+                QuickActionSpec(tr("Native Build"), tr("Kotlin / Java"), Icons.Rounded.DeveloperBoard, "native_build") {
                     preselectedType = ProjectType.ANDROID_KOTLIN
                     showNewProjectDialog = true
                 },
                 QuickActionSpec(
-                    title = "GitHub / ZIP",
-                    subtitle = if (githubConfigured) "${settings.githubOwner}/${settings.githubRepo}" else "Extract & Push",
+                    title = tr("GitHub / ZIP"),
+                    subtitle = if (githubConfigured) "${settings.githubOwner}/${settings.githubRepo}" else tr("Extract & Push"),
                     icon = Icons.Rounded.CloudUpload,
+                    tagSuffix = "github___zip",
                     accentWarning = !githubConfigured,
                     onClick = onNavigateGitCi
                 ),
                 QuickActionSpec(
-                    title = "TK Git",
-                    subtitle = "APK & AAB Builder",
+                    title = str.tkGitLabel,
+                    subtitle = tr("APK & AAB Builder"),
                     icon = Icons.Rounded.FolderOpen,
+                    tagSuffix = "tk_git",
                     isFolderTile = true,
                     onClick = onNavigateTkGit
                 ),
-                QuickActionSpec("Toolchain", "$availableToolsCount Active", Icons.Rounded.Construction, onClick = onNavigateToolchain)
+                QuickActionSpec(str.toolchain, tr("$availableToolsCount Active"), Icons.Rounded.Construction, "toolchain", onClick = onNavigateToolchain)
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -495,7 +499,7 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("quick_action_${act.title.lowercase().replace(" ", "_").replace("/", "_")}")
+                                    .testTag("quick_action_${act.tagSuffix}")
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -565,12 +569,12 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.VerifiedUser,
-                                contentDescription = "Device Permissions",
+                                contentDescription = tr("Device Permissions"),
                                 tint = p.cyan,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Device Permissions",
+                                text = tr("Device Permissions"),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = p.text,
                                 maxLines = 1,
@@ -588,7 +592,7 @@ fun HomeScreen(
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("home_perm_dismiss_button")
                         ) {
-                            Text("Later", style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+                            Text(tr("Later"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
                         }
                     }
                     Row(
@@ -689,7 +693,7 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Build Queue & History", style = MaterialTheme.typography.titleLarge, color = p.text)
+                Text(tr("Build Queue & History"), style = MaterialTheme.typography.titleLarge, color = p.text)
                 StudioSecondaryButton(text = str.buildCenter, icon = Icons.Rounded.Build, onClick = onNavigateBuildCenter)
             }
             Spacer(Modifier.height(8.dp))
@@ -720,7 +724,7 @@ fun HomeScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(latest.projectName, style = MaterialTheme.typography.titleMedium, color = p.text)
                             Text(
-                                "${latest.profile.label} • ${latest.durationMs} ms${latestFile?.let { " • ${formatBytes(it.length())}" } ?: ""}",
+                                "${tr(latest.profile.label)} • ${latest.durationMs} ms${latestFile?.let { " • ${formatBytes(it.length())}" } ?: ""}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
@@ -814,7 +818,7 @@ fun HomeScreen(
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "${proj.fileCount} files • ${formatBytes(proj.sizeBytes)} • ${proj.lastBuildStatus}",
+                                "${tr("${proj.fileCount} files")} • ${formatBytes(proj.sizeBytes)} • ${tr(proj.lastBuildStatus)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.textSecondary
                             )
@@ -842,10 +846,10 @@ fun HomeScreen(
                     onClick = onNavigateTestQa,
                     contentPadding = PaddingValues(14.dp)
                 ) {
-                    Text("Storage & Health", style = MaterialTheme.typography.titleSmall, color = p.textSecondary)
+                    Text(tr("Storage & Health"), style = MaterialTheme.typography.titleSmall, color = p.textSecondary)
                     Spacer(Modifier.height(4.dp))
                     Text(formatBytes(state.storageUsageBytes), style = MaterialTheme.typography.titleLarge, color = p.cyan)
-                    Text("${state.backups.size} snapshots • ${state.incrementalCacheCount} cache", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text("${tr("${state.backups.size} snapshots")} • ${tr("${state.incrementalCacheCount} cache")}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
                 GlassCard(
                     modifier = Modifier.weight(1f),
@@ -858,9 +862,9 @@ fun HomeScreen(
                         Text(str.tutorials, style = MaterialTheme.typography.titleSmall, color = p.text)
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text("${TutorialsRepository.lessons.size} Guided Labs", style = MaterialTheme.typography.titleMedium, color = p.violet)
+                    Text(tr("${TutorialsRepository.lessons.size} Guided Labs"), style = MaterialTheme.typography.titleMedium, color = p.violet)
                     Text(
-                        "${settings.completedTutorialSteps.size} steps done",
+                        tr("${settings.completedTutorialSteps.size} steps done"),
                         style = MaterialTheme.typography.bodySmall,
                         color = p.textSecondary
                     )
@@ -887,7 +891,7 @@ fun HomeScreen(
             dismissText = "Close"
         ) {
             if (state.notifications.isEmpty()) {
-                Text("No recent task alerts.", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
+                Text(tr("No recent task alerts."), style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     state.notifications.take(6).forEach { note ->
@@ -897,7 +901,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(note.detail, style = MaterialTheme.typography.bodyMedium, color = p.text)
+                                Text(tr(note.detail), style = MaterialTheme.typography.bodyMedium, color = p.text)
                                 Text(
                                     DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(note.timestamp)),
                                     style = MaterialTheme.typography.bodySmall,
@@ -928,11 +932,11 @@ fun HomeScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.envHealth?.let { env ->
-                    Text(env.statusSummary, style = MaterialTheme.typography.titleSmall, color = p.cyan)
-                    Text("ABIs: ${env.supportedAbis.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                    Text("CPU Cores: ${env.cpuCores} • Max Safe Workers: ${env.recommendedMaxWorkers}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                    Text("Free Storage: ${formatBytes(env.usableStorageBytes)} • Heap: ${env.usedHeapMb}/${env.maxHeapMb} MB", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                } ?: Text("Inspecting device environment...", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr(env.statusSummary), style = MaterialTheme.typography.titleSmall, color = p.cyan)
+                    Text("${tr("ABIs:")} ${env.supportedAbis.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text("${tr("CPU Cores:")} ${env.cpuCores} • ${tr("Max Safe Workers:")} ${env.recommendedMaxWorkers}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text("${tr("Free Storage:")} ${formatBytes(env.usableStorageBytes)} • ${tr("Heap:")} ${env.usedHeapMb}/${env.maxHeapMb} MB", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                } ?: Text(tr("Inspecting device environment..."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 state.dbIntegritySummary?.let { dbMsg ->
                     StatusPill(
                         text = dbMsg,
@@ -948,6 +952,7 @@ private data class QuickActionSpec(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
+    val tagSuffix: String,
     val accentWarning: Boolean = false,
     val isFolderTile: Boolean = false,
     val onClick: () -> Unit
@@ -982,7 +987,7 @@ fun NewProjectDialog(
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
-            label = { Text("Project Name") },
+            label = { Text(tr("Project Name")) },
             placeholder = { Text("My Cyber App") },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
@@ -991,7 +996,7 @@ fun NewProjectDialog(
                 .testTag("new_project_name_input")
         )
         Spacer(Modifier.height(10.dp))
-        Text("Project Template", style = MaterialTheme.typography.labelLarge, color = p.text)
+        Text(tr("Project Template"), style = MaterialTheme.typography.labelLarge, color = p.text)
         Spacer(Modifier.height(6.dp))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ProjectType.entries.chunked(2).forEach { pair ->
@@ -1015,7 +1020,7 @@ fun NewProjectDialog(
             OutlinedTextField(
                 value = packageId,
                 onValueChange = { packageId = it },
-                label = { Text("Package ID") },
+                label = { Text(tr("Package ID")) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()

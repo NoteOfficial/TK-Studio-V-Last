@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ApkToolRepository
 import com.example.data.LocalStrings
+import com.example.data.tr
 import com.example.model.ApkInspectionReport
 import com.example.model.SigningKeyInfo
 import com.example.ui.components.EmptyStateView
@@ -126,7 +127,7 @@ fun ApkToolScreen(
             ) {
                 Column {
                     Text(str.navApkTool, style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text("Inspector • Verify • Compare • Extract • Hash", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("Inspector • Verify • Compare • Extract • Hash"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
                 SoftChip(
                     label = if (compareMode) "Compare On" else "Compare",
@@ -270,7 +271,7 @@ fun ApkToolScreen(
         if (compareMode) {
             item {
                 GlassCard(glowAccent = p.violet, contentPadding = PaddingValues(14.dp)) {
-                    Text("Compare Two APKs", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text(tr("Compare Two APKs"), style = MaterialTheme.typography.titleMedium, color = p.text)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         StudioSecondaryButton(
@@ -288,19 +289,19 @@ fun ApkToolScreen(
                         Spacer(Modifier.height(10.dp))
                         val sign = if (cmp.sizeDeltaBytes >= 0) "+" else ""
                         Text(
-                            "Size Delta: $sign${formatBytes(cmp.sizeDeltaBytes)} • SHA Match: ${cmp.sha256Match} • Sig Match: ${cmp.signatureMatch}",
+                            tr("Size Delta: $sign${formatBytes(cmp.sizeDeltaBytes)} • SHA Match: ${cmp.sha256Match} • Sig Match: ${cmp.signatureMatch}"),
                             style = MaterialTheme.typography.bodySmall,
                             color = p.cyan
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Added: ${cmp.addedFiles.size} • Removed: ${cmp.removedFiles.size} • Modified: ${cmp.modifiedFiles.size}",
+                            tr("Added: ${cmp.addedFiles.size} • Removed: ${cmp.removedFiles.size} • Modified: ${cmp.modifiedFiles.size}"),
                             style = MaterialTheme.typography.bodySmall,
                             color = p.text
                         )
                         if (cmp.addedPermissions.isNotEmpty() || cmp.removedPermissions.isNotEmpty()) {
                             Text(
-                                "+Perms: ${cmp.addedPermissions.size} | -Perms: ${cmp.removedPermissions.size}",
+                                "+${tr("Perms")}: ${cmp.addedPermissions.size} | -${tr("Perms")}: ${cmp.removedPermissions.size}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.warning
                             )
@@ -345,7 +346,7 @@ fun ApkToolScreen(
                     if (report.permissions.isEmpty()) {
                         item {
                             GlassCard {
-                                Text("No requested permissions found in AndroidManifest.xml.", color = p.textSecondary)
+                                Text(tr("No requested permissions found in AndroidManifest.xml."), color = p.textSecondary)
                             }
                         }
                     } else {
@@ -399,7 +400,7 @@ fun ApkToolScreen(
             }
         ) {
             Text(
-                "ZipAligns and signs with v1 JAR + APK Signature Scheme v2.",
+                tr("ZipAligns and signs with v1 JAR + APK Signature Scheme v2."),
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )
@@ -428,7 +429,7 @@ fun ApkToolScreen(
                 OutlinedTextField(
                     value = keyPassword,
                     onValueChange = { keyPassword = it },
-                    label = { Text("Password for ${selectedVaultKey?.alias}") },
+                    label = { Text(tr("Password for ${selectedVaultKey?.alias}")) },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -466,20 +467,20 @@ private fun ApkOverviewTab(report: ApkInspectionReport) {
             color = if (sdkCompat.isInstallableOnDevice) p.success else p.error
         )
         Spacer(Modifier.height(4.dp))
-        Text(sdkCompat.guidance, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+        Text(tr(sdkCompat.guidance), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
         Spacer(Modifier.height(10.dp))
-        InfoKV("Version", "${report.versionName} (code ${report.versionCode})")
+        InfoKV("Version", "${report.versionName} (${tr("code")} ${report.versionCode})")
         InfoKV("SDK", "minSdk ${report.minSdk ?: "?"} • targetSdk ${report.targetSdk ?: "?"}")
-        InfoKV("Size", "${formatBytes(report.sizeBytes)} (${report.entries.size} files)")
+        InfoKV("Size", "${formatBytes(report.sizeBytes)} (${report.entries.size} ${tr("files")})")
         InfoKV("DEX / ABIs", "${report.dexCount} DEX • ${report.abis.ifEmpty { listOf("universal") }.joinToString(", ")}")
-        InfoKV("ZipAlign", if (report.isZipAligned) "Verified" else "Unaligned STORED entries")
+        InfoKV("ZipAlign", if (report.isZipAligned) tr("Verified") else tr("Unaligned STORED entries"))
         Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Cryptographic Hashes", style = MaterialTheme.typography.titleSmall, color = p.text)
+            Text(tr("Cryptographic Hashes"), style = MaterialTheme.typography.titleSmall, color = p.text)
             SoftChip(
                 label = "Copy SHA-256",
                 selected = false,
@@ -493,7 +494,7 @@ private fun ApkOverviewTab(report: ApkInspectionReport) {
         if (report.parseNotes.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             report.parseNotes.forEach { note ->
-                Text("• $note", style = MaterialTheme.typography.bodySmall, color = p.warning)
+                Text("• ${tr(note)}", style = MaterialTheme.typography.bodySmall, color = p.warning)
             }
         }
     }
@@ -511,7 +512,7 @@ private fun ApkComponentsTab(report: ApkInspectionReport) {
         Spacer(Modifier.height(10.dp))
         ComponentGroup("Providers", report.providers)
         if (report.activities.isEmpty() && report.services.isEmpty() && report.receivers.isEmpty() && report.providers.isEmpty()) {
-            Text("No exported/declared manifest components parsed.", color = p.textSecondary)
+            Text(tr("No exported/declared manifest components parsed."), color = p.textSecondary)
         }
     }
 }
@@ -519,7 +520,7 @@ private fun ApkComponentsTab(report: ApkInspectionReport) {
 @Composable
 private fun ComponentGroup(title: String, items: List<String>) {
     val p = StudioTheme.palette
-    Text("$title (${items.size})", style = MaterialTheme.typography.titleSmall, color = p.cyan)
+    Text("${tr(title)} (${items.size})", style = MaterialTheme.typography.titleSmall, color = p.cyan)
     items.take(20).forEach { c ->
         Text("• $c", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFontFamily, color = p.text)
     }
@@ -540,12 +541,12 @@ private fun ApkSignatureTab(report: ApkInspectionReport) {
             VerificationCheckCanvas(verified = report.isVerifiedSignature, size = 44.dp)
             Column {
                 Text(
-                    if (report.isVerifiedSignature) "Signature Verified" else "Unsigned / Unverified",
+                    tr(if (report.isVerifiedSignature) "Signature Verified" else "Unsigned / Unverified"),
                     style = MaterialTheme.typography.titleMedium,
                     color = p.text
                 )
                 Text(
-                    report.signatureSchemes.ifEmpty { listOf("No signature schemes found") }.joinToString(" • "),
+                    report.signatureSchemes.ifEmpty { listOf(tr("No signature schemes found")) }.joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall,
                     color = p.textSecondary
                 )
@@ -553,8 +554,8 @@ private fun ApkSignatureTab(report: ApkInspectionReport) {
         }
         Spacer(Modifier.height(12.dp))
         report.signingCerts.forEach { cert ->
-            Text("Subject: ${cert.subject}", style = MaterialTheme.typography.bodySmall, color = p.text)
-            Text("Algorithm: ${cert.algorithm}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+            Text("${tr("Subject:")} ${cert.subject}", style = MaterialTheme.typography.bodySmall, color = p.text)
+            Text("${tr("Algorithm:")} ${cert.algorithm}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
             Text("SHA-256: ${cert.sha256Fingerprint}", style = MaterialTheme.typography.labelSmall, color = p.cyan)
             Spacer(Modifier.height(8.dp))
         }
@@ -570,7 +571,7 @@ private fun InfoKV(label: String, value: String) {
             .padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+        Text(tr(label), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
         Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = p.text)
     }
 }

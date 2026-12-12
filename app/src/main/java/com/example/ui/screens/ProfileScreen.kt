@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.example.data.LocalizationEngine
 import com.example.data.TechnicalLtrText
+import com.example.data.tr
 import com.example.model.AppSettingsState
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftControl
@@ -87,15 +88,15 @@ fun ProfileScreen(
     val str = remember(settings.languageCode) { LocalizationEngine.stringsFor(settings.languageCode) }
 
     val shortcuts = listOf(
-        ProfileShortcut("TK Git", "tk_git", Icons.Rounded.FolderOpen, onNavigateTkGit),
+        ProfileShortcut(tr("TK Git"), "tk_git", Icons.Rounded.FolderOpen, onNavigateTkGit),
         ProfileShortcut(str.myApplications, "my_applications", Icons.Rounded.Android, onNavigateMyApplications),
         ProfileShortcut(str.navProject, "my_projects", Icons.Rounded.Folder, onNavigateProjects),
         ProfileShortcut(str.buildCenter, "build_history", Icons.Rounded.History, onNavigateBuildCenter),
         ProfileShortcut(str.gitAndCi, "git_and_github", Icons.Rounded.AccountTree, onNavigateGitCi),
-        ProfileShortcut("CI/CD", "ci_cd", Icons.Rounded.CloudUpload, onNavigateGitCi),
-        ProfileShortcut("Workflows", "workflows", Icons.Rounded.Build, onNavigateGitCi),
-        ProfileShortcut("Artifacts", "artifacts", Icons.Rounded.Inventory2, onNavigateGitCi),
-        ProfileShortcut("Releases", "releases", Icons.Rounded.CheckCircle, onNavigateGitCi),
+        ProfileShortcut(tr("CI/CD"), "ci_cd", Icons.Rounded.CloudUpload, onNavigateGitCi),
+        ProfileShortcut(tr("Workflows"), "workflows", Icons.Rounded.Build, onNavigateGitCi),
+        ProfileShortcut(tr("Artifacts"), "artifacts", Icons.Rounded.Inventory2, onNavigateGitCi),
+        ProfileShortcut(tr("Releases"), "releases", Icons.Rounded.CheckCircle, onNavigateGitCi),
         ProfileShortcut(str.toolchain, "toolchain", Icons.Rounded.Construction, onNavigateToolchain),
         ProfileShortcut("SDK", "sdk", Icons.Rounded.DeveloperBoard, onNavigateToolchain),
         ProfileShortcut(str.signingKeys, "signing_keys", Icons.Rounded.Key, onNavigateSigning),
@@ -103,7 +104,7 @@ fun ProfileScreen(
         ProfileShortcut(str.navApkTool, "apk_inspector", Icons.Rounded.VerifiedUser, onNavigateApkTool),
         ProfileShortcut(str.tutorials, "tutorials", Icons.AutoMirrored.Rounded.MenuBook, onNavigateTutorials),
         ProfileShortcut(str.testCenter, "test_center", Icons.Rounded.CheckCircle, onNavigateTestQa),
-        ProfileShortcut("Code Map", "code_map", Icons.Rounded.Radar, onNavigateTestQa),
+        ProfileShortcut(tr("Code Map"), "code_map", Icons.Rounded.Radar, onNavigateTestQa),
         ProfileShortcut(str.utilities, "dev_utilities", Icons.Rounded.Tune, onNavigateUtilities),
         ProfileShortcut(str.backupRestore, "backup_and_restore", Icons.Rounded.Backup, onNavigateBackup),
         ProfileShortcut(str.security, "privacy_and_security", Icons.Rounded.Security, onNavigateSecurity),
@@ -204,9 +205,9 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SummaryBox(str.navProject, LocalizationEngine.formatNumber(settings.languageCode, state.projects.size.toLong()), Modifier.weight(1f))
-                SummaryBox("Apps", LocalizationEngine.formatNumber(settings.languageCode, state.myApplications.size.toLong()), Modifier.weight(1f))
-                SummaryBox("Builds", LocalizationEngine.formatNumber(settings.languageCode, state.buildHistory.size.toLong()), Modifier.weight(1f))
-                SummaryBox("Storage", formatBytes(state.storageUsageBytes), Modifier.weight(1f))
+                SummaryBox(tr("Apps"), LocalizationEngine.formatNumber(settings.languageCode, state.myApplications.size.toLong()), Modifier.weight(1f))
+                SummaryBox(tr("Builds"), LocalizationEngine.formatNumber(settings.languageCode, state.buildHistory.size.toLong()), Modifier.weight(1f))
+                SummaryBox(tr("Storage"), formatBytes(state.storageUsageBytes), Modifier.weight(1f))
             }
         }
 
@@ -221,8 +222,8 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Latest Build: ${recent.projectName}", style = MaterialTheme.typography.titleSmall, color = p.text)
-                            Text("${recent.profile.label} • ${recent.durationMs}ms", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text(tr("Latest Build: ${recent.projectName}"), style = MaterialTheme.typography.titleSmall, color = p.text)
+                            Text("${tr(recent.profile.label)} • ${recent.durationMs}ms", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                         StatusPill(recent.stage.label, if (recent.success) p.success else p.error)
                     }
@@ -232,7 +233,7 @@ fun ProfileScreen(
 
         // Studio Shortcut Grid (all wired to real modules)
         item {
-            Text("Studio Shortcuts", style = MaterialTheme.typography.titleLarge, color = p.text)
+            Text(tr("Studio Shortcuts"), style = MaterialTheme.typography.titleLarge, color = p.text)
             Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 shortcuts.chunked(2).forEach { pair ->

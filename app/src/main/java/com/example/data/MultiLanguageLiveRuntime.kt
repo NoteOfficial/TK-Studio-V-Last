@@ -33,7 +33,9 @@ data class LanguageExecutionResult(
     val diagnostics: List<LanguageDiagnostic>,
     val uiNodes: List<NativeUiNode> = emptyList(),
     val generatedHtml: String? = null,
-    val executionMs: Long = 0L
+    val executionMs: Long = 0L,
+    val sourceHash: Int = 0,
+    val detectedInputPrompts: List<String> = emptyList()
 )
 
 /**
@@ -119,8 +121,24 @@ object MultiLanguageLiveRuntime {
             }
         }
 
-        val entryFile = preferredSourceFile?.takeIf { it.isFile && it.extension.lowercase() in setOf("tsx", "jsx", "js", "ts") }
-            ?: resolveNextJsOrReactEntry(projectDir)
+        val candidatePreferred = preferredSourceFile?.takeIf {
+            it.isFile && it.extension.lowercase() in setOf("tsx", "jsx", "js", "ts")
+        }
+        val preferredIsRouteOrDefault = candidatePreferred?.let { pf ->
+            val rel = runCatching { pf.relativeTo(projectDir).path.replace(File.separatorChar, '/') }.getOrDefault(pf.name)
+            val nameNoExt = pf.nameWithoutExtension
+            val isRoute = nameNoExt == "page" || nameNoExt == "App" || nameNoExt == "index" ||
+                rel.startsWith("pages/") || rel.startsWith("src/pages/")
+            val canon = runCatching { pf.canonicalPath }.getOrDefault(pf.absolutePath)
+            val pfText = unsavedTabsByCanonicalPath[canon] ?: runCatching { pf.readText() }.getOrDefault("")
+            isRoute || Regex("""\bexport\s+default\b""").containsMatchIn(pfText)
+        } == true
+
+        val entryFile = if (preferredIsRouteOrDefault) {
+            candidatePreferred
+        } else {
+            resolveNextJsOrReactEntry(projectDir) ?: candidatePreferred
+        }
 
         if (entryFile == null) {
             diagnostics.add(LanguageDiagnostic(1, "ERROR", "No Next.js/React entry component (.tsx/.jsx) found in project."))
@@ -150,19 +168,55 @@ object MultiLanguageLiveRuntime {
                 runCatching { it.relativeTo(projectDir).path.replace(File.separatorChar, '/') }.getOrDefault(it.name)
             }
 
+        // Discover App Router & Pages Router routes so Link / useRouter switches pages natively offline
+        val routeToModuleRel = linkedMapOf<String, String>()
+        val pageExts = setOf("tsx", "jsx", "js")
+        allModuleFiles.keys.sorted().forEach { rel ->
+            val fileName = rel.substringAfterLast('/')
+            val nameNoExt = fileName.substringBeforeLast('.')
+            val ext = fileName.substringAfterLast('.', "").lowercase()
+            if (ext !in pageExts) return@forEach
+            val routePath = when {
+                (rel.startsWith("src/app/") || rel.startsWith("app/")) && nameNoExt == "page" -> {
+                    val mid = rel.removePrefix("src/").removePrefix("app/")
+                        .removeSuffix("/$fileName").removeSuffix(fileName)
+                        .split('/')
+                        .filter { it.isNotBlank() && !it.startsWith("(") }
+                        .joinToString("/")
+                    if (mid.isEmpty()) "/" else "/$mid"
+                }
+                (rel.startsWith("src/pages/") || rel.startsWith("pages/")) &&
+                    !nameNoExt.startsWith("_") &&
+                    !rel.contains("/api/") -> {
+                    val mid = rel.removePrefix("src/").removePrefix("pages/")
+                        .substringBeforeLast('.')
+                        .removeSuffix("/index")
+                        .let { if (it == "index") "" else it }
+                    if (mid.isEmpty()) "/" else "/$mid"
+                }
+                else -> null
+            }
+            if (routePath != null && !routeToModuleRel.containsKey(routePath)) {
+                routeToModuleRel[routePath] = rel
+            }
+        }
         val entryRel = runCatching { entryFile.relativeTo(projectDir).path.replace(File.separatorChar, '/') }
             .getOrDefault(entryFile.name)
+        val layoutRel = listOf("src/app/layout.tsx", "src/app/layout.jsx", "app/layout.tsx", "app/layout.jsx")
+            .firstOrNull { allModuleFiles.containsKey(it) }
 
-        // Recursively collect reachable local modules + precomputed import resolution table
+        // Recursively collect reachable local modules across entry, routes, and layout
         val hasSrcRoot = File(projectDir, "src").isDirectory
         val collectedModules = linkedMapOf<String, String>()
         val resolveTable = linkedMapOf<String, String>()
         val queue = ArrayDeque<String>()
         queue.addLast(entryRel)
+        layoutRel?.let { if (it != entryRel) queue.addLast(it) }
+        routeToModuleRel.values.forEach { if (it != entryRel) queue.addLast(it) }
 
         val importSpecRegex = Regex("""(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']""")
 
-        while (queue.isNotEmpty() && collectedModules.size < 120) {
+        while (queue.isNotEmpty() && collectedModules.size < 140) {
             val curRel = queue.removeFirst()
             if (collectedModules.containsKey(curRel)) continue
             val modFile = allModuleFiles[curRel] ?: File(projectDir, curRel).takeIf { it.isFile } ?: continue
@@ -209,8 +263,18 @@ object MultiLanguageLiveRuntime {
             }
             append("}")
         }
+        val routesMapJs = buildString {
+            append("{")
+            val entriesList = routeToModuleRel.entries.toList()
+            entriesList.forEachIndexed { idx, (r, m) ->
+                val comma = if (idx < entriesList.lastIndex) "," else ""
+                append("${jsonQuote(r)}: ${jsonQuote(m)}$comma")
+            }
+            append("}")
+        }
 
         val escapedEntryRel = jsonQuote(entryRel)
+        val escapedLayoutRel = layoutRel?.let { jsonQuote(it) } ?: "null"
         val escapedTitle = appTitle.replace("<", "&lt;").replace(">", "&gt;")
 
         val html = """
@@ -339,9 +403,41 @@ object MultiLanguageLiveRuntime {
       return ctx;
     }
 
+    var __currentRoute = '/';
+    var __routeHistory = ['/'];
+    var __tkRoutes = {};
+    var __tkLayoutComp = null;
+
+    function __navigateTo(href, replace) {
+      if (!href || typeof href !== 'string') return;
+      var target = href.split('?')[0].split('#')[0] || '/';
+      if (target[0] !== '/') target = '/' + target;
+      if (target.length > 1 && target.slice(-1) === '/') target = target.slice(0, -1);
+      if (__tkRoutes[target]) {
+        __currentRoute = target;
+        if (!replace) __routeHistory.push(target);
+        __stateSlots = [];
+        __effectSlots = [];
+        __rootComponent = __loadRouteComponent(target);
+        __mountRoot();
+        window.scrollTo(0, 0);
+      }
+    }
+
     var Fragment = function(props) { return props && props.children ? props.children : []; };
     var Link = function(props) {
-      return __h('a', Object.assign({}, props || {}, { href: (props && props.href) || '#' }), props && props.children);
+      var href = (props && props.href) || '#';
+      var origClick = props && props.onClick;
+      return __h('a', Object.assign({}, props || {}, {
+        href: href,
+        onClick: function(ev) {
+          if (origClick) origClick(ev);
+          if (typeof href === 'string' && href.indexOf('/') === 0 && __tkRoutes[href.split('?')[0]]) {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            __navigateTo(href, false);
+          }
+        }
+      }), props && props.children);
     };
     var Image = function(props) {
       var src = props && props.src && typeof props.src === 'object' ? props.src.src : (props && props.src);
@@ -361,6 +457,25 @@ object MultiLanguageLiveRuntime {
         }
       }
       return out.join(' ');
+    }
+
+    function __makeFontShim() {
+      if (typeof Proxy === 'undefined') return {};
+      return new Proxy({}, {
+        get: function(_, prop) {
+          if (prop === '__esModule') return true;
+          return function() {
+            return { className: 'font-sans', variable: '--font-sans', style: { fontFamily: 'system-ui, -apple-system, sans-serif' } };
+          };
+        }
+      });
+    }
+
+    function __makeCssModuleProxy() {
+      if (typeof Proxy === 'undefined') return {};
+      return new Proxy({}, {
+        get: function(_, prop) { return typeof prop === 'string' ? prop : ''; }
+      });
     }
 
     function __makeIconProxy() {
@@ -427,10 +542,13 @@ object MultiLanguageLiveRuntime {
       if (typeof vnode !== 'object' || !vnode.tag) {
         return document.createTextNode(String(vnode));
       }
+      var rawTag = String(vnode.tag).toLowerCase();
+      if (rawTag === 'html' || rawTag === 'body') rawTag = 'div';
+      if (rawTag === 'head') return document.createTextNode('');
       var isSvg = Boolean(__SVG_TAGS[vnode.tag]);
       var el = isSvg
         ? document.createElementNS('http://www.w3.org/2000/svg', vnode.tag)
-        : document.createElement(vnode.tag);
+        : document.createElement(rawTag);
       var props = vnode.props || {};
       Object.keys(props).forEach(function(k) {
         if (k === 'children' || k === 'key' || k === 'ref') return;
@@ -480,6 +598,18 @@ object MultiLanguageLiveRuntime {
         while (i < n && depth > 0) {
           var c = src[i];
           if (c === '"' || c === "'" || c === '`') { expr += readString(c); continue; }
+          if (src.slice(i, i + 2) === '/*') {
+            i += 2;
+            while (i < n && src.slice(i, i + 2) !== '*/') i++;
+            if (src.slice(i, i + 2) === '*/') i += 2;
+            expr += ' ';
+            continue;
+          }
+          if (src.slice(i, i + 2) === '//') {
+            while (i < n && src[i] !== '\n') i++;
+            expr += '\n';
+            continue;
+          }
           if (c === '{') { depth++; expr += c; i++; continue; }
           if (c === '}') { depth--; if (depth === 0) { i++; break; } expr += c; i++; continue; }
           if (c === '<' && (src[i + 1] === '>' || /[A-Za-z]/.test(src[i + 1] || ''))) {
@@ -506,6 +636,8 @@ object MultiLanguageLiveRuntime {
         var props = [];
         while (i < n) {
           skipWs();
+          if (src.slice(i, i + 2) === '//') { while (i < n && src[i] !== '\n') i++; continue; }
+          if (src.slice(i, i + 2) === '/*') { i += 2; while (i < n && src.slice(i, i + 2) !== '*/') i++; i += 2; continue; }
           if (src.slice(i, i + 2) === '/>') {
             i += 2;
             var pObj = props.length ? '{' + props.join(', ') + '}' : 'null';
@@ -587,14 +719,154 @@ object MultiLanguageLiveRuntime {
       return out;
     }
 
+    var __twStyleTag = null;
+    var __twGenerated = {};
+    var __twColors = {
+      slate:'#64748b', gray:'#6b7280', zinc:'#71717a', neutral:'#737373', stone:'#78716c',
+      red:'#ef4444', orange:'#f97316', amber:'#f59e0b', yellow:'#eab308', lime:'#84cc16',
+      green:'#22c55e', emerald:'#10b981', teal:'#14b8a6', cyan:'#06b6d4', sky:'#0ea5e9',
+      blue:'#3b82f6', indigo:'#6366f1', violet:'#8b5cf6', purple:'#a855f7', fuchsia:'#d946ef',
+      pink:'#ec4899', rose:'#f43f5e'
+    };
+    var __twShades = {
+      '50':0.95,'100':0.9,'200':0.78,'300':0.65,'400':0.5,'500':0.42,'600':0.34,
+      '700':0.26,'800':0.18,'900':0.11,'950':0.06
+    };
+    function __resolveTwColor(tok) {
+      if (!tok) return null;
+      var parts = tok.split('/');
+      var base = parts[0], alpha = parts[1] ? (parseInt(parts[1], 10) / 100) : null;
+      if (base === 'white') return alpha != null ? 'rgba(255,255,255,' + alpha + ')' : '#ffffff';
+      if (base === 'black') return alpha != null ? 'rgba(0,0,0,' + alpha + ')' : '#000000';
+      if (base === 'transparent') return 'transparent';
+      var m = base.match(/^([a-z]+)-(\d{2,3})$/);
+      if (m && __twColors[m[1]]) {
+        var hex = __twColors[m[1]].slice(1);
+        var r = parseInt(hex.slice(0,2),16), g = parseInt(hex.slice(2,4),16), b = parseInt(hex.slice(4,6),16);
+        var sh = parseInt(m[2], 10);
+        if (sh < 500) {
+          var t = (500 - sh) / 480;
+          r = Math.round(r + (255 - r) * t); g = Math.round(g + (255 - g) * t); b = Math.round(b + (255 - b) * t);
+        } else if (sh > 500) {
+          var d = (sh - 500) / 520;
+          r = Math.round(r * (1 - d * 0.72)); g = Math.round(g * (1 - d * 0.72)); b = Math.round(b * (1 - d * 0.72));
+        }
+        return alpha != null ? 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')' : 'rgb(' + r + ',' + g + ',' + b + ')';
+      }
+      if (/^\[#.+\]$/.test(base)) return base.slice(1, -1);
+      return null;
+    }
+    function __twPx(u) {
+      if (u === 'px') return '1px';
+      if (u === 'full') return '100%';
+      if (u === 'screen') return '100vh';
+      if (u === 'auto') return 'auto';
+      var n = parseFloat(u);
+      return isNaN(n) ? null : (n * 4) + 'px';
+    }
+    function __escCss(c) { return c.replace(/[^A-Za-z0-9_-]/g, function(ch){ return '\\' + ch; }); }
+    function __compileTwRule(cls) {
+      if (__twGenerated[cls]) return '';
+      __twGenerated[cls] = 1;
+      var media = '', raw = cls;
+      if (raw.indexOf('sm:') === 0) { media = '@media(min-width:640px){'; raw = raw.slice(3); }
+      else if (raw.indexOf('md:') === 0) { media = '@media(min-width:768px){'; raw = raw.slice(3); }
+      else if (raw.indexOf('lg:') === 0) { media = '@media(min-width:1024px){'; raw = raw.slice(3); }
+      else if (raw.indexOf('hover:') === 0) { raw = raw.slice(6); }
+      var decl = '';
+      var sp = raw.match(/^(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|w|h|min-h|min-w|max-w)-(\[[^\]]+\]|.+)$/);
+      if (sp) {
+        var k = sp[1], v = sp[2][0] === '[' ? sp[2].slice(1,-1) : __twPx(sp[2]);
+        if (!v && k === 'max-w') {
+          var mw = { xs:'320px',sm:'384px',md:'448px',lg:'512px',xl:'576px','2xl':'672px','3xl':'768px','4xl':'896px','5xl':'1024px','6xl':'1152px','7xl':'1280px' }[sp[2]];
+          if (mw) v = mw;
+        }
+        if (v) {
+          var map = {
+            p:'padding:'+v, px:'padding-left:'+v+';padding-right:'+v, py:'padding-top:'+v+';padding-bottom:'+v,
+            pt:'padding-top:'+v, pb:'padding-bottom:'+v, pl:'padding-left:'+v, pr:'padding-right:'+v,
+            m:'margin:'+v, mx:'margin-left:'+v+';margin-right:'+v, my:'margin-top:'+v+';margin-bottom:'+v,
+            mt:'margin-top:'+v, mb:'margin-bottom:'+v, ml:'margin-left:'+v, mr:'margin-right:'+v,
+            gap:'gap:'+v, w:'width:'+v, h:'height:'+v, 'min-h':'min-height:'+v, 'min-w':'min-width:'+v, 'max-w':'max-width:'+v
+          };
+          decl = map[k] || '';
+        }
+      } else if (raw.indexOf('space-y-') === 0) {
+        var sy = __twPx(raw.slice(8));
+        if (sy) return (media || '') + '.' + __escCss(cls) + '> * + *{margin-top:' + sy + ';}' + (media ? '}' : '');
+      } else if (raw.indexOf('grid-cols-') === 0) {
+        var gc = parseInt(raw.slice(10), 10);
+        if (gc > 0) decl = 'grid-template-columns:repeat(' + gc + ',minmax(0,1fr))';
+      } else if (raw.indexOf('bg-gradient-to-') === 0) {
+        var dir = { r:'to right', l:'to left', t:'to top', b:'to bottom', br:'to bottom right', tr:'to top right' }[raw.slice(15)] || 'to right';
+        decl = 'background-image:linear-gradient(' + dir + ', var(--tw-from, #0ea5e9), var(--tw-to, #6366f1))';
+      } else if (raw.indexOf('from-') === 0) {
+        var fc = __resolveTwColor(raw.slice(5)); if (fc) decl = '--tw-from:' + fc;
+      } else if (raw.indexOf('to-') === 0) {
+        var tc = __resolveTwColor(raw.slice(3)); if (tc) decl = '--tw-to:' + tc;
+      } else if (raw.indexOf('bg-') === 0) {
+        var bc = __resolveTwColor(raw.slice(3)); if (bc) decl = 'background-color:' + bc;
+      } else if (raw.indexOf('text-') === 0) {
+        var ts = { xs:'12px', sm:'14px', base:'16px', lg:'18px', xl:'20px', '2xl':'24px', '3xl':'30px', '4xl':'36px', '5xl':'48px' }[raw.slice(5)];
+        if (ts) decl = 'font-size:' + ts + ';line-height:1.35';
+        else { var tcol = __resolveTwColor(raw.slice(5)); if (tcol) decl = 'color:' + tcol; }
+      } else if (raw.indexOf('border-') === 0) {
+        var bcol = __resolveTwColor(raw.slice(7)); if (bcol) decl = 'border-color:' + bcol;
+      } else if (raw.indexOf('rounded-') === 0) {
+        var rd = { sm:'4px', md:'8px', lg:'10px', xl:'14px', '2xl':'18px', '3xl':'24px', full:'9999px', none:'0' }[raw.slice(8)];
+        if (rd) decl = 'border-radius:' + rd;
+      } else if (raw === 'hidden') decl = 'display:none';
+      else if (raw === 'shrink-0') decl = 'flex-shrink:0';
+      else if (raw === 'backdrop-blur-md' || raw === 'backdrop-blur') decl = 'backdrop-filter:blur(12px)';
+      if (!decl) return '';
+      var rule = '.' + __escCss(cls) + '{' + decl + ';}';
+      return media ? media + rule + '}' : rule;
+    }
+    function __applyTailwindJit() {
+      if (!__twStyleTag) {
+        __twStyleTag = document.createElement('style');
+        __twStyleTag.id = 'tk-tw-jit';
+        document.head.appendChild(__twStyleTag);
+      }
+      var buf = '', els = document.querySelectorAll('[class]');
+      for (var i = 0; i < els.length; i++) {
+        var parts = String(els[i].getAttribute('class') || '').split(/\s+/);
+        for (var j = 0; j < parts.length; j++) {
+          if (parts[j]) buf += __compileTwRule(parts[j]);
+        }
+      }
+      if (buf) __twStyleTag.textContent += buf;
+    }
+
     function __mountRoot() {
       if (!__rootComponent) return;
       __stateCursor = 0;
       __effectCursor = 0;
       var rootEl = document.getElementById('root');
       var tree = __rootComponent({});
+      if (tree && typeof tree.then === 'function') {
+        tree.then(function(resolved) {
+          var wrapped = __tkLayoutComp ? __tkLayoutComp({ children: resolved }) : resolved;
+          if (wrapped && typeof wrapped.then === 'function') {
+            wrapped.then(function(w2) { rootEl.innerHTML = ''; rootEl.appendChild(__toDom(w2)); __applyTailwindJit(); });
+          } else {
+            rootEl.innerHTML = '';
+            rootEl.appendChild(__toDom(wrapped));
+            __applyTailwindJit();
+          }
+        }).catch(function(err) {
+          rootEl.innerHTML = '<div class="tk-next-card"><h3>Async Render Error</h3><pre>' + String(err) + '</pre></div>';
+        });
+        return;
+      }
+      var finalTree = __tkLayoutComp ? __tkLayoutComp({ children: tree }) : tree;
+      if (finalTree && typeof finalTree.then === 'function') {
+        finalTree.then(function(w) { rootEl.innerHTML = ''; rootEl.appendChild(__toDom(w)); __applyTailwindJit(); });
+        return;
+      }
       rootEl.innerHTML = '';
-      rootEl.appendChild(__toDom(tree));
+      rootEl.appendChild(__toDom(finalTree));
+      __applyTailwindJit();
     }
 
     try {
@@ -606,15 +878,28 @@ object MultiLanguageLiveRuntime {
       };
       var __tkRawModules = $modulesMapJs;
       var __tkResolveMap = $resolveMapJs;
+      __tkRoutes = $routesMapJs;
       var __tkModuleCache = {};
       var __iconProxy = __makeIconProxy();
+      var __fontShim = __makeFontShim();
+      var __cssModuleProxy = __makeCssModuleProxy();
       var __motionProxy = __makeMotionProxy();
       var __navShim = {
-        useRouter: function() { return { push:function(){}, replace:function(){}, back:function(){}, refresh:function(){}, prefetch:function(){} }; },
-        usePathname: function() { return '/'; },
+        useRouter: function() {
+          return {
+            push: function(u) { __navigateTo(u, false); },
+            replace: function(u) { __navigateTo(u, true); },
+            back: function() {
+              if (__routeHistory.length > 1) { __routeHistory.pop(); __navigateTo(__routeHistory[__routeHistory.length - 1], true); }
+            },
+            refresh: function() { __mountRoot(); },
+            prefetch: function() {}
+          };
+        },
+        usePathname: function() { return __currentRoute; },
         useSearchParams: function() { return new URLSearchParams(); },
         useParams: function() { return {}; },
-        redirect: function() {},
+        redirect: function(u) { __navigateTo(u, true); },
         notFound: function() {}
       };
       function __tkDefault(m) {
@@ -627,10 +912,11 @@ object MultiLanguageLiveRuntime {
         if (spec === 'next/image') return { __esModule: true, default: Image };
         if (spec === 'next/head') return { __esModule: true, default: Head };
         if (spec === 'next/navigation' || spec === 'next/router') return __navShim;
-        if (spec.indexOf('next/font') === 0) return __iconProxy;
+        if (spec.indexOf('next/font') === 0) return __fontShim;
         if (spec === 'lucide-react' || spec.indexOf('@heroicons') === 0 || spec.indexOf('react-icons') === 0) return __iconProxy;
         if (spec === 'framer-motion') return { __esModule: true, motion: __motionProxy, AnimatePresence: Fragment };
         if (spec === 'clsx' || spec === 'tailwind-merge') return { __esModule: true, default: __cn, clsx: __cn, twMerge: __cn, cn: __cn };
+        if (/\.module\.(css|scss|sass|less)$/.test(spec)) return { __esModule: true, default: __cssModuleProxy };
         if (/\.(css|scss|sass|less)$/.test(spec)) return {};
         if (/\.(png|jpg|jpeg|webp|svg|gif)$/.test(spec)) return { default: spec, src: spec };
         var targetKey = __tkResolveMap[fromKey + '::' + spec] || spec;
@@ -654,6 +940,18 @@ object MultiLanguageLiveRuntime {
         return mod.exports;
       }
 
+      function __loadRouteComponent(routePath) {
+        var modKey = __tkRoutes[routePath] || $escapedEntryRel;
+        var ex = __tkRequire('__entry__', modKey);
+        return (ex && typeof ex.default === 'function') ? ex.default : (typeof ex === 'function' ? ex : null);
+      }
+
+      var __layoutRelPath = $escapedLayoutRel;
+      if (__layoutRelPath) {
+        var __lex = __tkRequire('__layout__', __layoutRelPath);
+        if (__lex && typeof __lex.default === 'function') __tkLayoutComp = __lex.default;
+      }
+
       var __entryExports = __tkRequire('__entry__', $escapedEntryRel);
       __rootComponent = (__entryExports && typeof __entryExports.default === 'function')
         ? __entryExports.default
@@ -667,11 +965,27 @@ object MultiLanguageLiveRuntime {
       console.error('Next.js runtime error: ' + err.message);
       document.getElementById('root').innerHTML = '<div class="tk-next-card" style="border-color:#ef4444"><h3>Preview Runtime Notice</h3><pre style="white-space:pre-wrap;color:#fca5a5">' + String(err.stack || err.message || err) + '</pre></div>';
     }
+    if (!window.__tkEditListenerAttached) {
+      window.__tkEditListenerAttached = true;
+      document.addEventListener('click', function(ev) {
+        if (!window.__TK_EDIT_MODE) return;
+        var target = ev.target;
+        if (!target || !target.innerText) return;
+        var txt = String(target.innerText || '').trim();
+        if (!txt || txt.length > 180) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        console.log('__TK_EDIT__:' + JSON.stringify({ tag: String(target.tagName || 'TEXT'), text: txt.split('\n')[0].trim() }));
+      }, true);
+    }
   })();
   </script>
 </body>
 </html>
 """.trimIndent()
+
+        var bundleHash = cssBundle.hashCode() * 31 + entryRel.hashCode()
+        collectedModules.forEach { (k, v) -> bundleHash = bundleHash * 31 + k.hashCode() + v.hashCode() }
 
         return LanguageExecutionResult(
             language = LiveCodingLanguage.NEXT_JS,
@@ -679,8 +993,45 @@ object MultiLanguageLiveRuntime {
             outputLines = listOf("Bundled Next.js/React entry '${entryFile.name}' (${collectedModules.size} module(s), ${cssFiles.size} CSS file(s))"),
             diagnostics = diagnostics,
             generatedHtml = html,
-            executionMs = System.currentTimeMillis() - started
+            executionMs = System.currentTimeMillis() - started,
+            sourceHash = bundleHash
         )
+    }
+
+    fun computeNextJsTabsHash(
+        projectDir: File,
+        tabsMap: Map<String, String>,
+        preferredFileRel: String? = null
+    ): Int {
+        var h = preferredFileRel.orEmpty().hashCode()
+        tabsMap.entries.sortedBy { it.key }.forEach { (k, v) ->
+            h = h * 31 + k.hashCode() + v.hashCode()
+        }
+        return h * 31 + projectDir.absolutePath.hashCode()
+    }
+
+    fun extractEditableUiSnippets(source: String): List<Pair<Int, String>> {
+        val out = mutableListOf<Pair<Int, String>>()
+        val seen = hashSetOf<String>()
+        val tagTextRegex = Regex(""">([^<>{}\n]{2,90})<""")
+        val quoteAttrRegex = Regex("""(?:label|placeholder|title|aria-label|alt)\s*=\s*["']([^"'\n]{2,80})["']""")
+        source.lines().forEachIndexed { idx, line ->
+            val trimmed = line.trim()
+            if (trimmed.startsWith("import ") || trimmed.startsWith("//") || trimmed.startsWith("/*")) return@forEachIndexed
+            tagTextRegex.findAll(line).forEach { m ->
+                val txt = m.groupValues[1].trim()
+                if (txt.length >= 2 && seen.add(txt)) {
+                    out.add((idx + 1) to txt)
+                }
+            }
+            quoteAttrRegex.findAll(line).forEach { m ->
+                val txt = m.groupValues[1].trim()
+                if (txt.length >= 2 && seen.add(txt)) {
+                    out.add((idx + 1) to txt)
+                }
+            }
+        }
+        return out.take(24)
     }
 
     private fun resolveLocalModuleRel(
@@ -760,6 +1111,7 @@ object MultiLanguageLiveRuntime {
             var processed = line
             val exportDefaultFnMatch = Regex("""^\s*export\s+default\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)""").find(processed)
             val exportDefaultAnonFn = Regex("""^\s*export\s+default\s+(?:async\s+)?function\s*\(""").containsMatchIn(processed)
+            val exportDefaultArrowOrExpr = Regex("""^\s*export\s+default\s+(?:async\s+)?(?:\([^)]*\)\s*=>|(?:memo|React\.memo|forwardRef)\s*\()""").containsMatchIn(processed)
             val exportDefaultIdMatch = Regex("""^\s*export\s+default\s+([A-Za-z0-9_]+)\s*;?\s*$""").find(trimmed)
             val exportNamedList = Regex("""^\s*export\s+\{([^}]+)\}\s*;?\s*$""").find(trimmed)
 
@@ -771,6 +1123,10 @@ object MultiLanguageLiveRuntime {
                 exportDefaultAnonFn -> {
                     defaultExportName = "__TKDefaultPage"
                     processed = processed.replace(Regex("""export\s+default\s+(?:async\s+)?function"""), "function __TKDefaultPage")
+                }
+                exportDefaultArrowOrExpr -> {
+                    defaultExportName = "__TKDefaultPage"
+                    processed = processed.replace(Regex("""^\s*export\s+default\s+(?:async\s+)?"""), "var __TKDefaultPage = ")
                 }
                 exportDefaultIdMatch != null -> {
                     defaultExportName = exportDefaultIdMatch.groupValues[1]
@@ -801,13 +1157,16 @@ object MultiLanguageLiveRuntime {
             }
 
             processed = processed
+                .replace(Regex("""\basync\s+function\b"""), "function")
                 .replace(Regex("""useState<[^>]+>\("""), "useState(")
                 .replace(Regex("""useRef<[^>]+>\("""), "useRef(")
                 .replace(Regex("""useCallback<[^>]+>\("""), "useCallback(")
                 .replace(Regex("""useMemo<[^>]+>\("""), "useMemo(")
+                .replace(Regex("""useReducer<[^>]+>\("""), "useReducer(")
                 .replace(Regex("""\(\{\s*([^}]+)\s*\}\s*:\s*[^)]+\)"""), "({ $1 })")
-                .replace(Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*\??\s*:\s*(?:string|number|boolean|any|unknown|void|never|React\.[A-Za-z0-9_<>.]+|JSX\.Element)(?:\[\])?(?=\s*[,)=])"""), "$1")
+                .replace(Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*\??\s*:\s*(?:string|number|boolean|any|unknown|void|never|React\.[A-Za-z0-9_<>.]+|JSX\.Element|Record<[^>]+>)(?:\[\])?(?=\s*[,)=])"""), "$1")
                 .replace(Regex("""\)\s*:\s*(?:JSX\.Element|React\.ReactNode|Promise<[^>]+>|void|string|number|boolean)\s*\{"""), ") {")
+                .replace(Regex("""\b(const|let|var)\s+([A-Za-z_${'$'}][A-Za-z0-9_${'$'}]*)\s*:\s*(?:React\.[A-Za-z0-9_<>.]+|[A-Z][A-Za-z0-9_]*(?:<[^>]+>)?(?:\[\])?(?:\s*\|\s*(?:null|undefined|[A-Z][A-Za-z0-9_]*))*|string|number|boolean|any|unknown|Record<[^>]+>(?:\[\])?)\s*=(?!=)"""), "$1 $2 =")
                 .replace(Regex("""\s+as\s+(?:const|any|unknown|string|number|boolean|[A-Z][A-Za-z0-9_<>.]*(?:\[\])?)\b"""), "")
             out.appendLine(processed)
             idx++
@@ -929,7 +1288,9 @@ object MultiLanguageLiveRuntime {
         source: String,
         projectDir: File? = null,
         appName: String = "Java App",
-        packageId: String = "com.tkofficial.javaapp"
+        packageId: String = "com.tkofficial.javaapp",
+        unsavedTabsByCanonicalPath: Map<String, String> = emptyMap(),
+        preferredFileRel: String = "MainActivity.java"
     ): LanguageExecutionResult {
         val started = System.currentTimeMillis()
         val diagnostics = checkBalancedDelimiters(source).toMutableList()
@@ -962,18 +1323,38 @@ object MultiLanguageLiveRuntime {
             }
         }
 
-        // Also compile Android Java UI/XML layout nodes for interactive Android preview
+        // Compile Android Java UI & XML layout nodes with unsaved tab overlays
         if (projectDir != null && projectDir.isDirectory) {
             runCatching {
-                val ast = KotlinUiAstCompilerEngine.compileSourceTextToNodes(
-                    relPath = "MainActivity.java",
-                    code = source,
-                    fallbackTitle = appName
+                val syntheticMeta = com.example.model.ProjectMetadata(
+                    id = "java_preview",
+                    name = appName,
+                    directoryPath = projectDir.absolutePath,
+                    type = ProjectType.JAVA_ANDROID,
+                    createdAt = 0L,
+                    updatedAt = 0L,
+                    sizeBytes = 0L,
+                    fileCount = 0,
+                    entryFile = preferredFileRel
                 )
-                uiNodes.addAll(ast)
+                val compiled = KotlinUiAstCompilerEngine.compileProject(
+                    projectDir = projectDir,
+                    project = syntheticMeta,
+                    config = com.example.model.BuildConfigSpec(appName = appName, packageId = packageId),
+                    unsavedTabsByCanonicalPath = unsavedTabsByCanonicalPath,
+                    preferredFileRel = preferredFileRel
+                )
+                uiNodes.addAll(compiled.nodes)
+            }.onFailure {
+                uiNodes.addAll(KotlinUiAstCompilerEngine.compileSourceTextToNodes(preferredFileRel, source, appName))
             }
         } else {
-            uiNodes.addAll(KotlinUiAstCompilerEngine.compileSourceTextToNodes("MainActivity.java", source, appName))
+            uiNodes.addAll(KotlinUiAstCompilerEngine.compileSourceTextToNodes(preferredFileRel, source, appName))
+        }
+
+        var hash = source.hashCode() * 31 + preferredFileRel.hashCode()
+        unsavedTabsByCanonicalPath.entries.sortedBy { it.key }.forEach { (k, v) ->
+            hash = hash * 31 + k.hashCode() + v.hashCode()
         }
 
         return LanguageExecutionResult(
@@ -984,7 +1365,8 @@ object MultiLanguageLiveRuntime {
             },
             diagnostics = diagnostics,
             uiNodes = uiNodes,
-            executionMs = System.currentTimeMillis() - started
+            executionMs = System.currentTimeMillis() - started,
+            sourceHash = hash
         )
     }
 
@@ -1057,14 +1439,35 @@ object MultiLanguageLiveRuntime {
 
     private data class PyFunction(val params: List<String>, val body: List<Pair<Int, String>>)
 
-    fun executePython(source: String): LanguageExecutionResult {
+    private class PyInputFeed(private val values: List<String>) {
+        var cursor: Int = 0
+        fun nextValue(): String? = values.getOrNull(cursor++)?.takeIf { it.isNotEmpty() }
+    }
+
+    fun executePython(
+        source: String,
+        inputs: List<String> = emptyList()
+    ): LanguageExecutionResult {
         val started = System.currentTimeMillis()
         val diagnostics = checkBalancedDelimiters(source).toMutableList()
         val output = mutableListOf<String>()
+        val inputPrompts = Regex("""\binput\s*\(\s*(?:["']([^"']*)["'])?\s*\)""")
+            .findAll(source)
+            .mapIndexed { idx, m -> m.groupValues[1].ifBlank { "Input #${idx + 1}" } }
+            .toList()
+        val inputFeed = PyInputFeed(inputs)
+        val sourceHash = source.hashCode() * 31 + inputs.hashCode()
 
         if (source.isBlank()) {
             diagnostics.add(LanguageDiagnostic(1, "ERROR", "Python script is empty."))
-            return LanguageExecutionResult(LiveCodingLanguage.PYTHON, false, emptyList(), diagnostics)
+            return LanguageExecutionResult(
+                language = LiveCodingLanguage.PYTHON,
+                success = false,
+                outputLines = emptyList(),
+                diagnostics = diagnostics,
+                sourceHash = sourceHash,
+                detectedInputPrompts = inputPrompts
+            )
         }
 
         val parsedLines = mutableListOf<Pair<Int, String>>() // pair(indent, rawTrimmedWithLineNum encoded or line table)
@@ -1132,7 +1535,7 @@ object MultiLanguageLiveRuntime {
                     }
                     stmt.startsWith("return") -> {
                         val expr = stmt.removePrefix("return").trim()
-                        val retVal = if (expr.isEmpty()) null else evalPythonExpr(expr, env, functions, output)
+                        val retVal = if (expr.isEmpty()) null else evalPythonExpr(expr, env, functions, output, inputFeed)
                         throw PythonReturnSignal(retVal)
                     }
                     stmt.startsWith("if ") -> {
@@ -1156,7 +1559,7 @@ object MultiLanguageLiveRuntime {
                             } else break
                         }
                         for ((cond, body) in branches) {
-                            if (cond == null || isPyTruthy(evalPythonExpr(cond, env, functions, output))) {
+                            if (cond == null || isPyTruthy(evalPythonExpr(cond, env, functions, output, inputFeed))) {
                                 executeBlock(body, env)
                                 break
                             }
@@ -1167,7 +1570,7 @@ object MultiLanguageLiveRuntime {
                         val forMatch = Regex("""^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([\s\S]+):$""").find(stmt)
                             ?: error("SyntaxError on line $lineNum: invalid for-loop")
                         val varName = forMatch.groupValues[1]
-                        val iterVal = evalPythonExpr(forMatch.groupValues[2].trim(), env, functions, output)
+                        val iterVal = evalPythonExpr(forMatch.groupValues[2].trim(), env, functions, output, inputFeed)
                         val (body, nextIdx) = collectIndentedChildren(i + 1)
                         val items = toIterableList(iterVal)
                         for (item in items) {
@@ -1179,7 +1582,7 @@ object MultiLanguageLiveRuntime {
                     stmt.startsWith("while ") -> {
                         val condExpr = stmt.removePrefix("while ").removeSuffix(":").trim()
                         val (body, nextIdx) = collectIndentedChildren(i + 1)
-                        while (isPyTruthy(evalPythonExpr(condExpr, env, functions, output))) {
+                        while (isPyTruthy(evalPythonExpr(condExpr, env, functions, output, inputFeed))) {
                             if (--stepsRemaining <= 0) error("Execution limit reached (while loop)")
                             executeBlock(body, env)
                         }
@@ -1189,7 +1592,7 @@ object MultiLanguageLiveRuntime {
                         i++
                     }
                     else -> {
-                        evalPythonStatement(stmt, env, functions, output, lineNum)
+                        evalPythonStatement(stmt, env, functions, output, lineNum, inputFeed)
                         i++
                     }
                 }
@@ -1210,7 +1613,9 @@ object MultiLanguageLiveRuntime {
             success = ok && diagnostics.none { it.severity == "ERROR" },
             outputLines = output,
             diagnostics = diagnostics,
-            executionMs = System.currentTimeMillis() - started
+            executionMs = System.currentTimeMillis() - started,
+            sourceHash = sourceHash,
+            detectedInputPrompts = inputPrompts
         )
     }
 
@@ -1234,14 +1639,15 @@ object MultiLanguageLiveRuntime {
         env: MutableMap<String, Any?>,
         functions: Map<String, PyFunction>,
         output: MutableList<String>,
-        lineNum: Int
+        lineNum: Int,
+        inputFeed: PyInputFeed? = null
     ) {
         // Augmented assignments +=, -=, *=, /=
         val augMatch = Regex("""^([A-Za-z_][A-Za-z0-9_]*)\s*(\+=|-=|\*=|/=)\s*([\s\S]+)$""").find(stmt)
         if (augMatch != null) {
             val name = augMatch.groupValues[1]
             val op = augMatch.groupValues[2]
-            val rhs = evalPythonExpr(augMatch.groupValues[3], env, functions, output)
+            val rhs = evalPythonExpr(augMatch.groupValues[3], env, functions, output, inputFeed)
             val lhs = env[name] ?: error("NameError on line $lineNum: '$name' is not defined")
             env[name] = when (op) {
                 "+=" -> pyAdd(lhs, rhs)
@@ -1259,7 +1665,7 @@ object MultiLanguageLiveRuntime {
             val target = stmt.substring(0, eqIdx).trim()
             val expr = stmt.substring(eqIdx + 1).trim()
             if (Regex("""^[A-Za-z_][A-Za-z0-9_]*$""").matches(target)) {
-                env[target] = evalPythonExpr(expr, env, functions, output)
+                env[target] = evalPythonExpr(expr, env, functions, output, inputFeed)
                 return
             }
         }
@@ -1267,58 +1673,59 @@ object MultiLanguageLiveRuntime {
         val appendMatch = Regex("""^([A-Za-z_][A-Za-z0-9_]*)\.append\s*\(([\s\S]+)\)$""").find(stmt)
         if (appendMatch != null) {
             val listObj = env[appendMatch.groupValues[1]] as? MutableList<Any?>
-            val item = evalPythonExpr(appendMatch.groupValues[2], env, functions, output)
+            val item = evalPythonExpr(appendMatch.groupValues[2], env, functions, output, inputFeed)
             listObj?.add(item)
             return
         }
         // Expression statement (e.g. print(...) or custom fn())
-        evalPythonExpr(stmt, env, functions, output)
+        evalPythonExpr(stmt, env, functions, output, inputFeed)
     }
 
     private fun evalPythonExpr(
         rawExpr: String,
         env: MutableMap<String, Any?>,
         functions: Map<String, PyFunction>,
-        output: MutableList<String>
+        output: MutableList<String>,
+        inputFeed: PyInputFeed? = null
     ): Any? {
         val expr = rawExpr.trim()
         if (expr.isEmpty()) return null
 
         // Unwrap outer parentheses if they wrap the full expression
         if (expr.startsWith("(") && expr.endsWith(")") && matchingCloseIndex(expr, 0) == expr.lastIndex) {
-            return evalPythonExpr(expr.substring(1, expr.lastIndex), env, functions, output)
+            return evalPythonExpr(expr.substring(1, expr.lastIndex), env, functions, output, inputFeed)
         }
 
         // Ternary conditional: <trueExpr> if <condExpr> else <falseExpr>
         splitTopLevelKeyword(expr, " if ")?.let { (trueExpr, rest) ->
             splitTopLevelKeyword(rest, " else ")?.let { (condExpr, falseExpr) ->
-                val condVal = evalPythonExpr(condExpr, env, functions, output)
+                val condVal = evalPythonExpr(condExpr, env, functions, output, inputFeed)
                 return if (isPyTruthy(condVal)) {
-                    evalPythonExpr(trueExpr, env, functions, output)
+                    evalPythonExpr(trueExpr, env, functions, output, inputFeed)
                 } else {
-                    evalPythonExpr(falseExpr, env, functions, output)
+                    evalPythonExpr(falseExpr, env, functions, output, inputFeed)
                 }
             }
         }
 
         // Boolean operators: or, and
         splitTopLevelKeyword(expr, " or ")?.let { (l, r) ->
-            val lv = evalPythonExpr(l, env, functions, output)
-            return if (isPyTruthy(lv)) lv else evalPythonExpr(r, env, functions, output)
+            val lv = evalPythonExpr(l, env, functions, output, inputFeed)
+            return if (isPyTruthy(lv)) lv else evalPythonExpr(r, env, functions, output, inputFeed)
         }
         splitTopLevelKeyword(expr, " and ")?.let { (l, r) ->
-            val lv = evalPythonExpr(l, env, functions, output)
-            return if (!isPyTruthy(lv)) lv else evalPythonExpr(r, env, functions, output)
+            val lv = evalPythonExpr(l, env, functions, output, inputFeed)
+            return if (!isPyTruthy(lv)) lv else evalPythonExpr(r, env, functions, output, inputFeed)
         }
         if (expr.startsWith("not ")) {
-            return !isPyTruthy(evalPythonExpr(expr.removePrefix("not "), env, functions, output))
+            return !isPyTruthy(evalPythonExpr(expr.removePrefix("not "), env, functions, output, inputFeed))
         }
 
         // Comparisons == != <= >= < >
         for (op in listOf("==", "!=", "<=", ">=", "<", ">", " in ")) {
             splitTopLevelKeyword(expr, op)?.let { (l, r) ->
-                val lv = evalPythonExpr(l, env, functions, output)
-                val rv = evalPythonExpr(r, env, functions, output)
+                val lv = evalPythonExpr(l, env, functions, output, inputFeed)
+                val rv = evalPythonExpr(r, env, functions, output, inputFeed)
                 return when (op) {
                     "==" -> lv == rv || (lv is Number && rv is Number && lv.toDouble() == rv.toDouble())
                     "!=" -> !(lv == rv || (lv is Number && rv is Number && lv.toDouble() == rv.toDouble()))
@@ -1334,15 +1741,15 @@ object MultiLanguageLiveRuntime {
         // Binary +, - (lowest arithmetic precedence)
         splitTopLevelBinaryOp(expr, charArrayOf('+', '-'))?.let { (l, op, r) ->
             if (l.isNotBlank()) {
-                val lv = evalPythonExpr(l, env, functions, output)
-                val rv = evalPythonExpr(r, env, functions, output)
+                val lv = evalPythonExpr(l, env, functions, output, inputFeed)
+                val rv = evalPythonExpr(r, env, functions, output, inputFeed)
                 return if (op == '+') pyAdd(lv, rv) else pySub(lv, rv)
             }
         }
         // Binary *, //, /, %
         splitTopLevelSlashOrMul(expr)?.let { (l, op, r) ->
-            val lv = evalPythonExpr(l, env, functions, output)
-            val rv = evalPythonExpr(r, env, functions, output)
+            val lv = evalPythonExpr(l, env, functions, output, inputFeed)
+            val rv = evalPythonExpr(r, env, functions, output, inputFeed)
             return when (op) {
                 "*" -> pyMul(lv, rv)
                 "//" -> (toPyDouble(lv) / toPyDouble(rv)).toLong()
@@ -1352,15 +1759,15 @@ object MultiLanguageLiveRuntime {
         }
         // Power **
         splitTopLevelKeyword(expr, "**")?.let { (l, r) ->
-            return toPyDouble(evalPythonExpr(l, env, functions, output))
-                .pow(toPyDouble(evalPythonExpr(r, env, functions, output)))
+            return toPyDouble(evalPythonExpr(l, env, functions, output, inputFeed))
+                .pow(toPyDouble(evalPythonExpr(r, env, functions, output, inputFeed)))
         }
 
         // List literal [a, b, c]
         if (expr.startsWith("[") && expr.endsWith("]") && matchingCloseIndex(expr, 0) == expr.lastIndex) {
             val inner = expr.substring(1, expr.lastIndex).trim()
             if (inner.isEmpty()) return mutableListOf<Any?>()
-            return splitTopLevelArgs(inner).map { evalPythonExpr(it, env, functions, output) }.toMutableList()
+            return splitTopLevelArgs(inner).map { evalPythonExpr(it, env, functions, output, inputFeed) }.toMutableList()
         }
         // Dict literal {"a": 1}
         if (expr.startsWith("{") && expr.endsWith("}") && matchingCloseIndex(expr, 0) == expr.lastIndex) {
@@ -1370,8 +1777,8 @@ object MultiLanguageLiveRuntime {
                 splitTopLevelArgs(inner).forEach { pairStr ->
                     val colonIdx = findTopLevelChar(pairStr, ':')
                     if (colonIdx > 0) {
-                        val k = evalPythonExpr(pairStr.substring(0, colonIdx), env, functions, output)
-                        val v = evalPythonExpr(pairStr.substring(colonIdx + 1), env, functions, output)
+                        val k = evalPythonExpr(pairStr.substring(0, colonIdx), env, functions, output, inputFeed)
+                        val v = evalPythonExpr(pairStr.substring(colonIdx + 1), env, functions, output, inputFeed)
                         map[k] = v
                     }
                 }
@@ -1383,7 +1790,7 @@ object MultiLanguageLiveRuntime {
         if ((expr.startsWith("f\"") && expr.endsWith("\"")) || (expr.startsWith("f'") && expr.endsWith("'"))) {
             val inner = expr.substring(2, expr.lastIndex)
             return Regex("""\{([^}]+)\}""").replace(inner) { m ->
-                formatPyValue(evalPythonExpr(m.groupValues[1], env, functions, output))
+                formatPyValue(evalPythonExpr(m.groupValues[1], env, functions, output, inputFeed))
             }
         }
         // Regular string literal
@@ -1410,7 +1817,7 @@ object MultiLanguageLiveRuntime {
         val idxMatch = Regex("""^([A-Za-z_][A-Za-z0-9_]*)\[(.+)]$""").find(expr)
         if (idxMatch != null) {
             val container = env[idxMatch.groupValues[1]]
-            val key = evalPythonExpr(idxMatch.groupValues[2], env, functions, output)
+            val key = evalPythonExpr(idxMatch.groupValues[2], env, functions, output, inputFeed)
             return when (container) {
                 is List<*> -> {
                     val idx = (key as? Number)?.toInt() ?: 0
@@ -1432,8 +1839,8 @@ object MultiLanguageLiveRuntime {
         if (callMatch != null && matchingCloseIndex(expr, expr.indexOf('(')) == expr.lastIndex) {
             val fnName = callMatch.groupValues[1]
             val argStrings = if (callMatch.groupValues[2].isBlank()) emptyList() else splitTopLevelArgs(callMatch.groupValues[2])
-            val args = argStrings.map { evalPythonExpr(it, env, functions, output) }
-            return invokePythonFunction(fnName, args, functions, output)
+            val args = argStrings.map { evalPythonExpr(it, env, functions, output, inputFeed) }
+            return invokePythonFunction(fnName, args, functions, output, inputFeed)
         }
 
         // Variable lookup
@@ -1448,7 +1855,8 @@ object MultiLanguageLiveRuntime {
         name: String,
         args: List<Any?>,
         functions: Map<String, PyFunction>,
-        output: MutableList<String>
+        output: MutableList<String>,
+        inputFeed: PyInputFeed? = null
     ): Any? {
         when (name) {
             "print" -> {
@@ -1503,8 +1911,9 @@ object MultiLanguageLiveRuntime {
             "sorted" -> return toIterableList(args.firstOrNull()).sortedBy { toPyDouble(it) }
             "input" -> {
                 val prompt = args.firstOrNull()?.let { formatPyValue(it) } ?: ""
-                if (prompt.isNotBlank()) output.add("$prompt [offline input]")
-                return "TK User"
+                val supplied = inputFeed?.nextValue() ?: "TK User"
+                if (prompt.isNotBlank()) output.add("$prompt $supplied")
+                return supplied
             }
         }
         val userFn = functions[name] ?: error("NameError: function '$name' is not defined")
@@ -1518,7 +1927,7 @@ object MultiLanguageLiveRuntime {
             val fnSource = userFn.body.joinToString("\n") { (ind, line) ->
                 " ".repeat((ind - minIndent).coerceAtLeast(0)) + line
             }
-            val nestedRes = executePythonWithEnv(fnSource, localEnv, functions, output)
+            val nestedRes = executePythonWithEnv(fnSource, localEnv, functions, output, inputFeed)
             nestedRes
         } catch (ret: PythonReturnSignal) {
             ret.value
@@ -1529,7 +1938,8 @@ object MultiLanguageLiveRuntime {
         source: String,
         env: MutableMap<String, Any?>,
         functions: Map<String, PyFunction>,
-        output: MutableList<String>
+        output: MutableList<String>,
+        inputFeed: PyInputFeed? = null
     ): Any? {
         val lines = source.lines().mapIndexedNotNull { idx, raw ->
             val clean = stripPythonComment(raw)
@@ -1540,16 +1950,16 @@ object MultiLanguageLiveRuntime {
         }
         var i = 0
         while (i < lines.size) {
-            val (ind, stmt, lineNum) = lines[i]
+            val (indent, stmt, lineNum) = lines[i]
             if (stmt.startsWith("return")) {
                 val expr = stmt.removePrefix("return").trim()
-                return if (expr.isEmpty()) null else evalPythonExpr(expr, env, functions, output)
+                return if (expr.isEmpty()) null else evalPythonExpr(expr, env, functions, output, inputFeed)
             }
             if (stmt.startsWith("if ")) {
-                val cond = evalPythonExpr(stmt.removePrefix("if ").removeSuffix(":").trim(), env, functions, output)
+                val cond = evalPythonExpr(stmt.removePrefix("if ").removeSuffix(":").trim(), env, functions, output, inputFeed)
                 var j = i + 1
                 val body = mutableListOf<String>()
-                if (j < lines.size && lines[j].first > ind) {
+                if (j < lines.size && lines[j].first > indent) {
                     val bInd = lines[j].first
                     while (j < lines.size && lines[j].first >= bInd) {
                         body.add(" ".repeat(lines[j].first - bInd) + lines[j].second)
@@ -1557,12 +1967,12 @@ object MultiLanguageLiveRuntime {
                     }
                 }
                 if (isPyTruthy(cond)) {
-                    val sub = executePythonWithEnv(body.joinToString("\n"), env, functions, output)
+                    val sub = executePythonWithEnv(body.joinToString("\n"), env, functions, output, inputFeed)
                     if (sub != Unit) return sub
                 }
                 i = j
             } else {
-                evalPythonStatement(stmt, env, functions, output, lineNum)
+                evalPythonStatement(stmt, env, functions, output, lineNum, inputFeed)
                 i++
             }
         }

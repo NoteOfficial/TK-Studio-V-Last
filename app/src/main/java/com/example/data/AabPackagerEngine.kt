@@ -76,11 +76,14 @@ object AabPackagerEngine {
         runtimeConfigBytes: ByteArray,
         projectRootDir: File,
         projectAssets: List<File>,
+        assetEntries: List<BuildVerificationUtils.PackableAssetEntry>? = null,
         compressionLevel: Int = 6,
         vaultFilesDir: File? = null,
         signingKey: SigningKeyInfo? = null,
         signingPassword: String? = null,
-        fallbackDebugKeyPair: KeyPair? = null
+        fallbackDebugKeyPair: KeyPair? = null,
+        customCert: java.security.cert.X509Certificate? = null,
+        signingSpec: SigningKeyInfo? = null
     ): Result<ApkSignSummary> = runCatching {
         stagingDir.mkdirs()
         outputAabFile.parentFile?.mkdirs()
@@ -108,13 +111,23 @@ object AabPackagerEngine {
             }
             writeDeflatedEntry(zos, baseConfigPath, runtimeConfigBytes)
 
-            projectAssets.forEach { file ->
-                val rel = file.relativeTo(projectRootDir).path.replace(File.separatorChar, '/')
-                if (BuildVerificationUtils.isIgnoredSourcePath(rel)) return@forEach
-                if (rel == "tk_wrapper_config.json" || rel == "tk_native_ui.json") return@forEach
-                zos.putNextEntry(ZipEntry("base/assets/$rel").apply { method = ZipEntry.DEFLATED })
-                FileInputStream(file).use { fis -> fis.copyTo(zos) }
-                zos.closeEntry()
+            if (assetEntries != null) {
+                assetEntries.forEach { entry ->
+                    val cleanRel = entry.assetRelPath.trimStart('/')
+                    if (cleanRel.isBlank() || cleanRel in setOf("tk_wrapper_config.json", "tk_native_ui.json")) return@forEach
+                    zos.putNextEntry(ZipEntry("base/assets/$cleanRel").apply { method = ZipEntry.DEFLATED })
+                    FileInputStream(entry.sourceFile).use { fis -> fis.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            } else {
+                projectAssets.forEach { file ->
+                    val rel = file.relativeTo(projectRootDir).path.replace(File.separatorChar, '/')
+                    if (BuildVerificationUtils.isIgnoredSourcePath(rel)) return@forEach
+                    if (rel == "tk_wrapper_config.json" || rel == "tk_native_ui.json") return@forEach
+                    zos.putNextEntry(ZipEntry("base/assets/$rel").apply { method = ZipEntry.DEFLATED })
+                    FileInputStream(file).use { fis -> fis.copyTo(zos) }
+                    zos.closeEntry()
+                }
             }
         }
 
@@ -134,7 +147,8 @@ object AabPackagerEngine {
                     outputArchive = outputAabFile,
                     privateKey = fallbackDebugKeyPair.private,
                     publicKey = fallbackDebugKeyPair.public,
-                    subjectDnSpec = null
+                    subjectDnSpec = signingSpec,
+                    existingCertificate = customCert
                 )
             }
             else -> {

@@ -34,6 +34,11 @@ enum class StudioLanguage(
 }
 
 val LocalStrings = staticCompositionLocalOf { LocalizationEngine.stringsFor("en") }
+val LocalLanguageCode = staticCompositionLocalOf { "en" }
+
+@Composable
+fun tr(text: String): String = LocalizationEngine.translateUi(text, LocalLanguageCode.current)
+
 
 data class LocalizedStrings(
     val navHome: String,
@@ -211,6 +216,9 @@ object LocalizationEngine {
         StudioLanguage.CHINESE -> LocalizationStringsData.chinese()
         StudioLanguage.URDU -> LocalizationStringsData.urdu()
     }
+
+    fun translateUi(raw: String, languageCode: String): String =
+        LocalizationUiDictionary.translate(raw, StudioLanguage.fromCode(languageCode).code)
 
     fun seriesTitle(seriesKey: String, languageCode: String): String {
         val lang = StudioLanguage.fromCode(languageCode)

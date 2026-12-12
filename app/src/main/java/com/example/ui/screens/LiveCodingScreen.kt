@@ -41,9 +41,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
@@ -90,6 +92,7 @@ import com.example.data.LanguageExecutionResult
 import com.example.data.LiveCodingLanguage
 import com.example.data.MultiLanguageLiveRuntime
 import com.example.data.NativeUiNode
+import com.example.data.tr
 import com.example.model.AppSettingsState
 import com.example.model.BuildConfigSpec
 import com.example.model.LiveCodingLayoutMode
@@ -239,11 +242,16 @@ fun LiveCodingScreen(
     onCreateLanguageProject: (LiveCodingLanguage, String) -> Unit = { _, _ -> },
     onConfirmLiveSetup: () -> Unit = {},
     onRunLiveCode: () -> Unit = onRefreshPreview,
+    onCreateNewFile: (String, String) -> Unit = { _, _ -> },
+    onEditPreviewUiLiteral: (String, String, String?, Int) -> Unit = { _, _, _, _ -> },
+    onOpenFileByRelPath: (String, String) -> Unit = { _, _ -> },
+    onRunPythonWithInputs: (List<String>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
     var showProjectDropdown by remember { mutableStateOf(false) }
     var showFileDropdown by remember { mutableStateOf(false) }
+    var showNewFileDialog by remember { mutableStateOf(false) }
     var showFindReplace by remember { mutableStateOf(false) }
     var showConsole by remember(settings.previewShowConsoleByDefault) { mutableStateOf(settings.previewShowConsoleByDefault) }
     var findQuery by remember { mutableStateOf("") }
@@ -333,7 +341,7 @@ fun LiveCodingScreen(
                     DropdownMenu(expanded = showProjectDropdown, onDismissRequest = { showProjectDropdown = false }) {
                         state.projects.filterNot { it.isArchived }.forEach { proj ->
                             DropdownMenuItem(
-                                text = { Text("${proj.name} (${proj.type.badge})") },
+                                text = { Text("${proj.name} (${tr(proj.type.badge)})") },
                                 onClick = {
                                     showProjectDropdown = false
                                     onSelectProject(proj.id)
@@ -350,6 +358,13 @@ fun LiveCodingScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     DropdownMenu(expanded = showFileDropdown, onDismissRequest = { showFileDropdown = false }) {
+                        DropdownMenuItem(
+                            text = { Text(tr("+ New Project File...")) },
+                            onClick = {
+                                showFileDropdown = false
+                                showNewFileDialog = true
+                            }
+                        )
                         state.liveProjectFiles.forEach { file ->
                             DropdownMenuItem(
                                 text = { Text(file.relativePath) },
@@ -361,6 +376,13 @@ fun LiveCodingScreen(
                         }
                     }
                 }
+                SoftChip(
+                    label = "+ File",
+                    selected = false,
+                    icon = Icons.Rounded.Add,
+                    onClick = { showNewFileDialog = true },
+                    modifier = Modifier.testTag("live_new_file_button")
+                )
             }
 
             // Open Tabs Strip
@@ -483,14 +505,14 @@ fun LiveCodingScreen(
                         OutlinedTextField(
                             value = findQuery,
                             onValueChange = { findQuery = it },
-                            label = { Text("Find") },
+                            label = { Text(tr("Find")) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = replaceQuery,
                             onValueChange = { replaceQuery = it },
-                            label = { Text("Replace") },
+                            label = { Text(tr("Replace")) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -511,7 +533,7 @@ fun LiveCodingScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        "Split ${(state.splitRatio * 100).toInt()}%",
+                        tr("Split ${(state.splitRatio * 100).toInt()}%"),
                         style = MaterialTheme.typography.labelSmall,
                         color = p.textSecondary
                     )
@@ -564,12 +586,14 @@ fun LiveCodingScreen(
                 LiveCodingLayoutMode.PREVIEW_ONLY -> {
                     PreviewPane(
                         language = effectiveLanguage,
+                        projectId = activeProject.id,
                         projectType = activeProject.type,
                         projectDirPath = activeProject.directoryPath,
                         entryFile = activeProject.entryFile,
                         activeTab = activeTab,
                         openTabs = state.openTabs,
                         liveExecutionResult = state.liveExecutionResult,
+                        pythonInputs = state.livePythonInputs,
                         revision = state.previewRevision,
                         viewport = state.previewViewport,
                         safeMode = settings.webViewSafeMode,
@@ -577,6 +601,9 @@ fun LiveCodingScreen(
                         isFullscreenPreview = state.isFullscreenPreview,
                         onViewportChange = onSetViewport,
                         onRunLiveCode = onRunLiveCode,
+                        onRunPythonWithInputs = onRunPythonWithInputs,
+                        onEditUiLiteral = onEditPreviewUiLiteral,
+                        onOpenSourceFile = { rel -> onOpenFileByRelPath(activeProject.id, rel) },
                         onConsoleLog = onConsoleLog,
                         onNavigateBuildCenter = onNavigateBuildCenter,
                         modifier = Modifier.fillMaxSize()
@@ -598,12 +625,14 @@ fun LiveCodingScreen(
                             )
                             PreviewPane(
                                 language = effectiveLanguage,
+                                projectId = activeProject.id,
                                 projectType = activeProject.type,
                                 projectDirPath = activeProject.directoryPath,
                                 entryFile = activeProject.entryFile,
                                 activeTab = activeTab,
                                 openTabs = state.openTabs,
                                 liveExecutionResult = state.liveExecutionResult,
+                                pythonInputs = state.livePythonInputs,
                                 revision = state.previewRevision,
                                 viewport = state.previewViewport,
                                 safeMode = settings.webViewSafeMode,
@@ -611,6 +640,9 @@ fun LiveCodingScreen(
                                 isFullscreenPreview = state.isFullscreenPreview,
                                 onViewportChange = onSetViewport,
                                 onRunLiveCode = onRunLiveCode,
+                                onRunPythonWithInputs = onRunPythonWithInputs,
+                                onEditUiLiteral = onEditPreviewUiLiteral,
+                                onOpenSourceFile = { rel -> onOpenFileByRelPath(activeProject.id, rel) },
                                 onConsoleLog = onConsoleLog,
                                 onNavigateBuildCenter = onNavigateBuildCenter,
                                 modifier = Modifier
@@ -633,12 +665,14 @@ fun LiveCodingScreen(
                             )
                             PreviewPane(
                                 language = effectiveLanguage,
+                                projectId = activeProject.id,
                                 projectType = activeProject.type,
                                 projectDirPath = activeProject.directoryPath,
                                 entryFile = activeProject.entryFile,
                                 activeTab = activeTab,
                                 openTabs = state.openTabs,
                                 liveExecutionResult = state.liveExecutionResult,
+                                pythonInputs = state.livePythonInputs,
                                 revision = state.previewRevision,
                                 viewport = state.previewViewport,
                                 safeMode = settings.webViewSafeMode,
@@ -646,6 +680,9 @@ fun LiveCodingScreen(
                                 isFullscreenPreview = state.isFullscreenPreview,
                                 onViewportChange = onSetViewport,
                                 onRunLiveCode = onRunLiveCode,
+                                onRunPythonWithInputs = onRunPythonWithInputs,
+                                onEditUiLiteral = onEditPreviewUiLiteral,
+                                onOpenSourceFile = { rel -> onOpenFileByRelPath(activeProject.id, rel) },
                                 onConsoleLog = onConsoleLog,
                                 onNavigateBuildCenter = onNavigateBuildCenter,
                                 modifier = Modifier
@@ -672,12 +709,12 @@ fun LiveCodingScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Console & Errors (${state.consoleLogs.size})", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Console & Errors (${state.consoleLogs.size})"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     SoftChip(label = "Clear", selected = false, onClick = onClearConsole)
                 }
                 Spacer(Modifier.height(6.dp))
                 if (state.consoleLogs.isEmpty()) {
-                    Text("No console output yet.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("No console output yet."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(state.consoleLogs, key = { it.id }) { log ->
@@ -700,6 +737,18 @@ fun LiveCodingScreen(
         }
     }
 
+    if (showNewFileDialog) {
+        NewLiveFileDialog(
+            language = effectiveLanguage,
+            activeRelPath = activeTab?.relativePath,
+            onCreateFile = { path ->
+                onCreateNewFile(activeProject.id, path)
+                showNewFileDialog = false
+            },
+            onDismiss = { showNewFileDialog = false }
+        )
+    }
+
     pendingCloseTab?.let { closingTab ->
         StudioDialog(
             title = "Unsaved Changes",
@@ -712,7 +761,7 @@ fun LiveCodingScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "'${closingTab.fileName}' has unsaved edits. Save before closing?",
+                    tr("'${closingTab.fileName}' has unsaved edits. Save before closing?"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = p.textSecondary
                 )
@@ -773,7 +822,7 @@ private fun CodeEditorPane(
     ) {
         if (tab == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Select a file to begin editing.", style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
+                Text(tr("Select a file to begin editing."), style = MaterialTheme.typography.bodyMedium, color = p.textSecondary)
             }
             return@GlassCard
         }
@@ -813,9 +862,9 @@ private fun CodeEditorPane(
             )
             Text(
                 text = if (settings.editorHighlightCurrentLine) {
-                    "Ln $activeLineNum • $lineCount lines • ${tab.content.length} chars"
+                    tr("Ln $activeLineNum • $lineCount lines • ${tab.content.length} chars")
                 } else {
-                    "$lineCount lines • ${tab.content.length} chars"
+                    tr("$lineCount lines • ${tab.content.length} chars")
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = p.textSecondary
@@ -943,12 +992,14 @@ private class SyntaxHighlightTransformation(private val palette: StudioPalette) 
 @Composable
 private fun PreviewPane(
     language: LiveCodingLanguage,
+    projectId: String,
     projectType: ProjectType,
     projectDirPath: String,
     entryFile: String,
     activeTab: OpenEditorTab?,
     openTabs: List<OpenEditorTab>,
     liveExecutionResult: LanguageExecutionResult?,
+    pythonInputs: List<String>,
     revision: Int,
     viewport: PreviewViewport,
     safeMode: Boolean,
@@ -956,12 +1007,42 @@ private fun PreviewPane(
     isFullscreenPreview: Boolean,
     onViewportChange: (PreviewViewport) -> Unit,
     onRunLiveCode: () -> Unit,
+    onRunPythonWithInputs: (List<String>) -> Unit,
+    onEditUiLiteral: (String, String, String?, Int) -> Unit,
+    onOpenSourceFile: (String) -> Unit,
     onConsoleLog: (String, String, String) -> Unit,
     onNavigateBuildCenter: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
     val clipboard = LocalClipboardManager.current
+    val projectRoot = remember(projectDirPath) { File(projectDirPath).canonicalFile }
+    val canonicalPathCache = remember { HashMap<String, String>() }
+    val tabsMap = remember(openTabs) {
+        buildMap(openTabs.size) {
+            openTabs.forEach { tab ->
+                val canonical = canonicalPathCache.getOrPut(tab.absolutePath) {
+                    runCatching { File(tab.absolutePath).canonicalPath }.getOrDefault(tab.absolutePath)
+                }
+                put(canonical, tab.content)
+            }
+        }
+    }
+
+    var isVisualEditMode by remember(projectId) { mutableStateOf(false) }
+    var pendingEditTarget by remember { mutableStateOf<EditableUiLiteralRequest?>(null) }
+    var showQuickEditSheet by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    LaunchedEffect(isVisualEditMode, webViewRef) {
+        if (language == LiveCodingLanguage.NEXT_JS || language == LiveCodingLanguage.HTML5) {
+            webViewRef?.evaluateJavascript(
+                "window.__TK_EDIT_MODE = $isVisualEditMode; if (!window.__tkHtmlEditAttached && $isVisualEditMode) { window.__tkHtmlEditAttached = true; document.addEventListener('click', function(ev) { if (!window.__TK_EDIT_MODE) return; var t = ev.target; if (!t || !t.innerText) return; var s = String(t.innerText || '').trim(); if (!s || s.length > 180) return; ev.preventDefault(); ev.stopPropagation(); console.log('__TK_EDIT__:' + JSON.stringify({ tag: String(t.tagName || 'TEXT'), text: s.split('\\n')[0].trim() })); }, true); }",
+                null
+            )
+        }
+    }
+
     GlassCard(
         modifier = modifier,
         cornerRadius = 18.dp,
@@ -983,20 +1064,45 @@ private fun PreviewPane(
                     onClick = { onViewportChange(vp) }
                 )
             }
+            if (language != LiveCodingLanguage.PYTHON) {
+                SoftChip(
+                    label = if (isVisualEditMode) "Edit On" else "Edit UI",
+                    selected = isVisualEditMode,
+                    icon = Icons.Rounded.Edit,
+                    onClick = { isVisualEditMode = !isVisualEditMode },
+                    modifier = Modifier.testTag("live_preview_edit_mode_chip")
+                )
+            }
+            if (language == LiveCodingLanguage.NEXT_JS || language == LiveCodingLanguage.HTML5) {
+                SoftChip(
+                    label = "Quick Edit",
+                    selected = false,
+                    onClick = { showQuickEditSheet = true },
+                    modifier = Modifier.testTag("live_preview_quick_edit_button")
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
 
-        // 1. PYTHON LIVE TERMINAL & DIAGNOSTICS
+        // 1. PYTHON LIVE TERMINAL, INPUT() & DIAGNOSTICS
         if (language == LiveCodingLanguage.PYTHON) {
             val activeSource = activeTab?.content ?: remember(revision, projectDirPath, entryFile) {
                 runCatching { File(projectDirPath, entryFile).readText() }.getOrDefault("")
             }
-            val exec = if (liveExecutionResult?.language == LiveCodingLanguage.PYTHON) {
+            val expectedPyHash = remember(activeSource, pythonInputs) {
+                activeSource.hashCode() * 31 + pythonInputs.hashCode()
+            }
+            val exec = if (liveExecutionResult?.language == LiveCodingLanguage.PYTHON && liveExecutionResult.sourceHash == expectedPyHash) {
                 liveExecutionResult
             } else {
-                remember(revision, projectDirPath, activeTab?.content) {
-                    MultiLanguageLiveRuntime.executePython(activeSource)
+                remember(expectedPyHash) {
+                    MultiLanguageLiveRuntime.executePython(activeSource, pythonInputs)
                 }
+            }
+            var inputDrafts by remember(exec.detectedInputPrompts, pythonInputs) {
+                mutableStateOf(
+                    List(exec.detectedInputPrompts.size) { i -> pythonInputs.getOrElse(i) { "" } }
+                )
             }
             Column(
                 modifier = Modifier
@@ -1028,6 +1134,42 @@ private fun PreviewPane(
                     }
                 }
 
+                if (exec.detectedInputPrompts.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(p.raised)
+                            .border(1.dp, p.cyan.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .padding(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(tr("Interactive input() values"), style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                            exec.detectedInputPrompts.forEachIndexed { idx, promptLabel ->
+                                OutlinedTextField(
+                                    value = inputDrafts.getOrElse(idx) { "" },
+                                    onValueChange = { v ->
+                                        inputDrafts = inputDrafts.toMutableList().also { list ->
+                                            if (idx in list.indices) list[idx] = v
+                                        }
+                                    },
+                                    label = { Text(promptLabel) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            StudioPrimaryButton(
+                                text = "Run with Inputs",
+                                icon = Icons.Rounded.PlayArrow,
+                                onClick = { onRunPythonWithInputs(inputDrafts) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("live_python_run_inputs")
+                            )
+                        }
+                    }
+                }
+
                 if (exec.diagnostics.isNotEmpty()) {
                     Box(
                         modifier = Modifier
@@ -1040,7 +1182,7 @@ private fun PreviewPane(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             exec.diagnostics.forEach { d ->
                                 Text(
-                                    text = "[${d.severity}] Line ${d.line}: ${d.message}",
+                                    text = "[${d.severity}] ${tr("Line ${d.line}")}: ${d.message}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = JetBrainsMonoFontFamily,
                                     color = if (d.severity == "ERROR") p.error else p.warning
@@ -1059,8 +1201,8 @@ private fun PreviewPane(
                         .padding(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("STDOUT / TERMINAL", style = MaterialTheme.typography.labelSmall, color = p.cyan)
-                        val body = if (exec.outputLines.isEmpty()) "(No print output)" else exec.outputLines.joinToString("\n")
+                        Text(tr("STDOUT / TERMINAL"), style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                        val body = if (exec.outputLines.isEmpty()) tr("(No print output)") else exec.outputLines.joinToString("\n")
                         Text(
                             text = body,
                             style = TextStyle(
@@ -1089,12 +1231,23 @@ private fun PreviewPane(
             val activeSource = activeTab?.content ?: remember(revision, projectDirPath, entryFile) {
                 runCatching { File(projectDirPath, entryFile).readText() }.getOrDefault("")
             }
-            val rootDir = remember(projectDirPath) { File(projectDirPath) }
-            val exec = if (liveExecutionResult?.language == LiveCodingLanguage.JAVA) {
+            val preferredRel = activeTab?.relativePath ?: entryFile
+            val expectedJavaHash = remember(activeSource, preferredRel, tabsMap) {
+                var h = activeSource.hashCode() * 31 + preferredRel.hashCode()
+                tabsMap.entries.sortedBy { it.key }.forEach { (k, v) -> h = h * 31 + k.hashCode() + v.hashCode() }
+                h
+            }
+            val exec = if (liveExecutionResult?.language == LiveCodingLanguage.JAVA && liveExecutionResult.sourceHash == expectedJavaHash) {
                 liveExecutionResult
             } else {
-                remember(revision, projectDirPath, activeTab?.content) {
-                    MultiLanguageLiveRuntime.executeJava(activeSource, rootDir, rootDir.name.ifBlank { "Java App" })
+                remember(expectedJavaHash, projectDirPath) {
+                    MultiLanguageLiveRuntime.executeJava(
+                        source = activeSource,
+                        projectDir = projectRoot,
+                        appName = projectRoot.name.ifBlank { "Java App" },
+                        unsavedTabsByCanonicalPath = tabsMap,
+                        preferredFileRel = preferredRel
+                    )
                 }
             }
             Column(
@@ -1155,7 +1308,7 @@ private fun PreviewPane(
                             .padding(10.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("JAVA OUTPUT", style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                            Text(tr("JAVA OUTPUT"), style = MaterialTheme.typography.labelSmall, color = p.cyan)
                             Text(
                                 text = exec.outputLines.joinToString("\n"),
                                 style = TextStyle(
@@ -1172,7 +1325,16 @@ private fun PreviewPane(
                 if (javaTab == "Combined" || javaTab == "Android UI") {
                     NativeUiAstWidgetPreview(
                         nodes = exec.uiNodes,
-                        revisionKey = "$revision:$projectDirPath",
+                        revisionKey = "$revision:$expectedJavaHash",
+                        editMode = isVisualEditMode,
+                        onEditNode = { node ->
+                            pendingEditTarget = EditableUiLiteralRequest(
+                                tagLabel = node.kind.uppercase(),
+                                rawLiteral = node.rawLiteral.ifBlank { node.text },
+                                sourceRelPath = node.sourceRelPath.ifBlank { preferredRel },
+                                lineNumber = node.lineNumber
+                            )
+                        },
                         onConsoleLog = { level, msg, src -> onConsoleLog(level, msg, src) }
                     )
                 }
@@ -1184,17 +1346,31 @@ private fun PreviewPane(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            pendingEditTarget?.let { req ->
+                EditPreviewLiteralDialog(
+                    request = req,
+                    onSave = { newVal ->
+                        onEditUiLiteral(req.rawLiteral, newVal, req.sourceRelPath, req.lineNumber)
+                        pendingEditTarget = null
+                    },
+                    onOpenSource = { rel ->
+                        onOpenSourceFile(rel)
+                        pendingEditTarget = null
+                    },
+                    onDismiss = { pendingEditTarget = null }
+                )
+            }
             return@GlassCard
         }
 
         // 3. KOTLIN / COMPOSE NATIVE UI AST PREVIEW
         if (language == LiveCodingLanguage.KOTLIN || projectType == ProjectType.ANDROID_KOTLIN) {
-            val rootDir = remember(projectDirPath) { File(projectDirPath) }
-            val compilePreview = remember(revision, projectDirPath, openTabs.size, activeTab?.content) {
+            val preferredRel = activeTab?.relativePath
+            val compilePreview = remember(revision, projectDirPath, tabsMap, preferredRel) {
                 val syntheticMeta = ProjectMetadata(
                     id = "preview",
-                    name = rootDir.name.ifBlank { "Native App" },
-                    directoryPath = rootDir.absolutePath,
+                    name = projectRoot.name.ifBlank { "Native App" },
+                    directoryPath = projectRoot.absolutePath,
                     type = ProjectType.ANDROID_KOTLIN,
                     createdAt = 0L,
                     updatedAt = 0L,
@@ -1202,7 +1378,13 @@ private fun PreviewPane(
                     fileCount = 0,
                     entryFile = entryFile
                 )
-                KotlinUiAstCompilerEngine.compileProject(rootDir, syntheticMeta, BuildConfigSpec())
+                KotlinUiAstCompilerEngine.compileProject(
+                    projectDir = projectRoot,
+                    project = syntheticMeta,
+                    config = BuildConfigSpec(),
+                    unsavedTabsByCanonicalPath = tabsMap,
+                    preferredFileRel = preferredRel
+                )
             }
 
             Column(
@@ -1223,7 +1405,7 @@ private fun PreviewPane(
                         color = if (compilePreview.syntaxErrors.isEmpty()) p.success else p.warning
                     )
                     Text(
-                        "${compilePreview.declaredSymbols.size} symbols",
+                        tr("${compilePreview.declaredSymbols.size} symbols"),
                         style = MaterialTheme.typography.labelSmall,
                         color = p.cyan
                     )
@@ -1231,7 +1413,7 @@ private fun PreviewPane(
 
                 if (compilePreview.syntaxErrors.isNotEmpty()) {
                     Text(
-                        "Syntax Note: ${compilePreview.syntaxErrors.first()}",
+                        "${tr("Syntax Note:")} ${compilePreview.syntaxErrors.first()}",
                         style = MaterialTheme.typography.labelSmall,
                         color = p.warning
                     )
@@ -1239,7 +1421,16 @@ private fun PreviewPane(
 
                 NativeUiAstWidgetPreview(
                     nodes = compilePreview.nodes,
-                    revisionKey = "$revision:$projectDirPath",
+                    revisionKey = "$revision:$projectDirPath:${tabsMap.hashCode()}",
+                    editMode = isVisualEditMode,
+                    onEditNode = { node ->
+                        pendingEditTarget = EditableUiLiteralRequest(
+                            tagLabel = node.kind.uppercase(),
+                            rawLiteral = node.rawLiteral.ifBlank { node.text },
+                            sourceRelPath = node.sourceRelPath.ifBlank { preferredRel },
+                            lineNumber = node.lineNumber
+                        )
+                    },
                     onConsoleLog = onConsoleLog
                 )
 
@@ -1251,37 +1442,48 @@ private fun PreviewPane(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            pendingEditTarget?.let { req ->
+                EditPreviewLiteralDialog(
+                    request = req,
+                    onSave = { newVal ->
+                        onEditUiLiteral(req.rawLiteral, newVal, req.sourceRelPath, req.lineNumber)
+                        pendingEditTarget = null
+                    },
+                    onOpenSource = { rel ->
+                        onOpenSourceFile(rel)
+                        pendingEditTarget = null
+                    },
+                    onDismiss = { pendingEditTarget = null }
+                )
+            }
             return@GlassCard
         }
 
         // 4. HTML5 & NEXT.JS / REACT LIVE WEBVIEW (served cleanly at https://tkpreview.local/)
-        val projectRoot = remember(projectDirPath) { File(projectDirPath).canonicalFile }
         val entryFileObj = remember(projectDirPath, entryFile) { File(projectDirPath, entryFile).canonicalFile }
         val entryBaseDir = remember(entryFileObj) { entryFileObj.parentFile ?: projectRoot }
-        val canonicalPathCache = remember { HashMap<String, String>() }
         val entryAbs = entryFileObj.absolutePath
-        val tabsMap = remember(openTabs) {
-            buildMap(openTabs.size) {
-                openTabs.forEach { tab ->
-                    val canonical = canonicalPathCache.getOrPut(tab.absolutePath) {
-                        runCatching { File(tab.absolutePath).canonicalPath }.getOrDefault(tab.absolutePath)
-                    }
-                    put(canonical, tab.content)
-                }
-            }
+        val nextTabsHash = remember(projectDirPath, tabsMap, activeTab?.relativePath, language) {
+            if (language == LiveCodingLanguage.NEXT_JS) {
+                MultiLanguageLiveRuntime.computeNextJsTabsHash(projectRoot, tabsMap, activeTab?.relativePath)
+            } else 0
         }
         val nextBundled = if (language == LiveCodingLanguage.NEXT_JS) {
-            if (liveExecutionResult?.language == LiveCodingLanguage.NEXT_JS && !liveExecutionResult.generatedHtml.isNullOrBlank()) {
+            val rememberedBundle = remember(revision, nextTabsHash) {
+                MultiLanguageLiveRuntime.compileNextJsToHtmlBundle(
+                    projectDir = projectRoot,
+                    appTitle = projectRoot.name.ifBlank { "Next.js App" },
+                    unsavedTabsByCanonicalPath = tabsMap,
+                    preferredSourceFile = activeTab?.let { File(it.absolutePath) }
+                )
+            }
+            if (liveExecutionResult?.language == LiveCodingLanguage.NEXT_JS &&
+                !liveExecutionResult.generatedHtml.isNullOrBlank() &&
+                liveExecutionResult.sourceHash == rememberedBundle.sourceHash
+            ) {
                 liveExecutionResult
             } else {
-                remember(revision, projectDirPath, activeTab?.absolutePath, activeTab?.content) {
-                    MultiLanguageLiveRuntime.compileNextJsToHtmlBundle(
-                        projectDir = projectRoot,
-                        appTitle = projectRoot.name.ifBlank { "Next.js App" },
-                        unsavedTabsByCanonicalPath = tabsMap,
-                        preferredSourceFile = activeTab?.let { File(it.absolutePath) }
-                    )
-                }
+                rememberedBundle
             }
         } else null
 
@@ -1309,7 +1511,7 @@ private fun PreviewPane(
             Spacer(Modifier.height(6.dp))
         }
 
-        val entryContent = remember(revision, entryAbs, entryFileObj, nextBundled?.generatedHtml, language) {
+        val entryContent = remember(revision, entryAbs, entryFileObj, nextBundled?.generatedHtml, tabsMap, language) {
             if (language == LiveCodingLanguage.NEXT_JS && !nextBundled?.generatedHtml.isNullOrBlank()) {
                 nextBundled!!.generatedHtml!!
             } else {
@@ -1339,7 +1541,6 @@ private fun PreviewPane(
             )
         )
 
-        var webViewRef by remember { mutableStateOf<WebView?>(null) }
         BackHandler(enabled = !isFullscreenPreview && (webViewRef?.canGoBack() == true)) {
             webViewRef?.goBack()
         }
@@ -1382,12 +1583,28 @@ private fun PreviewPane(
                         webChromeClient = object : WebChromeClient() {
                             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                                 if (consoleMessage != null) {
+                                    val msg = consoleMessage.message().orEmpty()
+                                    if (msg.startsWith("__TK_EDIT__:")) {
+                                        val payload = msg.removePrefix("__TK_EDIT__:")
+                                        val obj = runCatching { org.json.JSONObject(payload) }.getOrNull()
+                                        val tappedText = obj?.optString("text", "")?.trim().orEmpty()
+                                        val tappedTag = obj?.optString("tag", "TEXT")?.trim().orEmpty()
+                                        if (tappedText.isNotEmpty()) {
+                                            pendingEditTarget = EditableUiLiteralRequest(
+                                                tagLabel = tappedTag,
+                                                rawLiteral = tappedText,
+                                                sourceRelPath = activeTab?.relativePath ?: entryFile,
+                                                lineNumber = 0
+                                            )
+                                        }
+                                        return true
+                                    }
                                     val lvl = when (consoleMessage.messageLevel()) {
                                         ConsoleMessage.MessageLevel.ERROR -> "ERROR"
                                         ConsoleMessage.MessageLevel.WARNING -> "WARN"
                                         else -> "LOG"
                                     }
-                                    onConsoleLog(lvl, consoleMessage.message(), consoleMessage.sourceId() ?: "preview")
+                                    onConsoleLog(lvl, msg, consoleMessage.sourceId() ?: "preview")
                                 }
                                 return true
                             }
@@ -1456,6 +1673,13 @@ private fun PreviewPane(
                                 return super.shouldInterceptRequest(view, request)
                             }
 
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                if (isVisualEditMode) {
+                                    view?.evaluateJavascript("window.__TK_EDIT_MODE = true;", null)
+                                }
+                            }
+
                             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
                                 handler?.cancel()
                                 onConsoleLog("ERROR", "Cancelled untrusted SSL handshake in preview", "WebView")
@@ -1470,7 +1694,7 @@ private fun PreviewPane(
                 },
                 update = { webView ->
                     webViewRef = webView
-                    val tagKey = "$revision:$safeMode:$enableJs:$entryAbs:${language.name}:${entryContent.hashCode()}"
+                    val tagKey = "$revision:$safeMode:$enableJs:$entryAbs:${language.name}:${entryContent.hashCode()}:${tabsMap.hashCode()}"
                     if (webView.tag != tagKey) {
                         webView.tag = tagKey
                         webView.settings.javaScriptEnabled = enableJs
@@ -1488,6 +1712,190 @@ private fun PreviewPane(
                 }
             )
         }
+
+        if (showQuickEditSheet) {
+            val activeSrc = activeTab?.content ?: entryContent
+            val snippets = remember(activeSrc) { MultiLanguageLiveRuntime.extractEditableUiSnippets(activeSrc) }
+            StudioDialog(
+                title = "Quick Edit UI Copy",
+                onDismiss = { showQuickEditSheet = false },
+                confirmText = "Done",
+                onConfirm = { showQuickEditSheet = false }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (snippets.isEmpty()) {
+                        Text(
+                            tr("No inline JSX/HTML text literals detected in this file."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.textSecondary
+                        )
+                    } else {
+                        snippets.forEach { (lineNum, literal) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(p.raised)
+                                    .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showQuickEditSheet = false
+                                        pendingEditTarget = EditableUiLiteralRequest(
+                                            tagLabel = "Ln $lineNum",
+                                            rawLiteral = literal,
+                                            sourceRelPath = activeTab?.relativePath ?: entryFile,
+                                            lineNumber = lineNum
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(literal, style = MaterialTheme.typography.bodyMedium, color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(tr("Line $lineNum"), style = MaterialTheme.typography.labelSmall, color = p.cyan)
+                                }
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit $literal", tint = p.cyan)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        pendingEditTarget?.let { req ->
+            EditPreviewLiteralDialog(
+                request = req,
+                onSave = { newVal ->
+                    onEditUiLiteral(req.rawLiteral, newVal, req.sourceRelPath, req.lineNumber)
+                    pendingEditTarget = null
+                },
+                onOpenSource = { rel ->
+                    onOpenSourceFile(rel)
+                    pendingEditTarget = null
+                },
+                onDismiss = { pendingEditTarget = null }
+            )
+        }
+    }
+}
+
+private data class EditableUiLiteralRequest(
+    val tagLabel: String,
+    val rawLiteral: String,
+    val sourceRelPath: String?,
+    val lineNumber: Int
+)
+
+@Composable
+private fun EditPreviewLiteralDialog(
+    request: EditableUiLiteralRequest,
+    onSave: (String) -> Unit,
+    onOpenSource: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p = StudioTheme.palette
+    var draftText by remember(request) { mutableStateOf(request.rawLiteral) }
+    StudioDialog(
+        title = "Edit UI Element (${request.tagLabel})",
+        onDismiss = onDismiss,
+        confirmText = "Apply to Code",
+        onConfirm = { onSave(draftText) }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val loc = buildString {
+                if (!request.sourceRelPath.isNullOrBlank()) append(request.sourceRelPath)
+                if (request.lineNumber > 0) append(" : Ln ${request.lineNumber}")
+            }
+            if (loc.isNotBlank()) {
+                Text(loc, style = MaterialTheme.typography.labelSmall, color = p.cyan)
+            }
+            OutlinedTextField(
+                value = draftText,
+                onValueChange = { draftText = it },
+                label = { Text(tr("Display Text")) },
+                singleLine = false,
+                maxLines = 3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("preview_edit_literal_input")
+            )
+            if (!request.sourceRelPath.isNullOrBlank()) {
+                StudioSecondaryButton(
+                    text = "Open Source File",
+                    onClick = { onOpenSource(request.sourceRelPath) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewLiveFileDialog(
+    language: LiveCodingLanguage,
+    activeRelPath: String?,
+    onCreateFile: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p = StudioTheme.palette
+    val parentPrefix = activeRelPath?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }?.let { "$it/" } ?: ""
+    val defaultSuggestion = when (language) {
+        LiveCodingLanguage.NEXT_JS -> "${parentPrefix}NewComponent.tsx"
+        LiveCodingLanguage.KOTLIN -> "${parentPrefix}NewScreen.kt"
+        LiveCodingLanguage.JAVA -> "${parentPrefix}HelperClass.java"
+        LiveCodingLanguage.PYTHON -> "${parentPrefix}module_helper.py"
+        LiveCodingLanguage.HTML5 -> "${parentPrefix}page.html"
+    }
+    var pathInput by remember { mutableStateOf(defaultSuggestion) }
+    val presets = listOf(
+        "src/components/Card.tsx",
+        "src/screens/Feature.kt",
+        "Helper.java",
+        "utils.py",
+        "about.html",
+        "styles.css"
+    )
+    StudioDialog(
+        title = "Add Project Source File",
+        onDismiss = onDismiss,
+        confirmText = "Create File",
+        onConfirm = { onCreateFile(pathInput) }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                tr("Enter file name or nested path (for example src/components/Header.tsx)."),
+                style = MaterialTheme.typography.bodySmall,
+                color = p.textSecondary
+            )
+            OutlinedTextField(
+                value = pathInput,
+                onValueChange = { pathInput = it },
+                label = { Text(tr("Relative File Path")) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("live_new_file_path_input")
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                presets.forEach { preset ->
+                    SoftChip(
+                        label = preset.substringAfterLast('/'),
+                        selected = pathInput == preset,
+                        onClick = { pathInput = preset }
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1495,11 +1903,13 @@ private fun PreviewPane(
 private fun NativeUiAstWidgetPreview(
     nodes: List<NativeUiNode>,
     revisionKey: String,
+    editMode: Boolean = false,
+    onEditNode: (NativeUiNode) -> Unit = {},
     onConsoleLog: (String, String, String) -> Unit
 ) {
     val p = StudioTheme.palette
     var previewBanner by remember(revisionKey) {
-        mutableStateOf("Interactive Native UI Preview • Tap widgets below")
+        mutableStateOf(if (editMode) "Edit UI Mode: Tap Edit on any widget" else "Interactive Native UI Preview • Tap widgets below")
     }
     var switchStates by remember(revisionKey) {
         mutableStateOf<Map<Int, Boolean>>(emptyMap())
@@ -1508,50 +1918,89 @@ private fun NativeUiAstWidgetPreview(
         mutableStateOf<Map<Int, String>>(emptyMap())
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(previewBanner, style = MaterialTheme.typography.labelSmall, color = p.cyan)
+        Text(tr(previewBanner), style = MaterialTheme.typography.labelSmall, color = p.cyan)
         if (nodes.isEmpty()) {
             Text(
-                "Add Compose/XML/View elements or Button/Text statements to inspect interactive Android UI widgets.",
+                tr("Add Compose/XML/View elements or Button/Text statements to inspect interactive Android UI widgets."),
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )
         }
         nodes.forEachIndexed { idx, node ->
-            when (node.kind) {
-                "section" -> Text(node.text, style = MaterialTheme.typography.labelLarge, color = p.cyan)
-                "heading" -> Text(node.text, style = MaterialTheme.typography.titleMedium, color = p.text)
-                "text" -> Text(node.text, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                "input" -> OutlinedTextField(
-                    value = inputStates[idx] ?: "",
-                    onValueChange = { v -> inputStates = inputStates + (idx to v) },
-                    label = { Text(node.text) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                "switch" -> Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(node.text, style = MaterialTheme.typography.bodySmall, color = p.text)
-                    SoftSwitch(
-                        checked = switchStates[idx] ?: false,
-                        onCheckedChange = { checked ->
-                            switchStates = switchStates + (idx to checked)
-                            previewBanner = "${node.text}: ${if (checked) "ON" else "OFF"}"
-                            onConsoleLog("INFO", previewBanner, "NativeAST")
+            val canEdit = node.kind != "section" && (node.rawLiteral.isNotBlank() || node.text.isNotBlank())
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    when (node.kind) {
+                        "section" -> Text(node.text, style = MaterialTheme.typography.labelLarge, color = p.cyan)
+                        "heading" -> Text(node.text, style = MaterialTheme.typography.titleMedium, color = p.text)
+                        "text", "listitem" -> Text(node.text, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        "chip" -> SoftChip(
+                            label = node.text,
+                            selected = false,
+                            onClick = {
+                                if (editMode && canEdit) onEditNode(node)
+                                else {
+                                    previewBanner = "Chip tapped: ${node.text}"
+                                    onConsoleLog("INFO", previewBanner, "NativeAST")
+                                }
+                            }
+                        )
+                        "input" -> OutlinedTextField(
+                            value = inputStates[idx] ?: "",
+                            onValueChange = { v -> inputStates = inputStates + (idx to v) },
+                            label = { Text(node.text) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        "switch" -> Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(node.text, style = MaterialTheme.typography.bodySmall, color = p.text)
+                            SoftSwitch(
+                                checked = switchStates[idx] ?: false,
+                                onCheckedChange = { checked ->
+                                    switchStates = switchStates + (idx to checked)
+                                    previewBanner = "${node.text}: ${if (checked) "ON" else "OFF"}"
+                                    onConsoleLog("INFO", previewBanner, "NativeAST")
+                                }
+                            )
                         }
-                    )
+                        "button" -> StudioPrimaryButton(
+                            text = node.text,
+                            onClick = {
+                                if (editMode && canEdit) {
+                                    onEditNode(node)
+                                } else {
+                                    val msg = node.detail.ifBlank { "${node.text} executed on NativeApp runtime" }
+                                    previewBanner = msg
+                                    onConsoleLog("INFO", "Preview Action: $msg", "NativeAST")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
-                "button" -> StudioPrimaryButton(
-                    text = node.text,
-                    onClick = {
-                        val msg = node.detail.ifBlank { "${node.text} executed on NativeApp runtime" }
-                        previewBanner = msg
-                        onConsoleLog("INFO", "Preview Action: $msg", "NativeAST")
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (canEdit && (editMode || node.rawLiteral.isNotBlank())) {
+                    IconButton(
+                        onClick = { onEditNode(node) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("native_preview_edit_$idx")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit ${node.text}",
+                            tint = p.cyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1592,7 +2041,7 @@ private fun LiveLanguageSetupDialog(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                "1. Pick Language",
+                tr("1. Pick Language"),
                 style = MaterialTheme.typography.labelLarge,
                 color = p.cyan
             )
@@ -1611,18 +2060,18 @@ private fun LiveLanguageSetupDialog(
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            Text(selectedLang.subtitle, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+            Text(tr(selectedLang.subtitle), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
 
             Spacer(Modifier.height(2.dp))
             Text(
-                "2. Create New ${selectedLang.badge} Project",
+                tr("2. Create New ${selectedLang.badge} Project"),
                 style = MaterialTheme.typography.labelLarge,
                 color = p.cyan
             )
             OutlinedTextField(
                 value = newProjectName,
                 onValueChange = { newProjectName = it },
-                label = { Text("New Project Name") },
+                label = { Text(tr("New Project Name")) },
                 placeholder = { Text("TK ${selectedLang.label.substringBefore(' ')} App") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -1634,7 +2083,7 @@ private fun LiveLanguageSetupDialog(
             if (sortedProjects.isNotEmpty()) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Or Open Existing Project",
+                    tr("Or Open Existing Project"),
                     style = MaterialTheme.typography.labelLarge,
                     color = p.cyan
                 )

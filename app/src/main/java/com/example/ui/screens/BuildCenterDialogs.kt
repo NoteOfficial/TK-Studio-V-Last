@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.data.ApkToolRepository
 import com.example.data.LocalStrings
+import com.example.data.tr
 import com.example.model.AutoBuildProposal
 import com.example.model.BuildRecord
 import com.example.model.BuildRepairProposal
@@ -113,11 +114,11 @@ fun AutoBuildPlanDialog(
                 text = proposal.targetArtifactLabel,
                 color = if (proposal.canCompileBinaryApkLocally) p.success else p.cyan
             )
-            Text(proposal.summaryNote, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+            Text(tr(proposal.summaryNote), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
             if (proposal.diffItems.isEmpty()) {
-                Text("No configuration overrides needed; existing manifest & config match target.", style = MaterialTheme.typography.bodySmall, color = p.success)
+                Text(tr("No configuration overrides needed; existing manifest & config match target."), style = MaterialTheme.typography.bodySmall, color = p.success)
             } else {
-                Text("Proposed Changes (${proposal.diffItems.size}):", style = MaterialTheme.typography.titleSmall, color = p.text)
+                Text(tr("Proposed Changes (${proposal.diffItems.size}):"), style = MaterialTheme.typography.titleSmall, color = p.text)
                 proposal.diffItems.forEach { d ->
                     Text(
                         "• ${d.setting}: '${d.currentValue}' → '${d.proposedValue}' (${d.reason})",
@@ -174,18 +175,18 @@ fun WebWrapperPreviewDialog(
                     color = p.text
                 )
                 else -> {
-                    Text("Hardened WebView Defaults:", style = MaterialTheme.typography.titleSmall, color = p.success)
+                    Text(tr("Hardened WebView Defaults:"), style = MaterialTheme.typography.titleSmall, color = p.success)
                     preview.securityDefaults.forEach { sec ->
-                        Text("✓ $sec", style = MaterialTheme.typography.bodySmall, color = p.text)
+                        Text("✓ ${tr(sec)}", style = MaterialTheme.typography.bodySmall, color = p.text)
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text("Framework & Runtime Scope:", style = MaterialTheme.typography.titleSmall, color = p.warning)
+                    Text(tr("Framework & Runtime Scope:"), style = MaterialTheme.typography.titleSmall, color = p.warning)
                     preview.frameworkLimitations.forEach { lim ->
-                        Text("• $lim", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text("• ${tr(lim)}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
                     if (preview.missingAssets.isNotEmpty()) {
                         Spacer(Modifier.height(4.dp))
-                        Text("Missing Local Asset Refs:", style = MaterialTheme.typography.titleSmall, color = p.error)
+                        Text(tr("Missing Local Asset Refs:"), style = MaterialTheme.typography.titleSmall, color = p.error)
                         preview.missingAssets.forEach { ref ->
                             Text("✗ $ref", style = MaterialTheme.typography.labelSmall, color = p.error)
                         }
@@ -222,10 +223,10 @@ fun NativeCompatDialog(
                 text = if (report.isLocallyCompilable) "On-Device APK Ready" else "GitHub CI Recommended",
                 color = if (report.isLocallyCompilable) p.success else p.warning
             )
-            Text(report.recommendation, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+            Text(tr(report.recommendation), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
             if (report.missingToolchainItems.isNotEmpty()) {
                 Text(
-                    "Missing SDK Binaries: ${report.missingToolchainItems.joinToString(", ")}",
+                    "${tr("Missing SDK Binaries:")} ${report.missingToolchainItems.joinToString(", ")}",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = JetBrainsMonoFontFamily,
                     color = p.warning
@@ -233,13 +234,13 @@ fun NativeCompatDialog(
             }
             if (report.detectedPlugins.isNotEmpty()) {
                 Text(
-                    "Gradle Plugins (${report.detectedPlugins.size}): ${report.detectedPlugins.joinToString(", ")}",
+                    "${tr("Gradle Plugins (${report.detectedPlugins.size}):")} ${report.detectedPlugins.joinToString(", ")}",
                     style = MaterialTheme.typography.labelSmall,
                     color = p.cyan
                 )
             }
             if (report.issues.isNotEmpty()) {
-                Text("Diagnostics (${report.issues.size}):", style = MaterialTheme.typography.titleSmall, color = p.text)
+                Text(tr("Diagnostics (${report.issues.size}):"), style = MaterialTheme.typography.titleSmall, color = p.text)
                 report.issues.forEach { iss ->
                     val col = when (iss.severity) {
                         "BLOCKING" -> p.error
@@ -256,7 +257,7 @@ fun NativeCompatDialog(
             }
             if (report.canSafeRepairManifest) {
                 Text(
-                    "Safe Repair creates a timestamped .bak backup before adding android:exported or disabling cleartext traffic.",
+                    tr("Safe Repair creates a timestamped .bak backup before adding android:exported or disabling cleartext traffic."),
                     style = MaterialTheme.typography.labelSmall,
                     color = p.success
                 )
@@ -281,23 +282,23 @@ fun BuildReportDialog(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "${record.projectName} • ${record.mode.label} • ${record.profile.label}",
+                "${record.projectName} • ${tr(record.mode.label)} • ${tr(record.profile.label)}",
                 style = MaterialTheme.typography.titleSmall,
                 color = p.text
             )
             Text(
-                "Status: ${record.stage.label} (${record.durationMs}ms) • Artifact: ${record.artifactKind}",
+                "${tr("Status:")} ${tr(record.stage.label)} (${record.durationMs}ms) • ${tr("Artifact:")} ${record.artifactKind}",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (record.success) p.success else p.error
             )
             record.errorCode?.let { code ->
                 Text(
-                    "Error: $code at ${record.failedStage ?: "Pipeline"} ${record.sourceLocation?.let { "($it)" } ?: ""}",
+                    "${tr("Error:")} $code (${record.failedStage ?: tr("Pipeline")}) ${record.sourceLocation?.let { "($it)" } ?: ""}",
                     style = MaterialTheme.typography.labelSmall,
                     color = p.error
                 )
             }
-            Text("Export Redacted Report:", style = MaterialTheme.typography.labelLarge, color = p.cyan)
+            Text(tr("Export Redacted Report:"), style = MaterialTheme.typography.labelLarge, color = p.cyan)
             BuildReportFormat.entries.forEach { fmt ->
                 StudioSecondaryButton(
                     text = "Export ${fmt.label}",
@@ -323,7 +324,7 @@ fun BuildSigningUnlockDialog(
         onConfirm = { onUnlockAndBuild(pwd) }
     ) {
         Text(
-            "Enter keystore password in memory for this build only. Password is never saved to build logs or reports.",
+            tr("Enter keystore password in memory for this build only. Password is never saved to build logs or reports."),
             style = MaterialTheme.typography.bodySmall,
             color = StudioTheme.palette.textSecondary
         )
@@ -331,7 +332,7 @@ fun BuildSigningUnlockDialog(
         OutlinedTextField(
             value = pwd,
             onValueChange = { pwd = it },
-            label = { Text("Keystore Password") },
+            label = { Text(tr("Keystore Password")) },
             visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
                 IconButton(onClick = { visible = !visible }) {
@@ -523,10 +524,24 @@ fun BuildCompletedDialog(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val runtimeTag = remember(record.id, record.logLines, outFile.absolutePath) {
+                        val joined = record.logLines.joinToString("\n")
+                        when {
+                            joined.contains("NativeApp", ignoreCase = true) ||
+                                joined.contains("tk_native_ui.json", ignoreCase = true) ->
+                                "UI Preview"
+                            joined.contains("WebWrapper", ignoreCase = true) ||
+                                joined.contains("tk_web_config.json", ignoreCase = true) ->
+                                "WebWrapper"
+                            else -> null
+                        }
+                    }
+                    val formatBase = if (secondaryAab != null) "APK + AAB" else outFile.extension.uppercase()
+                    val formatDisplay = if (runtimeTag != null) "$formatBase • $runtimeTag" else formatBase
                     ApkSpecRow("Package", record.packageId.ifBlank { "com.tkofficial.app" }, p.textSecondary, p.text)
-                    ApkSpecRow("Format", if (secondaryAab != null) "APK + AAB" else outFile.extension.uppercase(), p.textSecondary, p.cyan, boldValue = true)
+                    ApkSpecRow("Format", formatDisplay, p.textSecondary, p.cyan, boldValue = true)
                     ApkSpecRow("Version", "${record.versionName} (${record.versionCode})", p.textSecondary, p.text)
-                    ApkSpecRow("Signing key", record.signingAlias.ifBlank { "TK Studio Debug Key" }, p.textSecondary, p.text)
+                    ApkSpecRow("Signing key", record.signingAlias.ifBlank { tr("TK Studio Debug Key") }, p.textSecondary, p.text)
                     ApkSpecRow("Target SDK", androidSdkDisplayLabel(record.targetSdk), p.textSecondary, p.text)
                     ApkSpecRow("Minimum SDK", androidSdkDisplayLabel(record.minSdk), p.textSecondary, p.text)
                 }
@@ -550,9 +565,9 @@ fun BuildCompletedDialog(
                     ) {
                         Text(
                             text = when {
-                                isDownloading -> "Saving ${outFile.name} to device Downloads..."
-                                savedPublicPath != null -> "Saved to $savedPublicPath"
-                                else -> downloadError ?: "Download error"
+                                isDownloading -> tr("Saving ${outFile.name} to device Downloads...")
+                                savedPublicPath != null -> "${tr("Saved to")} $savedPublicPath"
+                                else -> downloadError ?: tr("Download error")
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = statusTint,
@@ -563,7 +578,7 @@ fun BuildCompletedDialog(
                                 onClick = { onSaveAs(outFile) },
                                 modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                             ) {
-                                Text("Save As", color = p.cyan, fontWeight = FontWeight.Bold)
+                                Text(tr("Save As"), color = p.cyan, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -641,7 +656,7 @@ fun BuildCompletedDialog(
                             onClick = { onSaveAs(outFile) },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
-                            Text("Save As...", color = p.textSecondary, fontWeight = FontWeight.Medium)
+                            Text(tr("Save As..."), color = p.textSecondary, fontWeight = FontWeight.Medium)
                         }
                     }
                     if (secondaryAab != null) {
@@ -652,14 +667,14 @@ fun BuildCompletedDialog(
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("dialog_download_aab_button")
                         ) {
-                            Text("Download AAB", color = p.cyan, fontWeight = FontWeight.SemiBold)
+                            Text(tr("Download AAB"), color = p.cyan, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     TextButton(
                         onClick = onDismiss,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text("Close", color = p.textSecondary, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Close"), color = p.textSecondary, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -681,7 +696,7 @@ private fun ApkSpecRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = label,
+            text = tr(label),
             style = MaterialTheme.typography.bodySmall,
             color = labelColor,
             modifier = Modifier.width(88.dp),
@@ -727,7 +742,7 @@ fun AutoFixBuildErrorDialog(
             ) {
                 Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Auto Fix", tint = p.cyan)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Auto-Fix Build Errors", style = MaterialTheme.typography.titleLarge, color = p.text)
+                    Text(tr("Auto-Fix Build Errors"), style = MaterialTheme.typography.titleLarge, color = p.text)
                     Text(proposal.projectName, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
                 StatusPill(proposal.buildErrorCode, p.warning)
@@ -736,7 +751,7 @@ fun AutoFixBuildErrorDialog(
             ScannerBeamBar(isScanning = isRepairing)
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Found ${proposal.issues.size} fixable issue(s). Select fixes and tap OK to repair & rebuild:",
+                text = tr("Found ${proposal.issues.size} fixable issue(s). Select fixes and tap OK to repair & rebuild:"),
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )
@@ -772,8 +787,8 @@ fun AutoFixBuildErrorDialog(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 color = p.cyan
                             )
-                            Text(issue.problem, style = MaterialTheme.typography.bodySmall, color = p.text)
-                            Text("Fix: ${issue.fixSummary}", style = MaterialTheme.typography.labelSmall, color = p.success)
+                            Text(tr(issue.problem), style = MaterialTheme.typography.bodySmall, color = p.text)
+                            Text("${tr("Fix:")} ${tr(issue.fixSummary)}", style = MaterialTheme.typography.labelSmall, color = p.success)
                         }
                     }
                 }

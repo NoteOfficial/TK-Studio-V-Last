@@ -2,8 +2,10 @@ package com.example.data.tkgit
 
 import android.content.Context
 import android.os.Build
+import com.example.data.AabPackagerEngine
 import com.example.data.Aapt2ResourceEngine
 import com.example.data.ApkSignerEngine
+import com.example.data.BuildVerificationUtils
 import com.example.data.DexToolkitEngine
 import com.example.data.KotlinSourceAnalyzerEngine
 import com.example.data.KotlinUiAstCompilerEngine
@@ -11,6 +13,7 @@ import com.example.data.SigningRepository
 import com.example.data.WebToApkWrapperEngine
 import com.example.data.ZipAlignEngine
 import com.example.model.BuildConfigSpec
+import com.example.model.BuildOutputFormat
 import com.example.model.ProjectMetadata
 import com.example.model.ProjectType
 import com.example.model.SigningKeyInfo
@@ -25,6 +28,7 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.KeyPair
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
@@ -421,189 +425,294 @@ class TkGitBuildEngine(
                     "Verified ${info.dexVersion} (${info.classCount} classes, ${info.methodCount} methods, ${bytes.size / 1024} KB)" to bytes
                 }
 
-                // Stage 10: APK Packaging
+                // Stage 10-15: APK and/or AAB Packaging, Alignment, Signing, Verification & Export
+                val wantApk = config.outputFormat != BuildOutputFormat.AAB
+                val wantAab = config.outputFormat == BuildOutputFormat.AAB || config.outputFormat == BuildOutputFormat.APK_AND_AAB
                 val unsignedApk = File(stagingDir, "unsigned.apk")
                 val runtimeConfigAssetPath = if (webPreview != null) "assets/tk_wrapper_config.json" else "assets/tk_native_ui.json"
+                val resolvedHtmlForPackaging = if (webPreview != null && webPreview.synthesizedHtmlEntry == null) {
+                    WebToApkWrapperEngine.resolveHtmlEntryFile(dir, project.entryFile, project.type)
+                } else null
+                val cleanAssets = BuildVerificationUtils.ApkAssetPackagingHelper.collectPackableAssets(
+                    projectDir = dir,
+                    isWebApkBuild = webPreview != null,
+                    projectType = project.type,
+                    hasSynthesizedHtml = webPreview?.synthesizedHtmlEntry != null,
+                    resolvedHtmlEntry = resolvedHtmlForPackaging
+                )
+                val iconBytes = resolveProjectIconBytes(dir)
+                val synthEntry = webPreview?.synthesizedHtmlEntry
+                val aabWorkList = if (synthEntry != null) {
+                    val synthDir = File(stagingDir, "aab_synth").apply { mkdirs() }
+                    val synthFile = File(synthDir, synthEntry.first).apply { writeText(synthEntry.second, Charsets.UTF_8) }
+                    listOf(BuildVerificationUtils.PackableAssetEntry(synthFile, synthEntry.first)) + cleanAssets
+                } else {
+                    cleanAssets
+                }
+                val aabManifestXml = if (webPreview != null) {
+                    WebToApkWrapperEngine.generateApkManifestXml(resolvedBuildSpec, webPreview.suggestedPermissions)
+                } else {
+                    nativeCompile!!.generatedApkManifestXml
+                }
+                val aabName = resolvedBuildSpec.outputFileName.removeSuffix(".apk") + ".aab"
+                val finalAab = File(projectOutDir, aabName)
+
+                // Stage 10: Packaging
                 runStage(10, 78) {
-                    val iconBytes = resolveProjectIconBytes(dir)
-                    var entryCount = 0
-                    ZipOutputStream(BufferedOutputStream(FileOutputStream(unsignedApk))).use { zos ->
-                        zos.setLevel(6)
-                        zos.putNextEntry(ZipEntry("AndroidManifest.xml").apply { method = ZipEntry.DEFLATED })
-                        zos.write(axmlBytes)
-                        zos.closeEntry()
-                        entryCount++
-
-                        zos.putNextEntry(ZipEntry("resources.arsc").apply {
-                            method = ZipEntry.STORED
-                            size = arscBytes.size.toLong()
-                            compressedSize = arscBytes.size.toLong()
-                            crc = CRC32().apply { update(arscBytes) }.value
-                        })
-                        zos.write(arscBytes)
-                        zos.closeEntry()
-                        entryCount++
-
-                        zos.putNextEntry(ZipEntry("res/mipmap-xxxhdpi-v4/ic_launcher.png").apply {
-                            method = ZipEntry.STORED
-                            size = iconBytes.size.toLong()
-                            compressedSize = iconBytes.size.toLong()
-                            crc = CRC32().apply { update(iconBytes) }.value
-                        })
-                        zos.write(iconBytes)
-                        zos.closeEntry()
-                        entryCount++
-
-                        zos.putNextEntry(ZipEntry("classes.dex").apply { method = ZipEntry.DEFLATED })
-                        zos.write(dexBytes)
-                        zos.closeEntry()
-                        entryCount++
-
-                        zos.putNextEntry(ZipEntry(runtimeConfigAssetPath).apply { method = ZipEntry.DEFLATED })
-                        zos.write(configJsonBytes)
-                        zos.closeEntry()
-                        entryCount++
-
-                        webPreview?.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
-                            zos.putNextEntry(ZipEntry("assets/$synthName").apply { method = ZipEntry.DEFLATED })
-                            zos.write(synthHtml.toByteArray(Charsets.UTF_8))
+                    if (wantApk) {
+                        var entryCount = 0
+                        ZipOutputStream(BufferedOutputStream(FileOutputStream(unsignedApk))).use { zos ->
+                            zos.setLevel(6)
+                            zos.putNextEntry(ZipEntry("AndroidManifest.xml").apply { method = ZipEntry.DEFLATED })
+                            zos.write(axmlBytes)
                             zos.closeEntry()
                             entryCount++
-                        }
 
-                        val skipSegments = setOf(".tkstudio_git", ".tkstudio_repair_backups", ".git", ".gradle", "node_modules", "builds", ".next")
-                        dir.walkTopDown()
-                            .onEnter { d -> d.name !in skipSegments }
-                            .filter { it.isFile && !it.absolutePath.contains("${File.separator}.tkstudio") }
-                            .take(5000)
-                            .forEach { file ->
-                                coroutineContext.ensureActive()
-                                val rel = file.relativeTo(dir).path.replace(File.separatorChar, '/')
-                                if (rel == "tk_wrapper_config.json" || rel == "tk_native_ui.json") return@forEach
-                                zos.putNextEntry(ZipEntry("assets/$rel").apply { method = ZipEntry.DEFLATED })
-                                FileInputStream(file).use { it.copyTo(zos) }
+                            zos.putNextEntry(ZipEntry("resources.arsc").apply {
+                                method = ZipEntry.STORED
+                                size = arscBytes.size.toLong()
+                                compressedSize = arscBytes.size.toLong()
+                                crc = CRC32().apply { update(arscBytes) }.value
+                            })
+                            zos.write(arscBytes)
+                            zos.closeEntry()
+                            entryCount++
+
+                            zos.putNextEntry(ZipEntry("res/mipmap-xxxhdpi-v4/ic_launcher.png").apply {
+                                method = ZipEntry.STORED
+                                size = iconBytes.size.toLong()
+                                compressedSize = iconBytes.size.toLong()
+                                crc = CRC32().apply { update(iconBytes) }.value
+                            })
+                            zos.write(iconBytes)
+                            zos.closeEntry()
+                            entryCount++
+
+                            zos.putNextEntry(ZipEntry("classes.dex").apply { method = ZipEntry.DEFLATED })
+                            zos.write(dexBytes)
+                            zos.closeEntry()
+                            entryCount++
+
+                            zos.putNextEntry(ZipEntry(runtimeConfigAssetPath).apply { method = ZipEntry.DEFLATED })
+                            zos.write(configJsonBytes)
+                            zos.closeEntry()
+                            entryCount++
+
+                            webPreview?.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
+                                zos.putNextEntry(ZipEntry("assets/$synthName").apply { method = ZipEntry.DEFLATED })
+                                zos.write(synthHtml.toByteArray(Charsets.UTF_8))
                                 zos.closeEntry()
                                 entryCount++
                             }
-                    }
-                    "Packaged unsigned APK (${unsignedApk.length() / 1024} KB, $entryCount entries)" to Unit
-                }
 
-                // Stage 11: APK Alignment
-                val alignedApk = File(stagingDir, "aligned.apk")
-                runStage(11, 84) {
-                    val rep = ZipAlignEngine.alignZipOrApk(unsignedApk, alignedApk).getOrThrow()
-                    if (!rep.isFullyAligned) {
-                        throw TkGitBuildFailure(
-                            TkGitErrorDiagnostic("err_align", "ZipAlign Error", "Failed 4-byte alignment: ${rep.unalignedEntries}", null, null, stages[10].gradleTaskHint, "ZIP offset alignment mismatch.", "Retry clean build."),
-                            blockedByPlatform = false
-                        )
-                    }
-                    "4-byte STORED alignment verified (${rep.totalEntries} entries)" to Unit
-                }
-
-                // Stage 12: APK Signing
-                val finalApk = File(projectOutDir, resolvedBuildSpec.outputFileName)
-                runStage(12, 90) {
-                    val signSum = if (selectedKeystore != null) {
-                        when (selectedKeystore.format) {
-                            "TKKEY_VAULT" -> {
-                                val vaultKey = signingRepo.loadKeys().firstOrNull { it.keystoreFileName == selectedKeystore.fileName }
-                                    ?: throw IllegalStateException("Vault key '${selectedKeystore.alias}' missing.")
-                                if (keystorePassword.isBlank()) throw IllegalArgumentException("Password required for '${selectedKeystore.alias}'.")
-                                ApkSignerEngine.signApkWithStoredVaultKey(
-                                    contextFilesDir = context.filesDir,
-                                    inputApk = alignedApk,
-                                    outputApk = finalApk,
-                                    key = vaultKey,
-                                    password = keystorePassword
-                                ).getOrThrow()
-                            }
-                            else -> {
-                                val ksFile = File(storage.keystoresDir, selectedKeystore.fileName)
-                                require(ksFile.exists()) { "Keystore file '${selectedKeystore.fileName}' missing." }
-                                val ks = KeyStore.getInstance(selectedKeystore.format)
-                                FileInputStream(ksFile).use { fis -> ks.load(fis, keystorePassword.toCharArray()) }
-                                val privKey = ks.getKey(selectedKeystore.alias, keystorePassword.toCharArray()) as? PrivateKey
-                                    ?: throw IllegalStateException("Private key missing for alias '${selectedKeystore.alias}'.")
-                                val cert = ks.getCertificate(selectedKeystore.alias) as? X509Certificate
-                                    ?: throw IllegalStateException("X.509 certificate missing for alias '${selectedKeystore.alias}'.")
-                                val spec = SigningKeyInfo(
-                                    alias = selectedKeystore.alias,
-                                    commonName = selectedKeystore.commonName,
-                                    orgUnit = "TK Git",
-                                    organization = "TK OFFICIAL",
-                                    locality = "Studio",
-                                    state = "Global",
-                                    country = "BD",
-                                    algorithm = privKey.algorithm,
-                                    keySize = selectedKeystore.keySize,
-                                    validityYears = 25,
-                                    createdAt = selectedKeystore.createdAt,
-                                    sha256Fingerprint = selectedKeystore.sha256Fingerprint,
-                                    keystoreFileName = selectedKeystore.fileName
-                                )
-                                ApkSignerEngine.signApk(
-                                    inputApk = alignedApk,
-                                    outputApk = finalApk,
-                                    privateKey = privKey,
-                                    publicKey = cert.publicKey,
-                                    subjectDnSpec = spec,
-                                    alignFirst = true,
-                                    existingCertificate = cert
-                                ).getOrThrow()
+                            cleanAssets.take(5000).forEach { entry ->
+                                coroutineContext.ensureActive()
+                                val rel = entry.assetRelPath
+                                zos.putNextEntry(ZipEntry("assets/$rel").apply { method = ZipEntry.DEFLATED })
+                                FileInputStream(entry.sourceFile).use { it.copyTo(zos) }
+                                zos.closeEntry()
+                                entryCount++
                             }
                         }
+                        "Packaged unsigned APK (${unsignedApk.length() / 1024} KB, $entryCount entries, ${cleanAssets.size} clean asset(s))" to Unit
                     } else {
-                        val (devKp, devFp) = ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(storage.keystoresDir)
-                        val debugSpec = SigningKeyInfo(
-                            alias = "TK Git Debug Key",
-                            commonName = "TK Git Debug",
+                        "Staged App Bundle base module (${aabWorkList.size} clean asset(s))" to Unit
+                    }
+                }
+
+                // Stage 11: Alignment / Protobuf Bundle Staging
+                val alignedApk = File(stagingDir, "aligned.apk")
+                runStage(11, 84) {
+                    if (wantApk) {
+                        val rep = ZipAlignEngine.alignZipOrApk(unsignedApk, alignedApk).getOrThrow()
+                        if (!rep.isFullyAligned) {
+                            throw TkGitBuildFailure(
+                                TkGitErrorDiagnostic("err_align", "ZipAlign Error", "Failed 4-byte alignment: ${rep.unalignedEntries}", null, null, stages[10].gradleTaskHint, "ZIP offset alignment mismatch.", "Retry clean build."),
+                                blockedByPlatform = false
+                            )
+                        }
+                        "4-byte STORED alignment verified (${rep.totalEntries} entries)" to Unit
+                    } else {
+                        "BundleConfig.pb & aapt.pb XML/Resources staged for AAB" to Unit
+                    }
+                }
+
+                // Resolve signing credentials once for both APK & AAB
+                var resolvedVaultKey: SigningKeyInfo? = null
+                var resolvedCustomPriv: PrivateKey? = null
+                var resolvedCustomCert: X509Certificate? = null
+                var resolvedCustomSpec: SigningKeyInfo? = null
+                var resolvedDevKp: KeyPair? = null
+                var resolvedDebugSpec: SigningKeyInfo? = null
+
+                if (selectedKeystore != null) {
+                    if (selectedKeystore.format == "TKKEY_VAULT") {
+                        resolvedVaultKey = signingRepo.loadKeys().firstOrNull { it.keystoreFileName == selectedKeystore.fileName }
+                            ?: throw IllegalStateException("Vault key '${selectedKeystore.alias}' missing.")
+                        if (keystorePassword.isBlank()) throw IllegalArgumentException("Password required for '${selectedKeystore.alias}'.")
+                    } else {
+                        val ksFile = File(storage.keystoresDir, selectedKeystore.fileName)
+                        require(ksFile.exists()) { "Keystore file '${selectedKeystore.fileName}' missing." }
+                        val ks = KeyStore.getInstance(selectedKeystore.format)
+                        FileInputStream(ksFile).use { fis -> ks.load(fis, keystorePassword.toCharArray()) }
+                        val privKey = ks.getKey(selectedKeystore.alias, keystorePassword.toCharArray()) as? PrivateKey
+                            ?: throw IllegalStateException("Private key missing for alias '${selectedKeystore.alias}'.")
+                        val cert = ks.getCertificate(selectedKeystore.alias) as? X509Certificate
+                            ?: throw IllegalStateException("X.509 certificate missing for alias '${selectedKeystore.alias}'.")
+                        resolvedCustomPriv = privKey
+                        resolvedCustomCert = cert
+                        resolvedCustomSpec = SigningKeyInfo(
+                            alias = selectedKeystore.alias,
+                            commonName = selectedKeystore.commonName,
                             orgUnit = "TK Git",
                             organization = "TK OFFICIAL",
                             locality = "Studio",
                             state = "Global",
                             country = "BD",
-                            algorithm = "EC",
-                            keySize = 256,
+                            algorithm = privKey.algorithm,
+                            keySize = selectedKeystore.keySize,
                             validityYears = 25,
-                            createdAt = System.currentTimeMillis(),
-                            sha256Fingerprint = devFp,
-                            keystoreFileName = "tk_local_debug_ec.json"
+                            createdAt = selectedKeystore.createdAt,
+                            sha256Fingerprint = selectedKeystore.sha256Fingerprint,
+                            keystoreFileName = selectedKeystore.fileName
                         )
-                        ApkSignerEngine.signApk(
-                            inputApk = alignedApk,
-                            outputApk = finalApk,
-                            privateKey = devKp.private,
-                            publicKey = devKp.public,
-                            subjectDnSpec = debugSpec,
-                            alignFirst = true
-                        ).getOrThrow()
                     }
-                    outputApkFile = finalApk
-                    "Signed APK (${signSum.schemesApplied.joinToString(" + ")}, ${signSum.certSha256Fingerprint.take(14)}...)" to Unit
+                } else {
+                    val (devKp, devFp) = ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(storage.keystoresDir)
+                    resolvedDevKp = devKp
+                    resolvedDebugSpec = SigningKeyInfo(
+                        alias = "TK Git Debug Key",
+                        commonName = "TK Git Debug",
+                        orgUnit = "TK Git",
+                        organization = "TK OFFICIAL",
+                        locality = "Studio",
+                        state = "Global",
+                        country = "BD",
+                        algorithm = "EC",
+                        keySize = 256,
+                        validityYears = 25,
+                        createdAt = System.currentTimeMillis(),
+                        sha256Fingerprint = devFp,
+                        keystoreFileName = "tk_local_debug_ec.json"
+                    )
                 }
 
-                // Stage 13: Signature Verification (Never report success unless verified!)
-                val verified = runStage(13, 95) {
-                    val v = keystoreVerifier.verifyApk(finalApk).getOrThrow()
-                    verificationResult = v
-                    if (!v.allPassed) {
-                        throw TkGitBuildFailure(
-                            TkGitErrorDiagnostic(
-                                id = "err_verify_fail",
-                                category = "Signing / Verification Error",
-                                message = "Built APK failed post-sign verification (aligned=${v.isZipAligned}, sig=${v.signingVerified}, struct=${v.structureValid}).",
-                                sourceFile = finalApk.name,
-                                lineNumber = null,
-                                gradleTask = stages[12].gradleTaskHint,
-                                possibleCause = v.notes.joinToString("; "),
-                                recommendedSolution = "Verify keystore integrity and rebuild."
-                            ),
-                            blockedByPlatform = false
-                        )
+                // Stage 12: Package Signing
+                val finalApk = File(projectOutDir, resolvedBuildSpec.outputFileName)
+                var generatedAabFile: File? = null
+                runStage(12, 90) {
+                    val notes = mutableListOf<String>()
+                    if (wantApk) {
+                        val signSum = when {
+                            resolvedVaultKey != null -> {
+                                ApkSignerEngine.signApkWithStoredVaultKey(
+                                    contextFilesDir = context.filesDir,
+                                    inputApk = alignedApk,
+                                    outputApk = finalApk,
+                                    key = resolvedVaultKey!!,
+                                    password = keystorePassword
+                                ).getOrThrow()
+                            }
+                            resolvedCustomPriv != null && resolvedCustomCert != null -> {
+                                ApkSignerEngine.signApk(
+                                    inputApk = alignedApk,
+                                    outputApk = finalApk,
+                                    privateKey = resolvedCustomPriv!!,
+                                    publicKey = resolvedCustomCert!!.publicKey,
+                                    subjectDnSpec = resolvedCustomSpec,
+                                    alignFirst = true,
+                                    existingCertificate = resolvedCustomCert
+                                ).getOrThrow()
+                            }
+                            else -> {
+                                ApkSignerEngine.signApk(
+                                    inputApk = alignedApk,
+                                    outputApk = finalApk,
+                                    privateKey = resolvedDevKp!!.private,
+                                    publicKey = resolvedDevKp!!.public,
+                                    subjectDnSpec = resolvedDebugSpec,
+                                    alignFirst = true
+                                ).getOrThrow()
+                            }
+                        }
+                        outputApkFile = finalApk
+                        notes.add("Signed APK (${signSum.schemesApplied.joinToString(" + ")}, ${signSum.certSha256Fingerprint.take(14)}...)")
                     }
-                    "Verified ${v.packageName} v${v.versionName} • Schemes=${v.signingSchemes.joinToString("+")} • ${v.fileSizeBytes / 1024} KB" to v
+                    if (wantAab) {
+                        val aabSignSum = AabPackagerEngine.buildSignedAab(
+                            stagingDir = File(stagingDir, "aab_work"),
+                            outputAabFile = finalAab,
+                            manifestXmlText = aabManifestXml,
+                            packageName = resolvedBuildSpec.packageId,
+                            appName = effectiveLabel,
+                            dexBytes = dexBytes,
+                            iconBytes = iconBytes,
+                            runtimeConfigAssetPath = runtimeConfigAssetPath,
+                            runtimeConfigBytes = configJsonBytes,
+                            projectRootDir = dir,
+                            projectAssets = emptyList(),
+                            assetEntries = aabWorkList,
+                            vaultFilesDir = if (resolvedVaultKey != null) context.filesDir else null,
+                            signingKey = resolvedVaultKey,
+                            signingPassword = if (resolvedVaultKey != null) keystorePassword else null,
+                            fallbackDebugKeyPair = when {
+                                resolvedCustomPriv != null && resolvedCustomCert != null -> KeyPair(resolvedCustomCert!!.publicKey, resolvedCustomPriv!!)
+                                else -> resolvedDevKp
+                            },
+                            customCert = resolvedCustomCert,
+                            signingSpec = resolvedCustomSpec ?: resolvedDebugSpec
+                        ).getOrThrow()
+                        generatedAabFile = finalAab
+                        notes.add("Signed AAB (${aabSignSum.schemesApplied.joinToString(" + ")}, ${aabSignSum.certSha256Fingerprint.take(14)}...)")
+                    }
+                    notes.joinToString(" + ") to Unit
+                }
+
+                // Stage 13: Signature & Bundle Verification (Never report success unless verified!)
+                val verified = runStage(13, 95) {
+                    val verifyNotes = mutableListOf<String>()
+                    var apkRes: TkGitApkVerificationResult? = null
+                    if (wantApk) {
+                        val v = keystoreVerifier.verifyApk(finalApk).getOrThrow()
+                        verificationResult = v
+                        apkRes = v
+                        if (!v.allPassed) {
+                            throw TkGitBuildFailure(
+                                TkGitErrorDiagnostic(
+                                    id = "err_verify_fail",
+                                    category = "Signing / Verification Error",
+                                    message = "Built APK failed post-sign verification (aligned=${v.isZipAligned}, sig=${v.signingVerified}, struct=${v.structureValid}).",
+                                    sourceFile = finalApk.name,
+                                    lineNumber = null,
+                                    gradleTask = stages[12].gradleTaskHint,
+                                    possibleCause = v.notes.joinToString("; "),
+                                    recommendedSolution = "Verify keystore integrity and rebuild."
+                                ),
+                                blockedByPlatform = false
+                            )
+                        }
+                        verifyNotes.add("Verified APK ${v.packageName} v${v.versionName} • Schemes=${v.signingSchemes.joinToString("+")} • ${v.fileSizeBytes / 1024} KB")
+                    }
+                    if (wantAab && generatedAabFile != null) {
+                        val aabRep = AabPackagerEngine.verifyAabArchive(generatedAabFile!!)
+                        if (!aabRep.isValidAab) {
+                            throw TkGitBuildFailure(
+                                TkGitErrorDiagnostic(
+                                    id = "err_verify_aab_fail",
+                                    category = "AAB Verification Error",
+                                    message = "Built AAB failed structure/signature verification: ${aabRep.notes.joinToString("; ")}",
+                                    sourceFile = generatedAabFile!!.name,
+                                    lineNumber = null,
+                                    gradleTask = stages[12].gradleTaskHint,
+                                    possibleCause = aabRep.notes.joinToString("; "),
+                                    recommendedSolution = "Verify manifest/keystore and rebuild App Bundle."
+                                ),
+                                blockedByPlatform = false
+                            )
+                        }
+                        verifyNotes.add("Verified AAB (${aabRep.bundleEntriesCount} entries, ${aabRep.fileSizeBytes / 1024} KB)")
+                    }
+                    verifyNotes.joinToString(" | ") to apkRes
                 }
 
                 // Stage 14: Build Report Generation
@@ -615,54 +724,26 @@ class TkGitBuildEngine(
                     "Saved log & verification report" to (lf to rf)
                 }
 
-                // Stage 15: APK + Optional AAB Export
-                val wantAab = config.outputFormat == com.example.model.BuildOutputFormat.AAB ||
-                    config.outputFormat == com.example.model.BuildOutputFormat.APK_AND_AAB
-                var generatedAabFile: File? = null
+                // Stage 15: Artifact Export Summary
                 runStage(15, 99) {
-                    if (wantAab) {
-                        val aabName = resolvedBuildSpec.outputFileName.removeSuffix(".apk") + ".aab"
-                        val aabTarget = File(projectOutDir, aabName)
-                        val iconBytes = resolveProjectIconBytes(dir)
-                        val xmlText = if (webPreview != null) {
-                            WebToApkWrapperEngine.generateApkManifestXml(resolvedBuildSpec, webPreview.suggestedPermissions)
-                        } else {
-                            nativeCompile!!.generatedApkManifestXml
-                        }
-                        val (devKp, _) = com.example.data.ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(storage.keystoresDir)
-                        val skipSeg = setOf(".tkstudio_git", ".tkstudio_repair_backups", ".git", ".gradle", "node_modules", "builds", ".next")
-                        val projectFiles = dir.walkTopDown()
-                            .onEnter { d -> d.name !in skipSeg }
-                            .filter { it.isFile && !it.absolutePath.contains("${File.separator}.tkstudio") }
-                            .take(3000)
-                            .toList()
-                        com.example.data.AabPackagerEngine.buildSignedAab(
-                            stagingDir = File(stagingDir, "aab_work"),
-                            outputAabFile = aabTarget,
-                            manifestXmlText = xmlText,
-                            packageName = resolvedBuildSpec.packageId,
-                            appName = effectiveLabel,
-                            dexBytes = dexBytes,
-                            iconBytes = iconBytes,
-                            runtimeConfigAssetPath = runtimeConfigAssetPath,
-                            runtimeConfigBytes = configJsonBytes,
-                            projectRootDir = dir,
-                            projectAssets = projectFiles,
-                            fallbackDebugKeyPair = devKp
-                        ).getOrThrow()
-                        generatedAabFile = aabTarget
-                    }
-                    if (generatedAabFile != null) {
-                        "APK & AAB ready (${finalApk.name}, ${generatedAabFile!!.name})" to Unit
-                    } else {
-                        "APK ready at ${finalApk.absolutePath}" to Unit
+                    when {
+                        wantApk && generatedAabFile != null -> "APK & AAB ready (${finalApk.name}, ${generatedAabFile!!.name})" to Unit
+                        generatedAabFile != null -> "AAB ready at ${generatedAabFile!!.absolutePath}" to Unit
+                        else -> "APK ready at ${finalApk.absolutePath}" to Unit
                     }
                 }
 
                 val duration = System.currentTimeMillis() - startedAt
-                val aabSuffix = generatedAabFile?.let { " + AAB (${it.length() / 1024} KB)" }.orEmpty()
-                summaryMessage = "Verified ${config.variant.label} APK (${finalApk.length() / 1024} KB)$aabSuffix built & signed in ${duration}ms."
-                onStageProgress(100, "COMPLETED", finalApk.name, stages.toList(), logs.toList())
+                val primaryDisplayFile = if (wantApk) finalApk else (generatedAabFile ?: finalApk)
+                summaryMessage = when {
+                    wantApk && generatedAabFile != null ->
+                        "Verified ${config.variant.label} APK (${finalApk.length() / 1024} KB) + AAB (${generatedAabFile!!.length() / 1024} KB) built & signed in ${duration}ms."
+                    generatedAabFile != null ->
+                        "Verified ${config.variant.label} AAB (${generatedAabFile!!.length() / 1024} KB) built & signed in ${duration}ms."
+                    else ->
+                        "Verified ${config.variant.label} APK (${finalApk.length() / 1024} KB) built & signed in ${duration}ms."
+                }
+                onStageProgress(100, "COMPLETED", primaryDisplayFile.name, stages.toList(), logs.toList())
 
                 TkGitBuildExecutionResult(
                     buildId = buildId,
@@ -680,7 +761,7 @@ class TkGitBuildEngine(
                     errorDiagnostics = emptyList(),
                     repairProposals = emptyList(),
                     apkVerification = verified,
-                    outputApkPath = finalApk.absolutePath,
+                    outputApkPath = if (wantApk) finalApk.absolutePath else null,
                     logFilePath = logFile.absolutePath,
                     reportFilePath = reportFile.absolutePath,
                     gradleVersionUsed = detected.gradleWrapperVersion ?: "Pure-Kotlin Local",
@@ -760,25 +841,7 @@ class TkGitBuildEngine(
     }
 
     private fun resolveProjectIconBytes(projectDir: File): ByteArray {
-        val candidates = listOf(
-            "res/mipmap-xxxhdpi/ic_launcher.png",
-            "res/drawable/ic_launcher.png",
-            "assets/ic_launcher.png",
-            "icon.png",
-            "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
-        )
-        for (rel in candidates) {
-            val f = File(projectDir, rel)
-            if (f.isFile && f.length() in 64L..2_000_000L) {
-                val hdr = ByteArray(4)
-                if (runCatching { f.inputStream().use { it.read(hdr) == 4 } }.getOrDefault(false) &&
-                    hdr[0] == 0x89.toByte() && hdr[1] == 0x50.toByte()
-                ) {
-                    return f.readBytes()
-                }
-            }
-        }
-        return context.assets.open("webwrapper/ic_launcher.png").use { it.readBytes() }
+        return BuildVerificationUtils.ApkAssetPackagingHelper.resolveProjectIconBytes(context, projectDir)
     }
 
     private fun formatBuildSummaryReport(

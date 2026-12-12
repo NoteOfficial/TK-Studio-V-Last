@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.tr
 import com.example.model.ProjectMetadata
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftChip
@@ -74,10 +75,10 @@ fun TestQaScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack)
+                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Back"), onClick = onBack)
                 Column {
-                    Text("Test Center, Code Map & DB", style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text("QA Suite • Code Map • Permissions • Cache & Storage Guard", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("Test Center, Code Map & DB"), style = MaterialTheme.typography.headlineSmall, color = p.text)
+                    Text(tr("QA Suite • Code Map • Permissions • Cache & Storage Guard"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
             }
         }
@@ -86,7 +87,7 @@ fun TestQaScreen(
         item {
             GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(14.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("System QA Verification", style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Text(tr("System QA Verification"), style = MaterialTheme.typography.titleMedium, color = p.text)
                     StudioPrimaryButton(text = "Run Suite", icon = Icons.Rounded.PlayArrow, onClick = onRunQaSuite)
                 }
                 Spacer(Modifier.height(8.dp))
@@ -97,8 +98,8 @@ fun TestQaScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("${res.suite}: ${res.title}", style = MaterialTheme.typography.titleSmall, color = p.text)
-                            Text(res.detail, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text("${tr(res.suite)}: ${tr(res.title)}", style = MaterialTheme.typography.titleSmall, color = p.text)
+                            Text(tr(res.detail), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                         StatusPill(if (res.passed) "PASS" else "WARN", if (res.passed) p.success else p.warning)
                     }
@@ -110,22 +111,22 @@ fun TestQaScreen(
         // Environment Health & Storage Cleanup (#15, #36, #22, #43)
         item {
             GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(14.dp)) {
-                Text("Environment, Cache & Database", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Environment, Cache & Database"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(4.dp))
                 state.envHealth?.let { env ->
-                    Text(env.statusSummary, style = MaterialTheme.typography.bodySmall, color = p.cyan)
-                    Text("ABIs: ${env.supportedAbis.joinToString(", ")} • Safe Workers: ${env.recommendedMaxWorkers}", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+                    Text(tr(env.statusSummary), style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                    Text("${tr("ABIs")}: ${env.supportedAbis.joinToString(", ")} • ${tr("Safe Workers")}: ${env.recommendedMaxWorkers}", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
                 }
                 state.storageBreakdown?.let { sb ->
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Projects ${formatBytes(sb.projectsBytes)} • Builds ${formatBytes(sb.buildsBytes)} • Backups ${formatBytes(sb.backupsBytes)} • Temp Cache ${formatBytes(sb.cleanableCacheBytes)}",
+                        "${tr("Projects")} ${formatBytes(sb.projectsBytes)} • ${tr("Builds")} ${formatBytes(sb.buildsBytes)} • ${tr("Backups")} ${formatBytes(sb.backupsBytes)} • ${tr("Temp Cache")} ${formatBytes(sb.cleanableCacheBytes)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = p.textSecondary
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("Incremental Cache Entries: ${state.incrementalCacheCount}", style = MaterialTheme.typography.labelSmall, color = p.text)
+                Text("${tr("Incremental Cache Entries")}: ${state.incrementalCacheCount}", style = MaterialTheme.typography.labelSmall, color = p.text)
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -143,7 +144,7 @@ fun TestQaScreen(
             item {
                 GlassCard(contentPadding = PaddingValues(14.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Code Map & Permission Scan", style = MaterialTheme.typography.titleMedium, color = p.text)
+                        Text(tr("Code Map & Permission Scan"), style = MaterialTheme.typography.titleMedium, color = p.text)
                         StudioPrimaryButton(text = "Scan", icon = Icons.Rounded.Radar, onClick = { onScanProjectCodeMap(activeProj) })
                     }
                     Spacer(Modifier.height(8.dp))
@@ -162,17 +163,17 @@ fun TestQaScreen(
         state.codeMapReport?.let { map ->
             item {
                 GlassCard(contentPadding = PaddingValues(14.dp)) {
-                    Text("Code Map: ${map.projectName}", style = MaterialTheme.typography.titleMedium, color = p.cyan)
-                    Text("Entry points: ${map.detectedEntryPoints.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = p.text)
-                    Text("Imports/Refs (${map.importsAndRefs.size}) • Assets (${map.assets.size}) • Deps (${map.dependencies.size})", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text("${tr("Code Map")}: ${map.projectName}", style = MaterialTheme.typography.titleMedium, color = p.cyan)
+                    Text("${tr("Entry points")}: ${map.detectedEntryPoints.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = p.text)
+                    Text("${tr("Imports/Refs")} (${map.importsAndRefs.size}) • ${tr("Assets")} (${map.assets.size}) • ${tr("Deps")} (${map.dependencies.size})", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     if (map.manifestValidationIssues.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         map.manifestValidationIssues.forEach { issue ->
-                            Text("• $issue", style = MaterialTheme.typography.bodySmall, color = p.warning)
+                            Text("• ${tr(issue)}", style = MaterialTheme.typography.bodySmall, color = p.warning)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("Merged Manifest Preview", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Merged Manifest Preview"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     Text(map.mergedManifestPreview, style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily, color = p.textSecondary)
                 }
             }
@@ -183,8 +184,8 @@ fun TestQaScreen(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(sug.permission, style = MaterialTheme.typography.titleSmall, color = p.text)
-                                Text("${sug.sourceFile} (${sug.apiTrigger}) • Risk: ${sug.riskLevel}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
-                                Text(sug.reason, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                                Text("${sug.sourceFile} (${sug.apiTrigger}) • ${tr("Risk")}: ${tr(sug.riskLevel)}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                                Text(tr(sug.reason), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                             }
                             SoftChip(
                                 label = if (sug.isCurrentlyDeclared) "Remove" else "Add",
@@ -212,9 +213,9 @@ fun TestQaScreen(
         ) {
             Text(
                 text = if (sb != null) {
-                    "APK cache: ${formatBytes(sb.apkCacheBytes)}\nExtracted files: ${formatBytes(sb.extractedBytes)}\nTotal cleanable: ${formatBytes(sb.cleanableCacheBytes)}\n\nSource projects, build outputs, snapshots, and signing keys stay intact."
+                    "${tr("APK cache")}: ${formatBytes(sb.apkCacheBytes)}\n${tr("Extracted files")}: ${formatBytes(sb.extractedBytes)}\n${tr("Total cleanable")}: ${formatBytes(sb.cleanableCacheBytes)}\n\n${tr("Source projects, build outputs, snapshots, and signing keys stay intact.")}"
                 } else {
-                    "Deletes temporary APK inspection cache only. Projects, backups, and keys stay safe."
+                    tr("Deletes temporary APK inspection cache only. Projects, backups, and keys stay safe.")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary

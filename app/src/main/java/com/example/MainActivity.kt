@@ -91,9 +91,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.LocalLanguageCode
 import com.example.data.LocalStrings
 import com.example.data.LocalizationEngine
 import com.example.data.StudioLanguage
+import com.example.data.tr
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NavTabCanvasIcon
 import com.example.ui.components.StudioBackground
@@ -324,7 +326,8 @@ fun TKStudioAppRoot(
 
     CompositionLocalProvider(
         LocalLayoutDirection provides layoutDirection,
-        LocalStrings provides strings
+        LocalStrings provides strings,
+        LocalLanguageCode provides lang.code
     ) {
         TKStudioTheme(
             themeId = settings.themeId,
@@ -561,7 +564,13 @@ fun TKStudioAppRoot(
                                         onSelectLanguage = viewModel::selectLiveCodingLanguage,
                                         onCreateLanguageProject = { lang, name -> viewModel.createLiveLanguageProject(lang, name) },
                                         onConfirmLiveSetup = { viewModel.markLiveSetupConfirmed(true) },
-                                        onRunLiveCode = viewModel::runLiveCodeNow
+                                        onRunLiveCode = viewModel::runLiveCodeNow,
+                                        onCreateNewFile = viewModel::createNewFileInLiveCoding,
+                                        onEditPreviewUiLiteral = { raw, newTxt, rel, line ->
+                                            viewModel.updateLiveUiNodeTextInCode(raw, newTxt, rel, line)
+                                        },
+                                        onOpenFileByRelPath = viewModel::openProjectFileByRelPath,
+                                        onRunPythonWithInputs = viewModel::updatePythonInputsAndRun
                                     )
                                 }
 
@@ -896,21 +905,21 @@ fun TKStudioAppRoot(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 StudioBrandMark(size = 52.dp)
-                                Text("TK Studio Locked", style = MaterialTheme.typography.headlineSmall, color = p.text)
-                                Text("Enter your App Lock PIN to unlock workspace", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                                Text(tr("TK Studio Locked"), style = MaterialTheme.typography.headlineSmall, color = p.text)
+                                Text(tr("Enter your App Lock PIN to unlock workspace"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                                 OutlinedTextField(
                                     value = pinInput,
                                     onValueChange = { if (it.length <= 12 && it.all(Char::isDigit)) pinInput = it },
-                                    label = { Text("PIN") },
+                                    label = { Text(tr("PIN")) },
                                     visualTransformation = PasswordVisualTransformation(),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 uiState.pinLockError?.let { err ->
-                                    Text(err, style = MaterialTheme.typography.bodySmall, color = p.error)
+                                    Text(tr(err), style = MaterialTheme.typography.bodySmall, color = p.error)
                                 }
                                 StudioPrimaryButton(
-                                    text = "Unlock",
+                                    text = tr("Unlock"),
                                     onClick = {
                                         viewModel.attemptPinUnlock(pinInput)
                                         pinInput = ""
@@ -948,22 +957,23 @@ fun TKStudioAppRoot(
                 }
 
                 uiState.pendingInstallPromptFile?.let { queuedApk ->
+                    val openSettingsErrPrefix = tr("Could not open Settings:")
                     StudioDialog(
-                        title = "Allow APK Installation",
+                        title = tr("Allow APK Installation"),
                         onDismiss = viewModel::dismissInstallPermissionPrompt,
-                        confirmText = "Allow in Settings",
+                        confirmText = tr("Allow in Settings"),
                         dismissText = strings.cancelLabel,
                         onConfirm = {
                             viewModel.markAwaitingInstallPermissionFromSettings()
                             runCatching {
                                 unknownAppSourcesLauncher.launch(viewModel.apkRepo.createUnknownAppSourcesSettingsIntent())
                             }.onFailure { err ->
-                                viewModel.showMessage("Could not open Settings: ${err.message}", isError = true)
+                                viewModel.showMessage("$openSettingsErrPrefix ${err.message}", isError = true)
                             }
                         }
                     ) {
                         Text(
-                            text = "Android requires 'Install unknown apps' permission for TK Studio to install ${queuedApk.name} directly. Enable the toggle in Settings and return to start installation.",
+                            text = tr("Android requires 'Install unknown apps' permission for TK Studio to install ${queuedApk.name} directly. Enable the toggle in Settings and return to start installation."),
                             style = MaterialTheme.typography.bodyMedium,
                             color = StudioTheme.palette.textSecondary
                         )

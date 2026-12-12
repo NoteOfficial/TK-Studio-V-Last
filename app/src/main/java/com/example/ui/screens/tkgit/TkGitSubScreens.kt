@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.tr
 import com.example.data.db.TkGitBuildHistoryEntity
 import com.example.data.tkgit.TkGitController
 import com.example.data.tkgit.TkGitKeystoreProfile
@@ -70,7 +71,7 @@ fun TkGitProjectsAndAnalysisSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Project Manager (${projects.size})", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Project Manager (${projects.size})"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 StudioPrimaryButton(text = "Import ZIP", icon = Icons.Rounded.FolderOpen, onClick = onImportZip)
             }
             Spacer(Modifier.height(8.dp))
@@ -91,7 +92,7 @@ fun TkGitProjectsAndAnalysisSection(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(proj.name, style = MaterialTheme.typography.titleSmall, color = p.text)
-                            Text("${proj.type.label} • ${proj.fileCount} files • ${formatBytes(proj.sizeBytes)}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text("${tr(proj.type.label)} • ${proj.fileCount} ${tr("files")} • ${formatBytes(proj.sizeBytes)}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                         SoftChip(label = "Files", selected = false, onClick = { onOpenExplorer(proj) })
                     }
@@ -101,17 +102,17 @@ fun TkGitProjectsAndAnalysisSection(
 
         tkGitState.analysis?.let { a ->
             GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(14.dp)) {
-                Text("Project Analysis Report", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Project Analysis Report"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(6.dp))
-                Text("Build Kind: ${a.buildTypeKind.label}", style = MaterialTheme.typography.bodySmall, color = p.text)
-                Text("Gradle DSL: ${a.gradleDslLabel} • Wrapper: ${a.gradleWrapperVersion ?: "None"} • Version Catalog: ${if (a.hasVersionCatalog) "Yes" else "No"}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                Text("AGP: ${a.agpVersion ?: "None"} • Kotlin: ${a.kotlinPluginVersion ?: "None"} • Java Req: ${a.requiredJavaVersion ?: "?"}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                Text("Sources: ${a.totalKotlinFiles} .kt, ${a.totalJavaFiles} .java, ${a.totalXmlFiles} .xml, ${a.totalAssetFiles} assets • NDK: ${if (a.hasNativeNdk) "Yes" else "No"}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                Text("Package ID: ${a.manifestPackageId ?: "Not declared"} • Main Module: ${a.mainAppModule ?: "Single Workspace"}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                Text("${tr("Build Kind:")} ${tr(a.buildTypeKind.label)}", style = MaterialTheme.typography.bodySmall, color = p.text)
+                Text("${tr("Gradle DSL:")} ${a.gradleDslLabel} • ${tr("Wrapper:")} ${a.gradleWrapperVersion ?: tr("None")} • ${tr("Version Catalog:")} ${if (a.hasVersionCatalog) tr("Yes") else tr("No")}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text("AGP: ${a.agpVersion ?: tr("None")} • Kotlin: ${a.kotlinPluginVersion ?: tr("None")} • Java: ${a.requiredJavaVersion ?: "?"}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text("${tr("Sources:")} ${a.totalKotlinFiles} .kt, ${a.totalJavaFiles} .java, ${a.totalXmlFiles} .xml, ${a.totalAssetFiles} ${tr("assets")} • NDK: ${if (a.hasNativeNdk) tr("Yes") else tr("No")}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text("${tr("Package ID:")} ${a.manifestPackageId ?: tr("Not declared")} • ${tr("Main Module:")} ${a.mainAppModule ?: tr("Single Workspace")}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
 
                 if (a.modules.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
-                    Text("Detected Modules (${a.modules.size})", style = MaterialTheme.typography.titleSmall, color = p.text)
+                    Text(tr("Detected Modules (${a.modules.size})"), style = MaterialTheme.typography.titleSmall, color = p.text)
                     a.modules.forEach { mod ->
                         Text(
                             "• ${mod.gradlePath} (${if (mod.isApplication) "App" else if (mod.isLibrary) "Library" else "Module"}, compileSdk=${mod.compileSdk ?: "?"}, min=${mod.minSdk ?: "?"}, target=${mod.targetSdk ?: "?"}, deps=${mod.declaredDependencies.size})",
@@ -139,7 +140,7 @@ fun TkGitToolchainAndCacheSection(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (report != null) {
             GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(14.dp)) {
-                Text("Toolchain Managers (JDK / Gradle / SDK / Build Tools / Kotlin)", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Toolchain Managers (JDK / Gradle / SDK / Build Tools / Kotlin)"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(8.dp))
                 report.slots.forEach { slot ->
                     val statusColor = when (slot.status) {
@@ -160,18 +161,18 @@ fun TkGitToolchainAndCacheSection(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(slot.title, style = MaterialTheme.typography.titleSmall, color = p.text, modifier = Modifier.weight(1f))
+                                Text(tr(slot.title), style = MaterialTheme.typography.titleSmall, color = p.text, modifier = Modifier.weight(1f))
                                 StatusPill(text = slot.status, color = statusColor)
                             }
-                            Text("Required: ${slot.requiredByProject} | Detected: ${slot.installedVersion}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
-                            Text(slot.detail, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text("${tr("Required:")} ${slot.requiredByProject} | ${tr("Detected:")} ${slot.installedVersion}", style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                            Text(tr(slot.detail), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                     }
                 }
             }
 
             GlassCard(contentPadding = PaddingValues(14.dp)) {
-                Text("Compatibility Matrix", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Compatibility Matrix"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(6.dp))
                 report.compatibilityMatrix.forEach { row ->
                     Row(
@@ -183,7 +184,7 @@ fun TkGitToolchainAndCacheSection(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(row.componentPair, style = MaterialTheme.typography.titleSmall, color = p.text)
-                            Text(row.explanation, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text(tr(row.explanation), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                         StatusPill(
                             text = if (row.compatible) "OK" else "CONFLICT",
@@ -194,18 +195,18 @@ fun TkGitToolchainAndCacheSection(
             }
 
             GlassCard(contentPadding = PaddingValues(14.dp)) {
-                Text("Dependency Cache & Missing Artifacts", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Dependency Cache & Missing Artifacts"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(6.dp))
-                Text("Local cache dir: TK_Git/Dependencies/ (${cachedList.size} cached files)", style = MaterialTheme.typography.bodySmall, color = p.cyan)
-                Text("Declared plugins: ${report.declaredPlugins.size} • Declared artifacts: ${report.declaredDependencies.size} • Missing: ${report.missingDependencies.size}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text("${tr("Local cache dir:")} TK_Git/Dependencies/ (${cachedList.size} ${tr("cached files")})", style = MaterialTheme.typography.bodySmall, color = p.cyan)
+                Text("${tr("Declared plugins:")} ${report.declaredPlugins.size} • ${tr("Declared artifacts:")} ${report.declaredDependencies.size} • ${tr("Missing:")} ${report.missingDependencies.size}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 if (report.versionConflicts.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
-                    Text("Version Conflicts:", style = MaterialTheme.typography.titleSmall, color = p.error)
+                    Text(tr("Version Conflicts:"), style = MaterialTheme.typography.titleSmall, color = p.error)
                     report.versionConflicts.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = p.error) }
                 }
                 if (report.missingDependencies.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
-                    Text("Missing Local Dependencies:", style = MaterialTheme.typography.titleSmall, color = p.warning)
+                    Text(tr("Missing Local Dependencies:"), style = MaterialTheme.typography.titleSmall, color = p.warning)
                     report.missingDependencies.take(20).forEach {
                         Text("• $it", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                     }
@@ -252,7 +253,7 @@ fun TkGitSecurityAndKeystoreSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Keystore Manager (${tkGitState.keystoreProfiles.size})", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Keystore Manager (${tkGitState.keystoreProfiles.size})"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StudioSecondaryButton(text = "Import", icon = Icons.Rounded.Key, onClick = { importPasswordPrompt = true })
                     StudioPrimaryButton(text = "New Key", onClick = { showCreateDialog = true })
@@ -260,7 +261,7 @@ fun TkGitSecurityAndKeystoreSection(
             }
             Spacer(Modifier.height(8.dp))
             if (tkGitState.keystoreProfiles.isEmpty()) {
-                Text("No release keystores imported or generated yet.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text(tr("No release keystores imported or generated yet."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
             } else {
                 tkGitState.keystoreProfiles.forEach { ks ->
                     val selected = tkGitState.buildConfig.selectedKeystoreId == ks.id
@@ -304,7 +305,7 @@ fun TkGitSecurityAndKeystoreSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("APK Signature Verification", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("APK Signature Verification"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 StudioSecondaryButton(
                     text = "Verify APK",
                     icon = Icons.Rounded.VerifiedUser,
@@ -318,24 +319,24 @@ fun TkGitSecurityAndKeystoreSection(
                     color = if (v.allPassed) p.success else p.error
                 )
                 Spacer(Modifier.height(6.dp))
-                Text("Package: ${v.packageName} • Version: ${v.versionName} (${v.versionCode})", style = MaterialTheme.typography.bodySmall, color = p.text)
-                Text("SDK: min=${v.minSdk ?: "?"} target=${v.targetSdk ?: "?"} • ZipAlign=${v.isZipAligned} • Size=${formatBytes(v.fileSizeBytes)}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text("${tr("Package:")} ${v.packageName} • ${tr("Version:")} ${v.versionName} (${v.versionCode})", style = MaterialTheme.typography.bodySmall, color = p.text)
+                Text("SDK: min=${v.minSdk ?: "?"} target=${v.targetSdk ?: "?"} • ZipAlign=${v.isZipAligned} • ${tr("Size")}=${formatBytes(v.fileSizeBytes)}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 Text("APK SHA-256: ${v.apkSha256}", style = MaterialTheme.typography.bodySmall, color = p.cyan, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 v.certFingerprints.forEach { fp ->
                     Text("Cert SHA-256: $fp", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
-            } ?: Text("Build an APK or select an existing APK to run manifest + ZipAlign + v1/v2/v3 verification.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+            } ?: Text(tr("Build an APK or select an existing APK to run manifest + ZipAlign + v1/v2/v3 verification."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
         }
 
         // Project Security Scanner
         GlassCard(contentPadding = PaddingValues(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Security, contentDescription = null, tint = p.violet)
-                Text("Project Security Scanner (${tkGitState.securityFindings.size})", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Project Security Scanner (${tkGitState.securityFindings.size})"), style = MaterialTheme.typography.titleMedium, color = p.text)
             }
             Spacer(Modifier.height(6.dp))
             if (tkGitState.securityFindings.isEmpty()) {
-                Text("No high-risk script or secret warnings found in selected workspace.", style = MaterialTheme.typography.bodySmall, color = p.success)
+                Text(tr("No high-risk script or secret warnings found in selected workspace."), style = MaterialTheme.typography.bodySmall, color = p.success)
             } else {
                 tkGitState.securityFindings.forEach { w ->
                     Text("• $w", style = MaterialTheme.typography.bodySmall, color = p.warning)
@@ -361,22 +362,22 @@ fun TkGitSecurityAndKeystoreSection(
                 }
             }
         ) {
-            OutlinedTextField(value = alias, onValueChange = { alias = it }, label = { Text("Key Alias") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = alias, onValueChange = { alias = it }, label = { Text(tr("Key Alias")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(value = cn, onValueChange = { cn = it }, label = { Text("Owner / CN") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = cn, onValueChange = { cn = it }, label = { Text(tr("Owner / CN")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(value = org, onValueChange = { org = it }, label = { Text("Organization") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = org, onValueChange = { org = it }, label = { Text(tr("Organization")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SoftChip(label = "EC P-256", selected = algo == "EC", onClick = { algo = "EC" })
                 SoftChip(label = "RSA 2048", selected = algo == "RSA", onClick = { algo = "RSA" })
             }
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text("Keystore Password (min 6 chars)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text(tr("Keystore Password (min 6 chars)")) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
             if (pass.length < 6) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Enter at least 6 characters to encrypt the private key.",
+                    text = tr("Enter at least 6 characters to encrypt the private key."),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (pass.isEmpty()) p.textSecondary else p.warning
                 )
@@ -394,9 +395,9 @@ fun TkGitSecurityAndKeystoreSection(
                 ksPicker.launch(arrayOf("*/*"))
             }
         ) {
-            OutlinedTextField(value = importPassText, onValueChange = { importPassText = it }, label = { Text("Keystore Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = importPassText, onValueChange = { importPassText = it }, label = { Text(tr("Keystore Password")) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(value = importAliasText, onValueChange = { importAliasText = it }, label = { Text("Key Alias (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = importAliasText, onValueChange = { importAliasText = it }, label = { Text(tr("Key Alias (optional)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
         }
     }
 
@@ -414,7 +415,7 @@ fun TkGitSecurityAndKeystoreSection(
             OutlinedTextField(
                 value = validatePassText,
                 onValueChange = { validatePassText = it },
-                label = { Text("Keystore Password") },
+                label = { Text(tr("Keystore Password")) },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -437,20 +438,20 @@ fun TkGitReportsHistoryAndQaSection(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Error Analyzer & 3-Tier Controlled Auto Repair
         GlassCard(glowAccent = p.warning, contentPadding = PaddingValues(14.dp)) {
-            Text("Error Analyzer & Controlled Repair", style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr("Error Analyzer & Controlled Repair"), style = MaterialTheme.typography.titleMedium, color = p.text)
             Spacer(Modifier.height(6.dp))
             val errs = tkGitState.lastResult?.errorDiagnostics.orEmpty()
             if (errs.isEmpty()) {
-                Text("No build failures recorded for current run.", style = MaterialTheme.typography.bodySmall, color = p.success)
+                Text(tr("No build failures recorded for current run."), style = MaterialTheme.typography.bodySmall, color = p.success)
             } else {
                 errs.forEach { d ->
-                    Text("• [${d.category}] ${d.message}", style = MaterialTheme.typography.bodySmall, color = p.error)
-                    Text("  Fix: ${d.recommendedSolution}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text("• [${d.category}] ${tr(d.message)}", style = MaterialTheme.typography.bodySmall, color = p.error)
+                    Text("  ${tr("Fix:")} ${tr(d.recommendedSolution)}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
             }
             if (tkGitState.repairProposals.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                Text("Repair Proposals (${tkGitState.repairProposals.size})", style = MaterialTheme.typography.titleSmall, color = p.cyan)
+                Text(tr("Repair Proposals (${tkGitState.repairProposals.size})"), style = MaterialTheme.typography.titleSmall, color = p.cyan)
                 tkGitState.repairProposals.forEach { prop ->
                     SoftControl(
                         onClick = { controller.previewRepair(prop) },
@@ -464,7 +465,7 @@ fun TkGitReportsHistoryAndQaSection(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(prop.title, style = MaterialTheme.typography.titleSmall, color = p.text, modifier = Modifier.weight(1f))
+                                Text(tr(prop.title), style = MaterialTheme.typography.titleSmall, color = p.text, modifier = Modifier.weight(1f))
                                 StatusPill(
                                     text = prop.tier.label,
                                     color = when (prop.tier) {
@@ -474,7 +475,7 @@ fun TkGitReportsHistoryAndQaSection(
                                     }
                                 )
                             }
-                            Text(prop.summary, style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                            Text(tr(prop.summary), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         }
                     }
                 }
@@ -485,12 +486,12 @@ fun TkGitReportsHistoryAndQaSection(
 
         // Room Build History
         GlassCard(contentPadding = PaddingValues(14.dp)) {
-            Text("Room Build History (${buildHistory.size})", style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr("Room Build History (${buildHistory.size})"), style = MaterialTheme.typography.titleMedium, color = p.text)
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = historyQuery,
                 onValueChange = { historyQuery = it },
-                label = { Text("Filter builds...") },
+                label = { Text(tr("Filter builds...")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -504,7 +505,7 @@ fun TkGitReportsHistoryAndQaSection(
                 }
             }
             if (filtered.isEmpty()) {
-                Text("No saved TK Git build records.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Text(tr("No saved TK Git build records."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
             } else {
                 filtered.take(20).forEach { rec ->
                     val statusColor = when (rec.buildStatus) {
@@ -546,27 +547,27 @@ fun TkGitReportsHistoryAndQaSection(
         // TK Git Settings
         GlassCard(contentPadding = PaddingValues(14.dp)) {
             val s = tkGitState.buildSettings
-            Text("TK Git Engine Settings", style = MaterialTheme.typography.titleMedium, color = p.text)
+            Text(tr("TK Git Engine Settings"), style = MaterialTheme.typography.titleMedium, color = p.text)
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Strict Offline Mode Default", style = MaterialTheme.typography.bodyMedium, color = p.text)
+                Text(tr("Strict Offline Mode Default"), style = MaterialTheme.typography.bodyMedium, color = p.text)
                 SoftSwitch(checked = s.strictOfflineDefault, onCheckedChange = { c -> controller.updateSettings { it.copy(strictOfflineDefault = c) } })
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Untrusted Gradle Script Prompt", style = MaterialTheme.typography.bodyMedium, color = p.text)
+                Text(tr("Untrusted Gradle Script Prompt"), style = MaterialTheme.typography.bodyMedium, color = p.text)
                 SoftSwitch(checked = s.warnUntrustedGradleScripts, onCheckedChange = { c -> controller.updateSettings { it.copy(warnUntrustedGradleScripts = c) } })
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Allow On-Device UI-AST Fallback Packaging", style = MaterialTheme.typography.bodyMedium, color = p.text)
+                Text(tr("Allow On-Device UI-AST Fallback Packaging"), style = MaterialTheme.typography.bodyMedium, color = p.text)
                 SoftSwitch(checked = s.preferUiAstPackagingWhenCompatible, onCheckedChange = { c -> controller.updateSettings { it.copy(preferUiAstPackagingWhenCompatible = c) } })
             }
-            Text("Storage Workspace: ${tkGitState.storageRootPath}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+            Text("${tr("Storage Workspace:")} ${tkGitState.storageRootPath}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
         }
 
         // 20-Item Functional Test Matrix
         if (tkGitState.testMatrixResults.isNotEmpty()) {
             GlassCard(contentPadding = PaddingValues(14.dp)) {
-                Text("20-Item Functional Test Matrix", style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("20-Item Functional Test Matrix"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(6.dp))
                 tkGitState.testMatrixResults.forEach { row ->
                     val col = when (row.status) {
@@ -581,8 +582,8 @@ fun TkGitReportsHistoryAndQaSection(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("${row.testNumber}. ${row.title}", style = MaterialTheme.typography.bodySmall, color = p.text)
-                            Text(row.actualResult, style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+                            Text("${row.testNumber}. ${tr(row.title)}", style = MaterialTheme.typography.bodySmall, color = p.text)
+                            Text(tr(row.actualResult), style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
                         }
                         StatusPill(text = row.status, color = col)
                     }

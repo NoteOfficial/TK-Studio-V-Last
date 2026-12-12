@@ -46,6 +46,7 @@ import androidx.core.graphics.toColorInt
 import com.example.data.TechnicalLtrText
 import com.example.data.UtilityToolsEngine
 import com.example.data.ZipInspectSummary
+import com.example.data.tr
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftChip
 import com.example.ui.components.StatusPill
@@ -111,10 +112,10 @@ fun UtilityToolsScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack)
+                StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Back"), onClick = onBack)
                 Column {
-                    Text("Developer Utilities", style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text("JSON • XML • Color • Hash • Regex • Diff • Base64 • ZIP Explorer", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("Developer Utilities"), style = MaterialTheme.typography.headlineSmall, color = p.text)
+                    Text(tr("JSON • XML • Color • Hash • Regex • Diff • Base64 • ZIP Explorer"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
             }
         }
@@ -147,7 +148,7 @@ fun UtilityToolsScreen(
                         OutlinedTextField(
                             value = primaryInput,
                             onValueChange = { primaryInput = it },
-                            label = { Text("JSON or XML Input") },
+                            label = { Text(tr("JSON or XML Input")) },
                             minLines = 4,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -186,7 +187,7 @@ fun UtilityToolsScreen(
                             OutlinedTextField(
                                 value = hex,
                                 onValueChange = { hex = it },
-                                label = { Text("HEX Color (#RRGGBB)") },
+                                label = { Text(tr("HEX Color (#RRGGBB)")) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -200,7 +201,7 @@ fun UtilityToolsScreen(
                         OutlinedTextField(
                             value = primaryInput,
                             onValueChange = { primaryInput = it },
-                            label = { Text("Input Text for Digests") },
+                            label = { Text(tr("Input Text for Digests")) },
                             minLines = 3,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -212,25 +213,25 @@ fun UtilityToolsScreen(
                     3 -> {
                         var pattern by remember { mutableStateOf("\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b") }
                         var sample by remember { mutableStateOf("Contact tkofficial68@gmail.com or admin@tkstudio.dev") }
-                        OutlinedTextField(value = pattern, onValueChange = { pattern = it }, label = { Text("Regex Pattern") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = pattern, onValueChange = { pattern = it }, label = { Text(tr("Regex Pattern")) }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(value = sample, onValueChange = { sample = it }, label = { Text("Test Input") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = sample, onValueChange = { sample = it }, label = { Text(tr("Test Input")) }, minLines = 3, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(8.dp))
                         StudioPrimaryButton(text = "Run Regex", onClick = {
                             outputText = UtilityToolsEngine.testRegex(pattern, sample).getOrElse { "Regex Error: ${it.message}" }
                         })
                     }
                     4 -> {
-                        OutlinedTextField(value = primaryInput, onValueChange = { primaryInput = it }, label = { Text("Original Text") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = primaryInput, onValueChange = { primaryInput = it }, label = { Text(tr("Original Text")) }, minLines = 3, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(value = secondaryInput, onValueChange = { secondaryInput = it }, label = { Text("Modified Text") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = secondaryInput, onValueChange = { secondaryInput = it }, label = { Text(tr("Modified Text")) }, minLines = 3, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(8.dp))
                         StudioPrimaryButton(text = "Compute Line Diff", onClick = {
                             outputText = UtilityToolsEngine.diffTexts(primaryInput, secondaryInput)
                         })
                     }
                     5 -> {
-                        OutlinedTextField(value = primaryInput, onValueChange = { primaryInput = it }, label = { Text("Payload") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = primaryInput, onValueChange = { primaryInput = it }, label = { Text(tr("Payload")) }, minLines = 3, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                             StudioPrimaryButton(text = "B64 Encode", onClick = { outputText = UtilityToolsEngine.base64Encode(primaryInput) })
@@ -244,7 +245,7 @@ fun UtilityToolsScreen(
                         }
                     }
                     6 -> {
-                        Text("Inspect any ZIP archive safely in memory without writing extracted files to disk.", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(tr("Inspect any ZIP archive safely in memory without writing extracted files to disk."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         Spacer(Modifier.height(10.dp))
                         StudioPrimaryButton(
                             text = "Pick ZIP to Inspect",
@@ -276,14 +277,15 @@ fun UtilityToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Output", style = MaterialTheme.typography.titleSmall, color = p.cyan)
+                        Text(tr("Output"), style = MaterialTheme.typography.titleSmall, color = p.cyan)
+                        val copiedMessage = tr("Copied utility output to clipboard")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             StudioSecondaryButton(
                                 text = "Copy",
                                 icon = Icons.Rounded.ContentCopy,
                                 onClick = {
                                     clipboard.setText(AnnotatedString(outputText))
-                                    onShowMessage("Copied utility output to clipboard")
+                                    onShowMessage(copiedMessage)
                                 }
                             )
                             StudioSecondaryButton(
