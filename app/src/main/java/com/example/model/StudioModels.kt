@@ -208,7 +208,8 @@ data class BuildConfigSpec(
     val outputFileName: String = "",
     val compressionLevel: Int = 6,
     val customCompilerFlags: String = "-Xlint:strict",
-    val outputFormat: BuildOutputFormat = BuildOutputFormat.APK
+    val outputFormat: BuildOutputFormat = BuildOutputFormat.APK,
+    val allowOnDeviceUiAstPreview: Boolean = false
 )
 
 data class BuildPlanDiffItem(

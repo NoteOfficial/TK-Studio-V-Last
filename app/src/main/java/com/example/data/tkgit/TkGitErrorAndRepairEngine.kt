@@ -231,10 +231,10 @@ class TkGitErrorAndRepairEngine(private val storage: TkGitStorageManager) {
             val freed = storage.cleanTemporaryWorkspace()
             return@runCatching "Cleaned ${freed / 1024} KB of temporary build files."
         }
-        require(proposal.canApplyInApp && !proposal.targetFileRelPath.isNullOrBlank()) {
+        val rel = proposal.targetFileRelPath
+        require(proposal.canApplyInApp && !rel.isNullOrBlank()) {
             "This repair requires manual editing and cannot be applied automatically."
         }
-        val rel = proposal.targetFileRelPath!!
         val targetFile = File(projectDir, rel)
         require(targetFile.canonicalPath.startsWith(projectDir.canonicalPath + File.separator)) {
             "Path outside workspace rejected."

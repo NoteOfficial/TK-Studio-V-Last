@@ -533,16 +533,21 @@ class BuildPipelineEngine(private val context: Context) {
             project.type == ProjectType.PYTHON ||
             (project.type != ProjectType.ANDROID_KOTLIN && project.type != ProjectType.JAVA_ANDROID && hasHtmlEntry(dir, project.entryFile))
 
+        val nativePrecheck = if (!isWebApk) {
+            NativeCompatibilityAnalyzer.analyze(dir, project, toolchainItems)
+        } else null
+        val requiresCiGate = !isWebApk && (nativePrecheck?.issues?.any { it.severity == "BLOCKING" } == true)
+
         listOf(
             "Workspace directory present (${files.size} files)" to (dir.exists() && files.isNotEmpty()),
             "Entry file '${project.entryFile}' resolved" to hasEntry,
             "Storage headroom ($freeMb MB free)" to (freeBytes > 5 * 1024 * 1024),
             "JVM Heap headroom (${maxHeapMb} MB max heap)" to (maxHeapMb >= 64),
             "Built-in AAPT2 + WebWrapper & NativeApp DEX + AAB Protobuf + v1/v2 Signer ready" to hasBuiltInSigners,
-            if (isWebApk) {
-                "On-device Web/Next/Python APK & AAB Compiler ready for ${project.type.label}" to true
-            } else {
-                "On-device NativeApp DEX + Kotlin/Java UI AST APK & AAB Compiler ready for ${project.type.label}" to true
+            when {
+                isWebApk -> "On-device Web/Next/Python APK & AAB Compiler ready for ${project.type.label}" to true
+                requiresCiGate -> "Full Gradle/Compose APK requires GitHub Actions CI (UI-AST Preview opt-in available)" to false
+                else -> "On-device NativeApp DEX + Kotlin/Java UI AST APK & AAB Compiler ready for ${project.type.label}" to true
             }
         )
     }
@@ -592,37 +597,39 @@ class BuildPipelineEngine(private val context: Context) {
         val nativeCompat = if (!isWebApk) {
             NativeCompatibilityAnalyzer.analyze(dir, project, toolchainItems)
         } else null
+        val requiresCiGate = !isWebApk && (nativeCompat?.issues?.any { it.severity == "BLOCKING" } == true)
 
-        val targetLabel = when (currentConfig.outputFormat) {
-            BuildOutputFormat.AAB -> if (isWebApk) {
+        val targetLabel = when {
+            requiresCiGate -> "GitHub Actions CI Required (${project.type.label})"
+            currentConfig.outputFormat == BuildOutputFormat.AAB -> if (isWebApk) {
                 "Signed App Bundle (.aab • WebWrapper Runtime)"
             } else {
                 "Signed UI Preview App Bundle (.aab • NativeApp DEX)"
             }
-            BuildOutputFormat.APK_AND_AAB -> if (isWebApk) {
+            currentConfig.outputFormat == BuildOutputFormat.APK_AND_AAB -> if (isWebApk) {
                 "Signed APK + AAB (${project.type.label} WebWrapper Runtime)"
             } else {
                 "Signed UI Preview APK + AAB (NativeApp DEX)"
             }
-            BuildOutputFormat.APK -> if (isWebApk) {
+            else -> if (isWebApk) {
                 "Signed ${project.type.label} APK (.apk • WebWrapper + v1+v2)"
             } else {
                 "Signed ${project.type.label} UI Preview APK (.apk • NativeApp DEX)"
             }
         }
-        val summary = if (isWebApk) {
-            "Bundles web/Next.js/Python runtime assets with WebWrapperActivity DEX, binary AndroidManifest.xml + resources, and signed ${currentConfig.outputFormat.extLabel}."
-        } else {
-            val extra = if (nativeCompat?.hasGradleFiles == true) {
-                " Full Gradle/Compose bytecode compilation runs in GitHub Actions CI."
-            } else ""
-            "On-Device UI Preview: extracts clean Kotlin/Java UI screens & assets (excluding source/Gradle files) into NativeApp DEX + signed ${currentConfig.outputFormat.extLabel}.$extra"
+        val summary = when {
+            isWebApk ->
+                "Bundles web/Next.js/Python runtime assets with WebWrapperActivity DEX, binary AndroidManifest.xml + resources, and signed ${currentConfig.outputFormat.extLabel}."
+            requiresCiGate ->
+                "Project uses Gradle/AGP or Jetpack Compose/third-party libraries that cannot compile full bytecode on-device. Use GitHub Actions CI for the real APK, or switch to Manual mode and opt into UI-AST Layout Preview."
+            else ->
+                "On-Device UI Preview: extracts clean Kotlin/Java UI screens & assets (excluding source/Gradle files) into NativeApp DEX + signed ${currentConfig.outputFormat.extLabel}."
         }
 
         AutoBuildProposal(
             detectedType = project.type,
             targetArtifactLabel = targetLabel,
-            canCompileBinaryApkLocally = true,
+            canCompileBinaryApkLocally = !requiresCiGate,
             proposedConfig = proposedConfig,
             diffItems = diffs,
             summaryNote = summary
@@ -831,21 +838,29 @@ class BuildPipelineEngine(private val context: Context) {
                     val hasNativeRuntimeAsset = runCatching {
                         context.assets.open("nativeruntime/classes.dex").use { true }
                     }.getOrDefault(false)
+                    val firstBlocking = report?.issues?.firstOrNull { it.severity == "BLOCKING" }
+                    val hasBlockingGradleOrDeps = firstBlocking != null
+                    val allowOptInPreview = mode != BuildMode.AUTO && config.allowOnDeviceUiAstPreview && hasNativeRuntimeAsset
 
-                    if (report != null && !report.isLocallyCompilable && !hasNativeRuntimeAsset) {
-                        val firstBlocking = report.issues.firstOrNull { it.severity == "BLOCKING" }
+                    if (report != null && !report.isLocallyCompilable && !(hasNativeRuntimeAsset && (!hasBlockingGradleOrDeps || allowOptInPreview))) {
                         val loc = firstBlocking?.let { "${it.file}:${it.line ?: 1}" }
+                        val errCode = if (hasBlockingGradleOrDeps) "ERR_GRADLE_CI_REQUIRED" else "ERR_NATIVE_TOOLCHAIN_UNAVAILABLE"
+                        val errDetail = if (hasBlockingGradleOrDeps) {
+                            "Real Gradle/Compose APK compilation is unsupported inside Android device sandbox (${firstBlocking?.message ?: report.recommendation}). Run GitHub Actions CI for the real APK, or switch to Manual mode and enable UI-AST Layout Preview."
+                        } else {
+                            "Native APK compilation blocked: missing [${report.missingToolchainItems.joinToString(", ")}]. ${report.recommendation}"
+                        }
                         throw BuildFailureException(
-                            errorCode = "ERR_NATIVE_TOOLCHAIN_UNAVAILABLE",
+                            errorCode = errCode,
                             failedStageName = "Toolchain & Compatibility Audit",
                             sourceLocation = loc,
-                            message = "Native APK compilation blocked: missing [${report.missingToolchainItems.joinToString(", ")}]. ${report.recommendation}"
+                            message = errDetail
                         )
                     }
                     val detail = report?.let {
                         val hasBlockingExternal = it.issues.any { iss -> iss.severity == "BLOCKING" }
                         if (hasBlockingExternal) {
-                            "Built-in NativeApp DEX + Kotlin UI AST active (external Gradle/NDK deps optional via GitHub CI)"
+                            "Opt-in UI-AST Layout Preview mode active (full Gradle/Compose APK builds via GitHub CI)"
                         } else {
                             "All built-in compilation engines verified (${toolchainItems.count { t -> t.isAvailable }} active runtimes)"
                         }

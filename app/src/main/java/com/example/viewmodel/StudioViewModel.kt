@@ -295,6 +295,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var lastBackgroundTimestampMs: Long = 0L
     private var lastBuildSigningPassword: String = ""
     private val artifactHashCache = ConcurrentHashMap<String, String>()
+    private val savedTabsByProject = LinkedHashMap<String, Pair<List<OpenEditorTab>, String?>>()
 
     private val artifactsDir: File
         get() = File(getApplication<Application>().filesDir, "tkstudio/ci_artifacts").apply { mkdirs() }
@@ -973,29 +974,58 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             flushPendingEditorSave(null)
+            val prevState = _uiState.value
+            val prevProjectId = prevState.liveProjectId
+            if (prevProjectId != null && prevProjectId != projectId) {
+                val prevTabs = prevState.openTabs.filter { it.projectId == prevProjectId }
+                val prevActive = prevState.activeTabPath?.takeIf { path -> prevTabs.any { it.absolutePath == path } }
+                savedTabsByProject[prevProjectId] = prevTabs to prevActive
+            }
+
             val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return@launch
             val files = withContext(Dispatchers.IO) { workspaceRepo.listAllEditableFiles(proj) }
             val detectedLang = MultiLanguageLiveRuntime.detectLanguage(proj.type, proj.entryFile)
+
+            val savedPair = savedTabsByProject[projectId]
+            val existingScopedTabs = (savedPair?.first ?: _uiState.value.openTabs.filter { it.projectId == projectId })
+                .filter { File(it.absolutePath).isFile }
+            val restoredActive = savedPair?.second?.takeIf { p -> existingScopedTabs.any { it.absolutePath == p } }
+                ?: existingScopedTabs.lastOrNull()?.absolutePath
+
             _uiState.update {
                 it.copy(
                     liveProjectId = projectId,
                     liveProjectFiles = files,
-                    liveSelectedLanguage = detectedLang
+                    openTabs = existingScopedTabs,
+                    activeTabPath = restoredActive,
+                    liveSelectedLanguage = detectedLang,
+                    livePythonInputs = if (prevProjectId != projectId) emptyList() else it.livePythonInputs
                 )
             }
-            val entry = files.firstOrNull { it.relativePath == proj.entryFile } ?: files.firstOrNull()
-            if (entry != null) openFileInLiveCoding(proj.id, entry)
-            evaluateLiveCodingRuntime(logToConsole = false)
+            if (existingScopedTabs.isEmpty()) {
+                val entry = files.firstOrNull { it.relativePath == proj.entryFile } ?: files.firstOrNull()
+                if (entry != null) openFileInLiveCoding(proj.id, entry)
+            } else {
+                evaluateLiveCodingRuntime(logToConsole = false)
+            }
         }
     }
 
     fun openFileInLiveCoding(projectId: String, node: WorkspaceNode) {
         viewModelScope.launch {
-            val existing = _uiState.value.openTabs.firstOrNull { it.absolutePath == node.absolutePath }
+            val scopedTabs = _uiState.value.openTabs.filter { it.projectId == projectId }
+            val existing = scopedTabs.firstOrNull { it.absolutePath == node.absolutePath }
             if (existing != null) {
                 val proj = _uiState.value.projects.firstOrNull { it.id == projectId }
                 val lang = if (proj != null) MultiLanguageLiveRuntime.detectLanguage(proj.type, existing.relativePath) else null
-                _uiState.update { it.copy(activeTabPath = existing.absolutePath, liveSelectedLanguage = lang ?: it.liveSelectedLanguage) }
+                _uiState.update {
+                    it.copy(
+                        openTabs = scopedTabs,
+                        activeTabPath = existing.absolutePath,
+                        liveSelectedLanguage = lang ?: it.liveSelectedLanguage
+                    )
+                }
+                savedTabsByProject[projectId] = scopedTabs to existing.absolutePath
                 evaluateLiveCodingRuntime(logToConsole = false)
                 return@launch
             }
@@ -1010,11 +1040,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             )
             val proj = _uiState.value.projects.firstOrNull { it.id == projectId }
             val lang = if (proj != null) MultiLanguageLiveRuntime.detectLanguage(proj.type, tab.relativePath) else null
-            _uiState.update {
-                it.copy(
-                    openTabs = it.openTabs + tab,
+            _uiState.update { st ->
+                val base = if (st.liveProjectId == projectId) st.openTabs.filter { it.projectId == projectId } else emptyList()
+                val nextTabs = base.filterNot { it.absolutePath == tab.absolutePath } + tab
+                savedTabsByProject[projectId] = nextTabs to tab.absolutePath
+                st.copy(
+                    liveProjectId = projectId,
+                    openTabs = nextTabs,
                     activeTabPath = tab.absolutePath,
-                    liveSelectedLanguage = lang ?: it.liveSelectedLanguage
+                    liveSelectedLanguage = lang ?: st.liveSelectedLanguage
                 )
             }
             evaluateLiveCodingRuntime(logToConsole = false)
@@ -1501,7 +1535,8 @@ run_module()
     private fun evaluateLiveCodingRuntime(logToConsole: Boolean) {
         val state = _uiState.value
         val proj = state.projects.firstOrNull { it.id == state.liveProjectId }
-        val activeTab = state.openTabs.firstOrNull { it.absolutePath == state.activeTabPath }
+        val scopedTabs = if (proj != null) state.openTabs.filter { it.projectId == proj.id } else state.openTabs
+        val activeTab = scopedTabs.firstOrNull { it.absolutePath == state.activeTabPath } ?: scopedTabs.lastOrNull()
         if (proj == null) {
             _uiState.update { it.copy(previewRevision = it.previewRevision + 1) }
             return
@@ -1513,7 +1548,7 @@ run_module()
             File(projectDir, proj.entryFile).takeIf { it.isFile }?.readText()
         }.getOrNull().orEmpty()
         val tabsByCanonical = buildMap {
-            state.openTabs.forEach { tab ->
+            scopedTabs.forEach { tab ->
                 val canon = runCatching { File(tab.absolutePath).canonicalPath }.getOrDefault(tab.absolutePath)
                 put(canon, tab.content)
             }
@@ -1839,6 +1874,16 @@ run_module()
                 showMessage("Safe repair failed: ${err.message}", isError = true)
             }
         }
+    }
+
+    fun startUiAstPreviewBuild(signingPassword: String = "") {
+        _uiState.update { st ->
+            st.copy(
+                selectedBuildMode = BuildMode.MANUAL,
+                buildConfigSpec = st.buildConfigSpec.copy(allowOnDeviceUiAstPreview = true)
+            )
+        }
+        startBuild(signingPassword)
     }
 
     fun startBuild(signingPassword: String = "") {
@@ -3625,7 +3670,15 @@ run_module()
 
     fun runQaSuite() {
         viewModelScope.launch {
-            val results = testQaEngine.runFullSuite(_uiState.value.projects, settings.value, db)
+            val st = _uiState.value
+            val results = testQaEngine.runFullSuite(
+                projects = st.projects,
+                settings = settings.value,
+                db = db,
+                buildHistory = st.buildHistory,
+                signingKeys = st.signingKeys,
+                selectedProjectId = st.selectedBuildProjectId ?: st.liveProjectId
+            )
             _uiState.update {
                 it.copy(
                     qaResults = results,

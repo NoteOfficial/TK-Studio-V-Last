@@ -25,9 +25,11 @@ object NativeCompatibilityAnalyzer {
             .toList()
 
         val gradleFiles = files.filter { it.name.endsWith(".gradle") || it.name.endsWith(".gradle.kts") }
+        val versionCatalogs = files.filter { it.name.equals("libs.versions.toml", ignoreCase = true) }
         val manifestFiles = files.filter { it.name == "AndroidManifest.xml" }
         val nativeSoFiles = files.filter { it.extension.equals("so", ignoreCase = true) }
         val jarAarFiles = files.filter { it.extension.lowercase() in setOf("jar", "aar") }
+        val codeFiles = files.filter { it.extension.lowercase() in setOf("kt", "java") }
 
         val plugins = linkedSetOf<String>()
         val deps = linkedSetOf<String>()
@@ -75,6 +77,66 @@ object NativeCompatibilityAnalyzer {
                     )
                 }
             }
+        }
+
+        versionCatalogs.forEach { toml ->
+            val rel = toml.relativeTo(projectDir).path.replace(File.separatorChar, '/')
+            val lines = runCatching { toml.readLines() }.getOrDefault(emptyList())
+            lines.forEachIndexed { idx, line ->
+                if (line.contains("com.android.application") || line.contains("org.jetbrains.kotlin.plugin.compose")) {
+                    issues.add(
+                        NativeCompatIssue(
+                            severity = "BLOCKING",
+                            file = rel,
+                            line = idx + 1,
+                            message = "Version catalog declares AGP/Compose compiler plugins requiring GitHub Actions CI."
+                        )
+                    )
+                }
+            }
+        }
+
+        val externalImportPrefixes = listOf(
+            "import androidx.compose.",
+            "import androidx.room.",
+            "import androidx.navigation.",
+            "import androidx.lifecycle.",
+            "import androidx.work.",
+            "import dagger.hilt.",
+            "import retrofit2.",
+            "import okhttp3.",
+            "import com.google.firebase."
+        )
+        val detectedExternalImports = linkedSetOf<String>()
+        var firstExternalImportLoc: Pair<String, Int>? = null
+        codeFiles.forEach { cf ->
+            val rel = cf.relativeTo(projectDir).path.replace(File.separatorChar, '/')
+            if (rel.startsWith("runtime-templates/", ignoreCase = true) || rel.contains("/src/test/", ignoreCase = true)) {
+                return@forEach
+            }
+            val lines = runCatching { cf.readLines() }.getOrDefault(emptyList())
+            lines.forEachIndexed { idx, line ->
+                val trimmed = line.trimStart()
+                val matchedPrefix = externalImportPrefixes.firstOrNull { trimmed.startsWith(it) }
+                if (matchedPrefix != null) {
+                    val pkg = matchedPrefix.removePrefix("import ").trimEnd('.')
+                    detectedExternalImports.add(pkg)
+                    if (firstExternalImportLoc == null) {
+                        firstExternalImportLoc = rel to (idx + 1)
+                    }
+                }
+            }
+        }
+        if (detectedExternalImports.isNotEmpty()) {
+            val loc = firstExternalImportLoc
+            issues.add(
+                NativeCompatIssue(
+                    severity = "BLOCKING",
+                    file = loc?.first ?: project.entryFile,
+                    line = loc?.second,
+                    message = "Uses Jetpack/third-party libraries (${detectedExternalImports.take(4).joinToString(", ")}) requiring upstream Gradle/CI for real bytecode APK compilation (on-device UI Preview covers layout preview only)."
+                )
+            )
         }
 
         if (nativeSoFiles.isNotEmpty()) {
@@ -136,11 +198,11 @@ object NativeCompatibilityAnalyzer {
             toolchainItems.none { it.id == reqId && it.isAvailable }
         }
         val hasBlockingExternalGradle = issues.any { it.severity == "BLOCKING" }
-        val locallyCompilable = missingTools.isEmpty()
+        val locallyCompilable = missingTools.isEmpty() && !hasBlockingExternalGradle
 
         val rec = when {
-            locallyCompilable && hasBlockingExternalGradle ->
-                "On-device NativeApp DEX + UI AST compiler can build an installable UI APK offline right now. For external Gradle plugins/AGP/NDK dependencies, dispatch via GitHub Actions CI (.github/workflows)."
+            hasBlockingExternalGradle ->
+                "Full Gradle/AGP/Compose APK compilation requires GitHub Actions CI (.github/workflows). On-device engine only builds a UI-AST Layout Preview APK when explicitly opted in."
             locallyCompilable ->
                 "NativeApp DEX + Kotlin UI AST + AAPT2 + ZipAlign + Signer are all active on-device for instant installable APK builds."
             else ->
@@ -150,7 +212,7 @@ object NativeCompatibilityAnalyzer {
         return NativeCompatibilityReport(
             projectName = project.name,
             isLocallyCompilable = locallyCompilable,
-            hasGradleFiles = gradleFiles.isNotEmpty(),
+            hasGradleFiles = gradleFiles.isNotEmpty() || versionCatalogs.isNotEmpty(),
             detectedPlugins = plugins.toList(),
             detectedDependencies = deps.toList(),
             missingToolchainItems = missingTools,

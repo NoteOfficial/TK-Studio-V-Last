@@ -368,18 +368,19 @@ fun TkGitDashboardScreen(
                                     color = p.warning
                                 )
                             }
-                            val needsCloudCi = selectedProject != null &&
+                            val ciProject = selectedProject
+                            val needsCloudCi = ciProject != null &&
                                 !tkGitState.isBuilding &&
                                 (tkGitState.analysis?.requiresUpstreamGradleDaemon == true ||
                                     readiness == TkGitOfflineReadiness.MISSING_REQUIRED_COMPONENTS ||
                                     tkGitState.lastResult?.blockedByPlatformLimit == true)
-                            if (needsCloudCi && selectedProject != null) {
+                            if (needsCloudCi && ciProject != null) {
                                 if (onBuildViaGitCi != null) {
                                     Spacer(Modifier.height(10.dp))
                                     StudioPrimaryButton(
                                         text = "Build Real APK via GitHub Actions CI",
                                         icon = Icons.Rounded.CloudUpload,
-                                        onClick = { onBuildViaGitCi(selectedProject) },
+                                        onClick = { onBuildViaGitCi(ciProject) },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("tk_git_build_ci_button")
@@ -395,7 +396,7 @@ fun TkGitDashboardScreen(
                                     StudioSecondaryButton(
                                         text = "Build UI-AST Layout Preview Only",
                                         icon = Icons.Rounded.Build,
-                                        onClick = { controller.enableOnDeviceUiAstAndBuild(selectedProject, keystorePasswordInput) },
+                                        onClick = { controller.enableOnDeviceUiAstAndBuild(ciProject, keystorePasswordInput) },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("tk_git_enable_ui_ast_button")

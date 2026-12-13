@@ -437,6 +437,10 @@ object KotlinUiAstCompilerEngine {
                 ?: textCallRegex.find(cleanedArgs)?.groupValues?.get(1)
                 ?: stringResCallRegex.find(cleanedArgs)?.groupValues?.get(1)?.let { strings[it] ?: humanizeIdentifier(it) }
                 ?: iconDescRegex.find(cleanedArgs)?.groupValues?.get(1)
+            val strPropAttr = Regex("""\b(?:text|label)\s*=\s*(?:str|strings)\.([A-Za-z0-9_]+)""")
+                .find(cleanedArgs)?.groupValues?.get(1)
+                ?.takeIf { it.length >= 3 }
+                ?.let { humanizeIdentifier(it) }
             val toastInClick = toastRegex.find(argsSnippet)?.groupValues?.get(1)
                 ?: toastRegex.find(bodySnippet)?.groupValues?.get(1)
                 ?: toastMsgs.firstOrNull().orEmpty()
@@ -446,7 +450,7 @@ object KotlinUiAstCompilerEngine {
                 Regex("""["']([^"'\n]+)["']""").find(cleanedArgs)?.groupValues?.get(1)
                     ?.takeUnless { isTechnicalTokenString(it) }
             }
-            val lbl = trailingLabel ?: argTextAttr ?: directArgLiteral
+            val lbl = trailingLabel ?: argTextAttr ?: strPropAttr ?: directArgLiteral
             val resolved = lbl?.let { sanitizeUiText(resolveStringRef(it, strings)) }
             if (!resolved.isNullOrBlank() && !isTechnicalTokenString(resolved) && buttonLabelsSeen.add(resolved)) {
                 consumedLabels.add(resolved)
@@ -458,7 +462,7 @@ object KotlinUiAstCompilerEngine {
                         detail = safeToast,
                         sourceRelPath = relPath,
                         lineNumber = lineNumberAt(source, match.range.first),
-                        rawLiteral = lbl
+                        rawLiteral = if (lbl == strPropAttr) "" else lbl
                     )
                 )
             }
@@ -657,7 +661,10 @@ object KotlinUiAstCompilerEngine {
         ordered.addAll(listItems.take(8))
         ordered.addAll(texts.take(12))
         ordered.addAll(buttons.take(8))
-        return ordered
+        return ordered.sortedWith(
+            compareBy<NativeUiNode> { if (it.kind == "heading") 0 else 1 }
+                .thenBy { it.lineNumber }
+        )
     }
 
     private fun extractUiNodesFromXmlLayout(
@@ -938,11 +945,18 @@ object KotlinUiAstCompilerEngine {
     }
 
     private fun stripOverlayContainerBlocks(source: String): String {
-        val overlayRegex = Regex("""\b(?:AlertDialog|Dialog|StudioDialog|ModalBottomSheet|BottomSheet|DropdownMenu|Popup)\s*\(""")
+        val masked = maskNamedBlocks(
+            source = source,
+            regex = Regex("""\b(?:AlertDialog|Dialog|StudioDialog|ModalBottomSheet|BottomSheet|DropdownMenu|Popup|AnimatedVisibility)\s*\(""")
+        )
+        return maskConditionalGuardBlocks(masked)
+    }
+
+    private fun maskNamedBlocks(source: String, regex: Regex): String {
         val sb = StringBuilder(source.length)
         var cursor = 0
         while (cursor < source.length) {
-            val match = overlayRegex.find(source, cursor)
+            val match = regex.find(source, cursor)
             if (match == null) {
                 sb.append(source, cursor, source.length)
                 break
@@ -961,11 +975,49 @@ object KotlinUiAstCompilerEngine {
                     endPos = bodyBal.second
                 }
             }
-            // Preserve newlines so 1-based lineNumber calculations stay exact
             for (k in match.range.first until endPos) {
                 sb.append(if (source[k] == '\n') '\n' else ' ')
             }
             cursor = endPos
+        }
+        return sb.toString()
+    }
+
+    private fun maskConditionalGuardBlocks(source: String): String {
+        val guardConditionRegex = Regex(
+            """recovery|draft|permission|dismissed|needsnotifications|needsfolder|needsinstall|iserror|haserror|error\s*!=\s*null|isloading|isbuilding|isimporting|showsearch|showdialog|showsheet|showpopup|showmenu|pending|matchingtools|matchingtutorials|syntaxerrors|canrequest|showexit|isapplocked""",
+            RegexOption.IGNORE_CASE
+        )
+        val ifRegex = Regex("""(?<![.\w])if\s*\(""")
+        val sb = StringBuilder(source.length)
+        var cursor = 0
+        while (cursor < source.length) {
+            val match = ifRegex.find(source, cursor)
+            if (match == null) {
+                sb.append(source, cursor, source.length)
+                break
+            }
+            val condBal = readBalanced(source, match.range.last, '(', ')')
+            if (condBal == null) {
+                sb.append(source, cursor, match.range.last + 1)
+                cursor = match.range.last + 1
+                continue
+            }
+            var bodyStart = condBal.second
+            while (bodyStart < source.length && source[bodyStart].isWhitespace()) bodyStart++
+            if (bodyStart < source.length && source[bodyStart] == '{' && guardConditionRegex.containsMatchIn(condBal.first)) {
+                val bodyBal = readBalanced(source, bodyStart, '{', '}')
+                if (bodyBal != null) {
+                    sb.append(source, cursor, match.range.first)
+                    for (k in match.range.first until bodyBal.second) {
+                        sb.append(if (source[k] == '\n') '\n' else ' ')
+                    }
+                    cursor = bodyBal.second
+                    continue
+                }
+            }
+            sb.append(source, cursor, condBal.second)
+            cursor = condBal.second
         }
         return sb.toString()
     }

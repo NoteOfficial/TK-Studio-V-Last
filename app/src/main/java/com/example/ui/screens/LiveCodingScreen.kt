@@ -260,7 +260,10 @@ fun LiveCodingScreen(
     var showLanguageSetupDialog by remember { mutableStateOf(!state.hasConfirmedLiveSetup) }
 
     val activeProject = state.projects.firstOrNull { it.id == state.liveProjectId }
-    val activeTab = state.openTabs.firstOrNull { it.absolutePath == state.activeTabPath }
+    val projectOpenTabs = remember(state.openTabs, activeProject?.id) {
+        if (activeProject == null) emptyList() else state.openTabs.filter { it.projectId == activeProject.id }
+    }
+    val activeTab = projectOpenTabs.firstOrNull { it.absolutePath == state.activeTabPath } ?: projectOpenTabs.lastOrNull()
     val effectiveLanguage = remember(
         state.liveSelectedLanguage,
         activeProject?.type,
@@ -385,8 +388,8 @@ fun LiveCodingScreen(
                 )
             }
 
-            // Open Tabs Strip
-            if (state.openTabs.isNotEmpty()) {
+            // Open Tabs Strip (strictly scoped to active project)
+            if (projectOpenTabs.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -394,7 +397,7 @@ fun LiveCodingScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    state.openTabs.forEach { tab ->
+                    projectOpenTabs.forEach { tab ->
                         val isActive = tab.absolutePath == activeTab?.absolutePath
                         Row(
                             modifier = Modifier
@@ -591,7 +594,7 @@ fun LiveCodingScreen(
                         projectDirPath = activeProject.directoryPath,
                         entryFile = activeProject.entryFile,
                         activeTab = activeTab,
-                        openTabs = state.openTabs,
+                        openTabs = projectOpenTabs,
                         liveExecutionResult = state.liveExecutionResult,
                         pythonInputs = state.livePythonInputs,
                         revision = state.previewRevision,
@@ -630,7 +633,7 @@ fun LiveCodingScreen(
                                 projectDirPath = activeProject.directoryPath,
                                 entryFile = activeProject.entryFile,
                                 activeTab = activeTab,
-                                openTabs = state.openTabs,
+                                openTabs = projectOpenTabs,
                                 liveExecutionResult = state.liveExecutionResult,
                                 pythonInputs = state.livePythonInputs,
                                 revision = state.previewRevision,
@@ -670,7 +673,7 @@ fun LiveCodingScreen(
                                 projectDirPath = activeProject.directoryPath,
                                 entryFile = activeProject.entryFile,
                                 activeTab = activeTab,
-                                openTabs = state.openTabs,
+                                openTabs = projectOpenTabs,
                                 liveExecutionResult = state.liveExecutionResult,
                                 pythonInputs = state.livePythonInputs,
                                 revision = state.previewRevision,
@@ -1104,10 +1107,15 @@ private fun PreviewPane(
                     List(exec.detectedInputPrompts.size) { i -> pythonInputs.getOrElse(i) { "" } }
                 )
             }
-            Column(
+            PreviewViewportFrame(
+                viewport = viewport,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+            ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1222,6 +1230,7 @@ private fun PreviewPane(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            }
             return@GlassCard
         }
 
@@ -1250,10 +1259,15 @@ private fun PreviewPane(
                     )
                 }
             }
-            Column(
+            PreviewViewportFrame(
+                viewport = viewport,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+            ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1340,11 +1354,12 @@ private fun PreviewPane(
                 }
 
                 StudioSecondaryButton(
-                    text = "Build Installable APK / AAB",
+                    text = "Build APK / GitHub CI",
                     icon = Icons.Rounded.Build,
                     onClick = onNavigateBuildCenter,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
             }
             pendingEditTarget?.let { req ->
                 EditPreviewLiteralDialog(
@@ -1387,10 +1402,15 @@ private fun PreviewPane(
                 )
             }
 
-            Column(
+            PreviewViewportFrame(
+                viewport = viewport,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+            ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1436,11 +1456,12 @@ private fun PreviewPane(
 
                 Spacer(Modifier.height(4.dp))
                 StudioSecondaryButton(
-                    text = "Build Installable APK / AAB",
+                    text = "Build APK / GitHub CI",
                     icon = Icons.Rounded.Build,
                     onClick = onNavigateBuildCenter,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
             }
             pendingEditTarget?.let { req ->
                 EditPreviewLiteralDialog(
@@ -1851,15 +1872,36 @@ private fun NewLiveFileDialog(
         LiveCodingLanguage.PYTHON -> "${parentPrefix}module_helper.py"
         LiveCodingLanguage.HTML5 -> "${parentPrefix}page.html"
     }
-    var pathInput by remember { mutableStateOf(defaultSuggestion) }
-    val presets = listOf(
-        "src/components/Card.tsx",
-        "src/screens/Feature.kt",
-        "Helper.java",
-        "utils.py",
-        "about.html",
-        "styles.css"
-    )
+    var pathInput by remember(language, activeRelPath) { mutableStateOf(defaultSuggestion) }
+    val presets = when (language) {
+        LiveCodingLanguage.KOTLIN -> listOf(
+            "app/src/main/java/FeatureScreen.kt",
+            "app/src/main/java/UiState.kt",
+            "app/src/main/res/layout/activity_feature.xml",
+            "app/src/main/res/values/strings.xml"
+        )
+        LiveCodingLanguage.JAVA -> listOf(
+            "app/src/main/java/FeatureActivity.java",
+            "app/src/main/java/Helper.java",
+            "app/src/main/res/layout/activity_feature.xml"
+        )
+        LiveCodingLanguage.NEXT_JS -> listOf(
+            "src/components/Card.tsx",
+            "src/app/about/page.tsx",
+            "src/app/globals.css",
+            "src/lib/helpers.ts"
+        )
+        LiveCodingLanguage.PYTHON -> listOf(
+            "utils.py",
+            "models.py",
+            "config.json"
+        )
+        LiveCodingLanguage.HTML5 -> listOf(
+            "about.html",
+            "styles.css",
+            "app.js"
+        )
+    }
     StudioDialog(
         title = "Add Project Source File",
         onDismiss = onDismiss,
@@ -1900,6 +1942,37 @@ private fun NewLiveFileDialog(
 }
 
 @Composable
+private fun PreviewViewportFrame(
+    viewport: PreviewViewport,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val p = StudioTheme.palette
+    val frameWidthMod = if (viewport.widthDp != null) {
+        Modifier.widthIn(max = viewport.widthDp.dp).fillMaxSize()
+    } else {
+        Modifier.fillMaxSize()
+    }
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Box(
+            modifier = frameWidthMod
+                .clip(RoundedCornerShape(14.dp))
+                .background(p.background.copy(alpha = 0.45f))
+                .border(
+                    width = if (viewport == PreviewViewport.FULL) 1.dp else 1.5.dp,
+                    color = if (viewport == PreviewViewport.FULL) p.border else p.primary.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp)
+                )
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
 private fun NativeUiAstWidgetPreview(
     nodes: List<NativeUiNode>,
     revisionKey: String,
@@ -1908,7 +1981,7 @@ private fun NativeUiAstWidgetPreview(
     onConsoleLog: (String, String, String) -> Unit
 ) {
     val p = StudioTheme.palette
-    var previewBanner by remember(revisionKey) {
+    var previewBanner by remember(revisionKey, editMode) {
         mutableStateOf(if (editMode) "Edit UI Mode: Tap Edit on any widget" else "Interactive Native UI Preview • Tap widgets below")
     }
     var switchStates by remember(revisionKey) {

@@ -338,6 +338,69 @@ internal object LocalizationUiDictionaryPart5 {
             "إعداد بناء APK عبر GitHub Actions",
             "配置 GitHub Actions APK 构建",
             "GitHub Actions APK بلڈ سیٹ اپ کریں"
+        ),
+        "Build APK / GitHub CI" to UiTrRow(
+            "APK / GitHub CI বিল্ড",
+            "بناء APK / GitHub CI",
+            "构建 APK / GitHub CI",
+            "APK / GitHub CI بلڈ"
+        ),
+        "Workspace" to UiTrRow("ওয়ার্কস্পেস", "مساحة العمل", "工作区", "ورک اسپیس"),
+        "Build Output" to UiTrRow("বিল্ড আউটপুট", "مخرجات البناء", "构建产物", "بلڈ آؤٹ پٹ"),
+        "Toolchain" to UiTrRow("টুলচেইন", "سلسلة الأدوات", "工具链", "ٹول چین"),
+        "Active Project & Entry Verification" to UiTrRow(
+            "সক্রিয় প্রজেক্ট ও এন্ট্রি যাচাইকরণ",
+            "التحقق من المشروع النشط ونقطة الدخول",
+            "当前项目与入口验证",
+            "فعال پروجیکٹ اور انٹری تصدیق"
+        ),
+        "APK / AAB Signature & ZipAlign" to UiTrRow(
+            "APK / AAB সিগনেচার ও ZipAlign",
+            "توقيع APK / AAB ومحاذاة ZipAlign",
+            "APK / AAB 签名与 ZipAlign 对齐",
+            "APK / AAB سگنیچر اور ZipAlign"
+        ),
+        "48dp Targets, Scoped Storage & Install Flow" to UiTrRow(
+            "48dp টাচ লক্ষ্য, Scoped Storage ও ইনস্টল প্রবাহ",
+            "أهداف اللمس 48dp والتخزين المقيّد وتدفق التثبيت",
+            "48dp 触控目标、分区存储与安装流程",
+            "48dp ٹچ اہداف، اسکوپڈ اسٹوریج اور انسٹال فلو"
+        ),
+        "No active workspace yet — create or import a project to verify entry files" to UiTrRow(
+            "এখনো কোনো সক্রিয় ওয়ার্কস্পেস নেই — এন্ট্রি ফাইল যাচাই করতে একটি প্রজেক্ট তৈরি বা আমদানি করুন",
+            "لا توجد مساحة عمل نشطة بعد — أنشئ مشروعًا أو استورده للتحقق من ملفات الدخول",
+            "暂无活动工作区 — 请创建或导入项目以验证入口文件",
+            "ابھی کوئی فعال ورک اسپیس نہیں — انٹری فائلوں کی تصدیق کے لیے پروجیکٹ بنائیں یا درآمد کریں"
+        ),
+        "No built artifact yet — run a build to verify cryptographic signature and 4-byte ZipAlign" to UiTrRow(
+            "এখনো কোনো বিল্ড আউটপুট নেই — ক্রিপ্টোগ্রাফিক সিগনেচার ও ৪-বাইট ZipAlign যাচাই করতে বিল্ড চালান",
+            "لا يوجد ملف مبني بعد — شغّل عملية البناء للتحقق من التوقيع المشفر ومحاذاة ZipAlign",
+            "暂无构建产物 — 请运行构建以验证加密签名与 4 字节 ZipAlign",
+            "ابھی کوئی بلڈ آؤٹ پٹ نہیں — کرپٹوگرافک سگنیچر اور 4 بائٹ ZipAlign کی تصدیق کے لیے بلڈ چلائیں"
+        ),
+        "Bundled DEX runtime or cryptographic signer probe failed" to UiTrRow(
+            "বান্ডেলকৃত DEX রানটাইম বা ক্রিপ্টোগ্রাফিক সাইনার পরীক্ষা ব্যর্থ হয়েছে",
+            "فشل فحص بيئة DEX المدمجة أو الموقّع المشفر",
+            "内置 DEX 运行时或加密签名器探测失败",
+            "بنڈل شدہ DEX رن ٹائم یا کرپٹوگرافک سائنر کی جانچ ناکام رہی"
+        ),
+        "In-memory ZIP encode/decode + UTF-8 verification passed" to UiTrRow(
+            "ইন-মেমোরি ZIP এনকোড/ডিকোড + UTF-8 যাচাই সফল হয়েছে",
+            "نجح اختبار ترميز/فك ترميز ZIP في الذاكرة و UTF-8",
+            "内存 ZIP 编解码与 UTF-8 校验已通过",
+            "ان میموری ZIP انکوڈ/ڈیکوڈ اور UTF-8 تصدیق کامیاب رہی"
+        ),
+        "Archive roundtrip failed" to UiTrRow(
+            "আর্কাইভ রাউন্ডট্রিপ যাচাই ব্যর্থ হয়েছে",
+            "فشل اختبار دورة الأرشيف",
+            "压缩包往返校验失败",
+            "آرکائیو راؤنڈ ٹرپ ناکام رہا"
+        ),
+        "APK Ready" to UiTrRow(
+            "APK প্রস্তুত",
+            "APK جاهز",
+            "APK 已就绪",
+            "APK تیار ہے"
         )
     )
 }

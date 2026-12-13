@@ -1034,15 +1034,79 @@ class ProjectWorkspaceRepository(private val context: Context) {
             package $packageId
 
             import android.os.Bundle
+            import android.widget.Toast
             import androidx.activity.ComponentActivity
             import androidx.activity.compose.setContent
+            import androidx.compose.foundation.layout.Arrangement
+            import androidx.compose.foundation.layout.Column
+            import androidx.compose.foundation.layout.fillMaxSize
+            import androidx.compose.foundation.layout.fillMaxWidth
+            import androidx.compose.foundation.layout.padding
+            import androidx.compose.material3.Button
+            import androidx.compose.material3.MaterialTheme
+            import androidx.compose.material3.OutlinedTextField
+            import androidx.compose.material3.Scaffold
+            import androidx.compose.material3.Switch
             import androidx.compose.material3.Text
+            import androidx.compose.material3.TopAppBar
+            import androidx.compose.runtime.Composable
+            import androidx.compose.runtime.getValue
+            import androidx.compose.runtime.mutableIntStateOf
+            import androidx.compose.runtime.mutableStateOf
+            import androidx.compose.runtime.remember
+            import androidx.compose.runtime.setValue
+            import androidx.compose.ui.Modifier
+            import androidx.compose.ui.platform.LocalContext
+            import androidx.compose.ui.unit.dp
 
             class MainActivity : ComponentActivity() {
                 override fun onCreate(savedInstanceState: Bundle?) {
                     super.onCreate(savedInstanceState)
                     setContent {
-                        Text("$title — Built with TK Studio")
+                        MainScreen()
+                    }
+                }
+            }
+
+            @Composable
+            fun MainScreen() {
+                val context = LocalContext.current
+                var messageInput by remember { mutableStateOf("") }
+                var liveNotifications by remember { mutableStateOf(true) }
+                var tapCount by remember { mutableIntStateOf(0) }
+
+                Scaffold(
+                    topBar = {
+                        TopAppBar(title = { Text("$title") })
+                    }
+                ) { padding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Kotlin Jetpack Compose workspace ready.", style = MaterialTheme.typography.bodyLarge)
+                        OutlinedTextField(
+                            value = messageInput,
+                            onValueChange = { messageInput = it },
+                            label = { Text("Quick Note") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Switch(
+                            checked = liveNotifications,
+                            onCheckedChange = { liveNotifications = it }
+                        )
+                        Button(
+                            onClick = {
+                                tapCount++
+                                Toast.makeText(context, "Action triggered (${'$'}tapCount)", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Run Action")
+                        }
                     }
                 }
             }
@@ -1051,8 +1115,18 @@ class ProjectWorkspaceRepository(private val context: Context) {
         File(dir, "app/src/main").mkdirs()
         File(dir, "app/src/main/AndroidManifest.xml").writeText(
             """
-            <manifest package="$packageId">
-                <application android:label="$title" />
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                package="$packageId">
+                <application android:label="$title">
+                    <activity
+                        android:name=".MainActivity"
+                        android:exported="true">
+                        <intent-filter>
+                            <action android:name="android.intent.action.MAIN" />
+                            <category android:name="android.intent.category.LAUNCHER" />
+                        </intent-filter>
+                    </activity>
+                </application>
             </manifest>
             """.trimIndent()
         )
@@ -1110,16 +1184,40 @@ class ProjectWorkspaceRepository(private val context: Context) {
             package $packageId;
 
             import android.os.Bundle;
+            import android.widget.Button;
+            import android.widget.EditText;
+            import android.widget.LinearLayout;
             import android.widget.TextView;
+            import android.widget.Toast;
             import androidx.appcompat.app.AppCompatActivity;
 
             public class MainActivity extends AppCompatActivity {
                 @Override
                 protected void onCreate(Bundle savedInstanceState) {
                     super.onCreate(savedInstanceState);
-                    TextView tv = new TextView(this);
-                    tv.setText("$title — Java Android");
-                    setContentView(tv);
+                    LinearLayout layout = new LinearLayout(this);
+                    layout.setOrientation(LinearLayout.VERTICAL);
+
+                    TextView heading = new TextView(this);
+                    heading.setText("$title");
+                    layout.addView(heading);
+
+                    TextView subtitle = new TextView(this);
+                    subtitle.setText("Java Android interactive workspace ready.");
+                    layout.addView(subtitle);
+
+                    EditText input = new EditText(this);
+                    input.setHint("Enter command or note");
+                    layout.addView(input);
+
+                    Button runBtn = new Button(this);
+                    runBtn.setText("Run Java Action");
+                    runBtn.setOnClickListener(v ->
+                        Toast.makeText(this, "Executed $title", Toast.LENGTH_SHORT).show()
+                    );
+                    layout.addView(runBtn);
+
+                    setContentView(layout);
                 }
 
                 public static void main(String[] args) {
@@ -1133,8 +1231,18 @@ class ProjectWorkspaceRepository(private val context: Context) {
         File(dir, "app/src/main").mkdirs()
         File(dir, "app/src/main/AndroidManifest.xml").writeText(
             """
-            <manifest package="$packageId">
-                <application android:label="$title" />
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                package="$packageId">
+                <application android:label="$title">
+                    <activity
+                        android:name=".MainActivity"
+                        android:exported="true">
+                        <intent-filter>
+                            <action android:name="android.intent.action.MAIN" />
+                            <category android:name="android.intent.category.LAUNCHER" />
+                        </intent-filter>
+                    </activity>
+                </application>
             </manifest>
             """.trimIndent()
         )

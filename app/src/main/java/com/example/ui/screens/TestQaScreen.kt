@@ -58,12 +58,13 @@ fun TestQaScreen(
     val p = StudioTheme.palette
     BackHandler { onBack() }
 
-    var selectedProjId by remember(state.projects) { mutableStateOf(state.projects.firstOrNull()?.id) }
+    val preferredProjId = state.selectedBuildProjectId ?: state.liveProjectId ?: state.projects.firstOrNull()?.id
+    var selectedProjId by remember(state.projects, preferredProjId) { mutableStateOf(preferredProjId) }
     var showCachePreviewDialog by remember { mutableStateOf(false) }
     val activeProj = state.projects.firstOrNull { it.id == selectedProjId }
 
-    LaunchedEffect(Unit) {
-        if (state.qaResults.isEmpty()) onRunQaSuite()
+    LaunchedEffect(state.projects.size, state.buildHistory.size, preferredProjId) {
+        onRunQaSuite()
     }
 
     LazyColumn(
@@ -85,9 +86,20 @@ fun TestQaScreen(
 
         // QA Suite Runner
         item {
+            val passedCount = state.qaResults.count { it.passed }
+            val totalCount = state.qaResults.size
             GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(14.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("System QA Verification"), style = MaterialTheme.typography.titleMedium, color = p.text)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(tr("System QA Verification"), style = MaterialTheme.typography.titleMedium, color = p.text)
+                        if (totalCount > 0) {
+                            Spacer(Modifier.height(4.dp))
+                            StatusPill(
+                                text = "$passedCount / $totalCount Passed",
+                                color = if (passedCount == totalCount) p.success else p.warning
+                            )
+                        }
+                    }
                     StudioPrimaryButton(text = "Run Suite", icon = Icons.Rounded.PlayArrow, onClick = onRunQaSuite)
                 }
                 Spacer(Modifier.height(8.dp))

@@ -693,6 +693,7 @@ fun TKStudioAppRoot(
                                         },
                                         onRefreshPreflight = { viewModel.refreshPreflight() },
                                         onStartBuild = { pwd -> viewModel.startBuild(pwd) },
+                                        onStartUiAstPreviewBuild = { pwd -> viewModel.startUiAstPreviewBuild(pwd) },
                                         onCancelBuild = viewModel::cancelBuild,
                                         onExportReport = viewModel::exportBuildReport,
                                         onSaveArtifactToUri = viewModel::saveArtifactToUri,

@@ -246,7 +246,10 @@ class TestQaEngine(private val context: Context) {
     suspend fun runFullSuite(
         projects: List<ProjectMetadata>,
         settings: AppSettingsState,
-        db: StudioDatabase
+        db: StudioDatabase,
+        buildHistory: List<com.example.model.BuildRecord> = emptyList(),
+        signingKeys: List<com.example.model.SigningKeyInfo> = emptyList(),
+        selectedProjectId: String? = null
     ): List<QaCheckResult> = withContext(Dispatchers.IO) {
         val startedNs = System.nanoTime()
         val results = mutableListOf<QaCheckResult>()
@@ -274,7 +277,101 @@ class TestQaEngine(private val context: Context) {
             )
         )
 
-        // 3. Localization 5-Language Completeness & RTL Check
+        // 3. Active Workspace Syntax & Manifest Check
+        val activeProject = projects.firstOrNull { it.id == selectedProjectId } ?: projects.firstOrNull()
+        if (activeProject == null) {
+            results.add(
+                QaCheckResult(
+                    suite = "Workspace",
+                    title = "Active Project & Entry Verification",
+                    passed = true,
+                    detail = "No active workspace yet — create or import a project to verify entry files"
+                )
+            )
+        } else {
+            val projDir = File(activeProject.directoryPath)
+            val entryExists = projDir.isDirectory && File(projDir, activeProject.entryFile).isFile
+            val manifestIssues = CodeMapScannerEngine(context).scanProject(activeProject).manifestValidationIssues
+            results.add(
+                QaCheckResult(
+                    suite = "Workspace",
+                    title = "Project '${activeProject.name}' Entry & Manifest",
+                    passed = entryExists && manifestIssues.isEmpty(),
+                    detail = when {
+                        !entryExists -> "Entry file '${activeProject.entryFile}' not found inside workspace"
+                        manifestIssues.isNotEmpty() -> manifestIssues.first()
+                        else -> "Entry '${activeProject.entryFile}' verified with valid manifest metadata"
+                    }
+                )
+            )
+        }
+
+        // 4. Built APK / AAB Signature & Alignment Verification
+        val latestArtifact = buildHistory.firstOrNull { rec ->
+            rec.success && !rec.outputPath.isNullOrBlank() && File(rec.outputPath).exists()
+        }
+        if (latestArtifact == null) {
+            results.add(
+                QaCheckResult(
+                    suite = "Build Output",
+                    title = "APK / AAB Signature & ZipAlign",
+                    passed = true,
+                    detail = "No built artifact yet — run a build to verify cryptographic signature and 4-byte ZipAlign"
+                )
+            )
+        } else {
+            val outFile = File(latestArtifact.outputPath!!)
+            if (outFile.extension.equals("apk", ignoreCase = true)) {
+                val apkRes = ApkToolRepository(context).inspectApk(outFile).getOrNull()
+                val apkOk = apkRes != null && apkRes.isValidApk && apkRes.isVerifiedSignature && apkRes.isZipAligned && apkRes.dexCount > 0
+                results.add(
+                    QaCheckResult(
+                        suite = "Build Output",
+                        title = "APK Verify (${outFile.name})",
+                        passed = apkOk,
+                        detail = if (apkRes != null) {
+                            "Manifest=${apkRes.isValidApk} • DEX=${apkRes.dexCount} • ZipAlign=${apkRes.isZipAligned} • Sig=${apkRes.signatureSchemes.joinToString("+").ifBlank { "Unsigned" }}"
+                        } else {
+                            "Unable to parse built APK archive ${outFile.name}"
+                        }
+                    )
+                )
+            } else {
+                val aabRep = AabPackagerEngine.verifyAabArchive(outFile)
+                results.add(
+                    QaCheckResult(
+                        suite = "Build Output",
+                        title = "AAB Verify (${outFile.name})",
+                        passed = aabRep.isValidAab,
+                        detail = aabRep.notes.firstOrNull() ?: "Verified AAB BundleConfig & protobuf manifest"
+                    )
+                )
+            }
+        }
+
+        // 5. Built-in DEX, Toolchain & Signer Verification
+        val toolchainOk = runCatching {
+            val webDex = context.assets.open("webwrapper/classes.dex").use { it.readBytes() }
+            val natDex = context.assets.open("nativeruntime/classes.dex").use { it.readBytes() }
+            val kp = ApkSignerEngine.generateQuickDevKeyPair("EC")
+            DexToolkitEngine.inspectDexBytes(webDex).isValid &&
+                DexToolkitEngine.inspectDexBytes(natDex).isValid &&
+                kp.private != null && kp.public != null
+        }.getOrDefault(false)
+        results.add(
+            QaCheckResult(
+                suite = "Toolchain",
+                title = "DEX Runtimes, ZipAlign & Key Vault (${signingKeys.size} keys)",
+                passed = toolchainOk,
+                detail = if (toolchainOk) {
+                    "WebWrapper + NativeApp DEX validated; EC/RSA APK signer & ${signingKeys.size} vault key(s) ready"
+                } else {
+                    "Bundled DEX runtime or cryptographic signer probe failed"
+                }
+            )
+        )
+
+        // 6. Localization 5-Language Completeness & RTL Check
         val locAudit = LocalizationEngine.auditCompleteness()
         val allLangsComplete = locAudit.values.all { it.missingOrBlankKeys.isEmpty() }
         val rtlValid = StudioLanguage.fromCode("ar").isRtl && StudioLanguage.fromCode("ur").isRtl && !StudioLanguage.fromCode("en").isRtl
@@ -288,7 +385,7 @@ class TestQaEngine(private val context: Context) {
             )
         )
 
-        // 4. Tutorials 266-Lesson & 23-Series Structural Check
+        // 7. Tutorials 266-Lesson & 23-Series Structural Check
         val lessons = TutorialsRepository.lessons
         val distinctIds = lessons.map { it.id }.toSet()
         val seriesCount = TutorialsRepository.seriesRanges.size
@@ -302,7 +399,7 @@ class TestQaEngine(private val context: Context) {
             )
         )
 
-        // 5. Backup ZIP Roundtrip Probe
+        // 8. Backup ZIP Roundtrip Probe
         val backupRoundtripOk = runCatching {
             val payload = "tkstudio-qa-probe-${System.currentTimeMillis()}"
             val baos = ByteArrayOutputStream()
@@ -329,21 +426,27 @@ class TestQaEngine(private val context: Context) {
             )
         )
 
-        // 6. Accessibility & Play Policy Permission Audit
+        // 9. Accessibility & Play Policy Permission Audit (prohibits broad legacy storage/query perms; allows REQUEST_INSTALL_PACKAGES for built APKs)
         val perms = SecurityDiagnosticsEngine(context).getDeclaredPermissions()
         val hasProhibitedStorage = perms.any {
-            it.contains("READ_EXTERNAL_STORAGE") || it.contains("REQUEST_INSTALL_PACKAGES") || it.contains("QUERY_ALL_PACKAGES")
+            it.contains("READ_EXTERNAL_STORAGE") ||
+                it.contains("WRITE_EXTERNAL_STORAGE") ||
+                it.contains("MANAGE_EXTERNAL_STORAGE") ||
+                it.contains("READ_MEDIA_IMAGES") ||
+                it.contains("READ_MEDIA_VIDEO") ||
+                it.contains("QUERY_ALL_PACKAGES")
         }
+        val canInstallBuiltApk = perms.any { it.contains("REQUEST_INSTALL_PACKAGES") }
         results.add(
             QaCheckResult(
                 suite = "Accessibility & Policy",
-                title = "48dp Targets & Least-Privilege Permissions",
-                passed = settings.largeTouchTargets && !hasProhibitedStorage,
-                detail = "48dp+ targets=${settings.largeTouchTargets} • Prohibited perms=$hasProhibitedStorage"
+                title = "48dp Targets, Scoped Storage & Install Flow",
+                passed = settings.largeTouchTargets && !hasProhibitedStorage && canInstallBuiltApk,
+                detail = "48dp+ targets=${settings.largeTouchTargets} • Prohibited storage=$hasProhibitedStorage • APK install perm=$canInstallBuiltApk"
             )
         )
 
-        // 7. Environment, Storage & Measured Suite Latency
+        // 10. Environment, Storage & Measured Suite Latency
         val env = EnvironmentHealthEngine(context).inspectHealth()
         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
         results.add(
@@ -355,7 +458,7 @@ class TestQaEngine(private val context: Context) {
             )
         )
 
-        // 8. Compatibility Matrix
+        // 11. Compatibility Matrix
         results.add(
             QaCheckResult(
                 suite = "Compatibility",

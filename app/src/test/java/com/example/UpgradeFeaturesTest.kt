@@ -1,6 +1,8 @@
 package com.example
 
+import android.app.Application
 import android.content.Context
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AabPackagerEngine
 import com.example.data.ApkSignerEngine
@@ -12,8 +14,10 @@ import com.example.data.KotlinUiAstCompilerEngine
 import com.example.data.LiveCodingLanguage
 import com.example.data.MultiLanguageLiveRuntime
 import com.example.data.SigningRepository
+import com.example.data.TestQaEngine
 import com.example.data.ToolchainRepository
 import com.example.data.WebToApkWrapperEngine
+import com.example.data.db.StudioDatabase
 import com.example.data.tkgit.TkGitBuildConfig
 import com.example.data.tkgit.TkGitBuildEngine
 import com.example.data.tkgit.TkGitBuildMode
@@ -23,6 +27,7 @@ import com.example.data.tkgit.TkGitStageState
 import com.example.data.tkgit.TkGitStorageManager
 import com.example.data.tkgit.TkGitToolchainAndDependencyEngine
 import com.example.data.tkgit.TkGitVariant
+import com.example.model.AppSettingsState
 import com.example.model.BuildConfigSpec
 import com.example.model.BuildMode
 import com.example.model.BuildOutputFormat
@@ -30,6 +35,7 @@ import com.example.model.BuildProfile
 import com.example.model.BuildStage
 import com.example.model.ProjectMetadata
 import com.example.model.ProjectType
+import com.example.viewmodel.StudioViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +45,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.zip.ZipFile
@@ -1028,6 +1035,232 @@ class UpgradeFeaturesTest {
             }
         } finally {
             scratch.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun kotlinUiAstStripsConditionalRecoveryAndPermissionBannersAndResolvesStrProps() {
+        val projDir = createTempDirectory("tk_ast_cond_guard").toFile()
+        try {
+            File(projDir, "app/src/main/java/com/clean").mkdirs()
+            File(projDir, "app/src/main/java/com/clean/HomeScreen.kt").writeText(
+                """
+                @Composable fun HomeScreen(state: Any, str: Any) {
+                    TopAppBar(title = { Text("TK Studio") })
+                    if (state.recoveryDrafts.isNotEmpty()) {
+                        Button(onClick = {}) { Text("Resume") }
+                        Button(onClick = {}) { Text("Dismiss") }
+                    }
+                    AnimatedVisibility(visible = needsNotifications) {
+                        Button(onClick = {}) { Text("Allow Alerts") }
+                    }
+                    if (!settings.permissionsSetupDismissed) {
+                        Button(onClick = {}) { Text("Grant Folder") }
+                        Button(onClick = {}) { Text("Allow Installs") }
+                    }
+                    Text("Quick Workspace")
+                    StudioPrimaryButton(text = str.newProject, onClick = {})
+                }
+                """.trimIndent()
+            )
+            val meta = ProjectMetadata(
+                id = "cond_guard_ast",
+                name = "CondGuard",
+                directoryPath = projDir.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 512L,
+                fileCount = 1,
+                entryFile = "app/src/main/java/com/clean/HomeScreen.kt",
+                packageId = "com.tkofficial.condguard"
+            )
+            val result = KotlinUiAstCompilerEngine.compileProject(
+                projDir,
+                meta,
+                BuildConfigSpec(appName = "CondGuard", packageId = "com.tkofficial.condguard")
+            )
+            val texts = result.nodes.map { it.text }
+            assertTrue("Should preserve TopAppBar heading 'TK Studio', got $texts", texts.any { it == "TK Studio" })
+            assertTrue("Should preserve 'Quick Workspace', got $texts", texts.any { it == "Quick Workspace" })
+            assertTrue("Should resolve str.newProject to 'New Project', got $texts", result.nodes.any { it.kind == "button" && it.text == "New Project" })
+            assertFalse("Must exclude Resume banner button: $texts", texts.any { it == "Resume" })
+            assertFalse("Must exclude Dismiss banner button: $texts", texts.any { it == "Dismiss" })
+            assertFalse("Must exclude Allow Alerts button: $texts", texts.any { it == "Allow Alerts" })
+            assertFalse("Must exclude Grant Folder button: $texts", texts.any { it == "Grant Folder" })
+            assertFalse("Must exclude Allow Installs button: $texts", texts.any { it == "Allow Installs" })
+        } finally {
+            projDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun buildPipelineGatesComposeGradleAppsInAutoAndAllowsOptInUiPreview() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val scratch = createTempDirectory("tk_compose_gate").toFile()
+        try {
+            val projDir = File(scratch, "compose_app").apply { mkdirs() }
+            File(projDir, "app/src/main/java/com/composegate").mkdirs()
+            File(projDir, "build.gradle.kts").writeText(
+                """
+                plugins {
+                    id("com.android.application") version "8.5.0"
+                }
+                """.trimIndent()
+            )
+            File(projDir, "app/src/main/AndroidManifest.xml").writeText(
+                """
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.tkofficial.composegate">
+                    <application android:label="ComposeGate">
+                        <activity android:name=".MainActivity" android:exported="true">
+                            <intent-filter>
+                                <action android:name="android.intent.action.MAIN" />
+                                <category android:name="android.intent.category.LAUNCHER" />
+                            </intent-filter>
+                        </activity>
+                    </application>
+                </manifest>
+                """.trimIndent()
+            )
+            File(projDir, "app/src/main/java/com/composegate/MainActivity.kt").writeText(
+                """
+                package com.tkofficial.composegate
+                import androidx.compose.material3.Text
+                import androidx.compose.material3.Button
+                import androidx.compose.runtime.Composable
+                @Composable fun MainScreen() {
+                    Text("Compose Gate Ready")
+                    Button(onClick = {}) { Text("Run") }
+                }
+                """.trimIndent()
+            )
+            val meta = ProjectMetadata(
+                id = "compose_gate_proj",
+                name = "ComposeGate",
+                directoryPath = projDir.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 1024L,
+                fileCount = 3,
+                entryFile = "app/src/main/java/com/composegate/MainActivity.kt",
+                packageId = "com.tkofficial.composegate"
+            )
+            val pipeline = BuildPipelineEngine(ctx)
+            val signingRepo = SigningRepository(ctx)
+            val toolchain = runBlocking { ToolchainRepository(ctx).inspectToolchain() }
+
+            val proposal = runBlocking {
+                pipeline.buildAutoProposal(
+                    meta,
+                    BuildConfigSpec(appName = "ComposeGate", packageId = "com.tkofficial.composegate"),
+                    toolchain
+                )
+            }
+            assertFalse("Compose + AGP project must report CI required in proposal", proposal.canCompileBinaryApkLocally)
+
+            val autoRecord = runBlocking {
+                pipeline.executeBuildWithConfig(
+                    project = meta,
+                    mode = BuildMode.AUTO,
+                    profile = BuildProfile.DEBUG,
+                    config = BuildConfigSpec(appName = "ComposeGate", packageId = "com.tkofficial.composegate"),
+                    toolchainItems = toolchain,
+                    signingKey = null,
+                    signingPassword = "",
+                    signingRepo = signingRepo,
+                    onStageUpdate = { _, _, _ -> },
+                    onStepUpdate = {}
+                )
+            }
+            assertFalse("AUTO mode must block Compose/AGP app without silent fallback", autoRecord.success)
+            assertTrue("Error code should indicate Gradle CI required: ${autoRecord.errorCode}", autoRecord.errorCode == "ERR_GRADLE_CI_REQUIRED")
+
+            val previewRecord = runBlocking {
+                pipeline.executeBuildWithConfig(
+                    project = meta,
+                    mode = BuildMode.MANUAL,
+                    profile = BuildProfile.DEBUG,
+                    config = BuildConfigSpec(
+                        appName = "ComposeGate",
+                        packageId = "com.tkofficial.composegate",
+                        allowOnDeviceUiAstPreview = true
+                    ),
+                    toolchainItems = toolchain,
+                    signingKey = null,
+                    signingPassword = "",
+                    signingRepo = signingRepo,
+                    onStageUpdate = { _, _, _ -> },
+                    onStepUpdate = {}
+                )
+            }
+            assertTrue("MANUAL mode with allowOnDeviceUiAstPreview=true should succeed: ${previewRecord.logLines.takeLast(5)}", previewRecord.success)
+            assertTrue("Output APK must exist", !previewRecord.outputPath.isNullOrBlank() && File(previewRecord.outputPath).isFile)
+
+            // Verify QA suite validates the real workspace, built APK, permissions, and localization
+            val qaResults = runBlocking {
+                val db = StudioDatabase.getInstance(ctx)
+                TestQaEngine(ctx).runFullSuite(
+                    projects = listOf(meta),
+                    settings = AppSettingsState(),
+                    db = db,
+                    buildHistory = listOf(previewRecord),
+                    signingKeys = signingRepo.loadKeys(),
+                    selectedProjectId = meta.id
+                )
+            }
+            assertTrue("Workspace QA check should pass: $qaResults", qaResults.first { it.suite == "Workspace" }.passed)
+            assertTrue("Build Output QA check should pass: $qaResults", qaResults.first { it.suite == "Build Output" }.passed)
+            assertTrue("Toolchain QA check should pass: $qaResults", qaResults.first { it.suite == "Toolchain" }.passed)
+            assertTrue("Localization QA check should pass: $qaResults", qaResults.first { it.suite == "Localization" }.passed)
+            assertTrue("Accessibility & Policy check must allow REQUEST_INSTALL_PACKAGES: $qaResults", qaResults.first { it.suite == "Accessibility & Policy" }.passed)
+        } finally {
+            scratch.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun liveCodingTabsAreScopedPerProjectWithoutCrossLanguageLeak() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(app)
+        val suffix = System.currentTimeMillis()
+        vm.createLiveLanguageProject(LiveCodingLanguage.NEXT_JS, "NextIso_$suffix", "com.tkofficial.nextiso")
+        val nextDeadline = System.currentTimeMillis() + 10_000L
+        while ((vm.uiState.value.liveProjectId == null || vm.uiState.value.openTabs.none { it.fileName.endsWith(".tsx") }) &&
+            System.currentTimeMillis() < nextDeadline
+        ) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(25)
+        }
+        val nextProj = vm.uiState.value.projects.first { it.id == vm.uiState.value.liveProjectId }
+
+        vm.createLiveLanguageProject(LiveCodingLanguage.KOTLIN, "KtIso_$suffix", "com.tkofficial.ktiso")
+        val ktDeadline = System.currentTimeMillis() + 10_000L
+        while ((vm.uiState.value.liveProjectId == nextProj.id || vm.uiState.value.openTabs.none { it.fileName.endsWith(".kt") }) &&
+            System.currentTimeMillis() < ktDeadline
+        ) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(25)
+        }
+        val ktProj = vm.uiState.value.projects.first { it.id == vm.uiState.value.liveProjectId }
+        try {
+            val ktTabs = vm.uiState.value.openTabs
+            assertTrue("All open tabs must belong strictly to Kotlin project, got: ${ktTabs.map { it.projectId to it.fileName }}", ktTabs.isNotEmpty() && ktTabs.all { it.projectId == ktProj.id })
+            assertFalse("Next.js page.tsx tab must not leak into Kotlin project", ktTabs.any { it.fileName.endsWith(".tsx") })
+
+            vm.selectLiveCodingProject(nextProj.id)
+            val switchDeadline = System.currentTimeMillis() + 10_000L
+            while (vm.uiState.value.liveProjectId != nextProj.id && System.currentTimeMillis() < switchDeadline) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(25)
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val restoredNextTabs = vm.uiState.value.openTabs
+            assertTrue("Switching back must restore Next.js tabs only, got: ${restoredNextTabs.map { it.projectId to it.fileName }}", restoredNextTabs.isNotEmpty() && restoredNextTabs.all { it.projectId == nextProj.id })
+            assertFalse("Kotlin tabs must not leak into Next.js project", restoredNextTabs.any { it.fileName.endsWith(".kt") })
+        } finally {
+            File(nextProj.directoryPath).deleteRecursively()
+            File(ktProj.directoryPath).deleteRecursively()
         }
     }
 }
