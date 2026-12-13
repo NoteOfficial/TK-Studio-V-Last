@@ -79,9 +79,14 @@ class TkGitToolchainAndDependencyEngine(
 
         // Check cross-module version conflicts on shared group:artifact coordinates
         val versionConflicts = detectDependencyVersionConflicts(declaredDepStatuses)
-        val missingDeps = (declaredPluginStatuses + declaredDepStatuses)
+        val detectedFrameworkMissing = if (declaredDepStatuses.isEmpty() && analysis.externalFrameworkImports.isNotEmpty()) {
+            analysis.externalFrameworkImports.map { "$it (imported in source)" }
+        } else {
+            emptyList()
+        }
+        val missingDeps = ((declaredPluginStatuses + declaredDepStatuses)
             .filterNot { it.cachedLocally }
-            .map { "${it.coordinate} (${it.sourceModule})" }
+            .map { "${it.coordinate} (${it.sourceModule})" } + detectedFrameworkMissing)
             .distinct()
 
         // Evaluate Compatibility Matrix honestly
@@ -271,7 +276,9 @@ class TkGitToolchainAndDependencyEngine(
             analysis.hasNativeNdk ->
                 "Project contains C/C++ native code (CMakeLists.txt / NDK), which requires ARM64 clang/cmake toolchains blocked by Android W^X sandbox."
             analysis.requiresUpstreamGradleDaemon ->
-                "Project uses upstream Gradle/AGP (${analysis.gradleDslLabel}) with ${declaredDepStatuses.size} declared dependency coordinate(s) and ${declaredPluginStatuses.size} plugin(s). Android targetSdk 36 W^X sandbox and missing desktop javac/Gradle daemon prevent running upstream Gradle locally without Termux or Cloud CI."
+                "Project uses upstream Gradle/AGP (${analysis.gradleDslLabel}) with ${declaredDepStatuses.size} declared dependency coordinate(s) and ${declaredPluginStatuses.size} plugin(s)" +
+                    (if (analysis.externalFrameworkImports.isNotEmpty()) " (${analysis.externalFrameworkImports.take(4).joinToString(", ")})" else "") +
+                    ". Android targetSdk 36 W^X sandbox and missing desktop javac/kotlinc block full Compose/Gradle APK compilation on-device — use GitHub Actions CI for the real full APK, or opt into Advanced UI-AST Layout Preview."
             else -> null
         }
 

@@ -314,6 +314,30 @@ internal object LocalizationUiDictionaryPart5 {
             "تُحذف رموز Bearer وGitHub PAT ومفاتيح API وعناوين PEM وكلمات المرور تلقائيًا قبل التسجيل أو التصدير.",
             "在记录或导出前，自动脱敏 Bearer 令牌、GitHub PAT、Google API 密钥、PEM 头及密码赋值。",
             "لاگ یا ایکسپورٹ سے پہلے Bearer ٹوکن، GitHub PAT، API کلیدیں، PEM ہیڈر اور پاس ورڈ خودکار طور پر چھپائے جاتے ہیں۔"
+        ),
+        "Build Real APK via GitHub Actions CI" to UiTrRow(
+            "GitHub Actions CI দিয়ে আসল APK বিল্ড করুন",
+            "بناء APK الحقيقي عبر GitHub Actions CI",
+            "通过 GitHub Actions CI 构建真实 APK",
+            "GitHub Actions CI کے ذریعے اصل APK بلڈ کریں"
+        ),
+        "Build UI-AST Layout Preview Only" to UiTrRow(
+            "শুধুমাত্র UI-AST লেআউট প্রিভিউ বিল্ড করুন",
+            "بناء معاينة تخطيط UI-AST فقط",
+            "仅构建 UI-AST 布局预览包",
+            "صرف UI-AST لے آؤٹ پیش نظارہ بلڈ کریں"
+        ),
+        "UI Preview / CI" to UiTrRow(
+            "UI প্রিভিউ / CI",
+            "معاينة UI / CI",
+            "UI 预览 / CI",
+            "UI پیش نظارہ / CI"
+        ),
+        "Setup GitHub Actions APK Build" to UiTrRow(
+            "GitHub Actions APK বিল্ড সেটআপ করুন",
+            "إعداد بناء APK عبر GitHub Actions",
+            "配置 GitHub Actions APK 构建",
+            "GitHub Actions APK بلڈ سیٹ اپ کریں"
         )
     )
 }

@@ -131,7 +131,41 @@ object TkGitProjectDetector {
 
         val allExternalDeps = modules.flatMap { it.declaredDependencies }.distinct()
         val hasExternalDeps = allExternalDeps.isNotEmpty()
+        val hasCatalogEntries = catalogMap.libraries.isNotEmpty() || catalogMap.plugins.isNotEmpty()
+        val externalImportPrefixes = listOf(
+            "import androidx.compose.",
+            "import androidx.room.",
+            "import androidx.lifecycle.",
+            "import androidx.navigation.",
+            "import androidx.work.",
+            "import androidx.hilt.",
+            "import dagger.hilt.",
+            "import retrofit2.",
+            "import okhttp3.",
+            "import com.google.firebase.",
+            "import io.coil",
+            "import io.ktor.",
+            "import kotlinx.serialization."
+        )
+        val externalImports = linkedSetOf<String>()
+        allFiles.asSequence()
+            .filter { it.extension.equals("kt", true) || it.extension.equals("java", true) }
+            .take(120)
+            .forEach { srcFile ->
+                runCatching {
+                    srcFile.bufferedReader().useLines { lines ->
+                        lines.take(80).forEach { line ->
+                            val trimmed = line.trim()
+                            val matched = externalImportPrefixes.firstOrNull { trimmed.startsWith(it) }
+                            if (matched != null) {
+                                externalImports.add(matched.removePrefix("import ").trimEnd('.'))
+                            }
+                        }
+                    }
+                }
+            }
         val requiresUpstreamGradle = hasExternalDeps || modules.size > 1 || hasNdk ||
+            hasCatalogEntries || externalImports.isNotEmpty() ||
             modules.any { mod -> mod.declaredPlugins.any { p -> p.contains("compose") || p.contains("ksp") || p.contains("kapt") || p.contains("hilt") || p.contains("android") } }
 
         val uiAstSupported = !hasNdk && (totalKt > 0 || totalJava > 0 || totalXml > 0)
@@ -166,7 +200,8 @@ object TkGitProjectDetector {
             isOnDeviceWebApkSupported = hasHtml,
             requiresUpstreamGradleDaemon = requiresUpstreamGradle,
             securityWarnings = securityWarnings,
-            analyzedAt = System.currentTimeMillis()
+            analyzedAt = System.currentTimeMillis(),
+            externalFrameworkImports = externalImports.toList()
         )
     }
 
@@ -195,7 +230,8 @@ object TkGitProjectDetector {
             text.contains("applicationId")
         val isLib = !isApp && plugins.any { it.contains("com.android.library") || it.contains("android.library") }
 
-        val appId = Regex("""(?:applicationId|namespace)\s*=?\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
+        val appId = Regex("""applicationId\s*(?:=|\s)\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
+            ?: Regex("""namespace\s*(?:=|\s)\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
         val compileSdk = Regex("""compileSdk(?:\s*=|\s+)\s*(\d{2})""").find(text)?.groupValues?.get(1)?.toIntOrNull()
             ?: Regex("""compileSdk\s*\{\s*version\s*=\s*release\((\d{2})\)""").find(text)?.groupValues?.get(1)?.toIntOrNull()
         val minSdk = Regex("""minSdk(?:Version)?\s*=?\s*(\d{1,2})""").find(text)?.groupValues?.get(1)?.toIntOrNull()
@@ -277,7 +313,7 @@ object TkGitProjectDetector {
 
     private fun extractDependencies(text: String, catalog: CatalogParsed): List<String> {
         val out = linkedSetOf<String>()
-        val confRegex = """(?:implementation|api|compileOnly|runtimeOnly|testImplementation|androidTestImplementation|ksp|kapt|annotationProcessor)"""
+        val confRegex = """(?:["']?(?:implementation|api|compileOnly|runtimeOnly|testImplementation|androidTestImplementation|ksp|kapt|annotationProcessor)["']?)"""
         Regex("""$confRegex\s*\(?\s*["']([^"'\n]+:[^"'\n]+:[^"'\n]+)["']\s*\)?""").findAll(text).forEach { m ->
             out.add(m.groupValues[1].trim())
         }

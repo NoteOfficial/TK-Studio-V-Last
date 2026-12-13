@@ -5,11 +5,11 @@ internal object LocalizationUiDictionaryPart4 {
         // TK Git & Subscreens
         "TK Git" to UiTrRow("TK গিট", "TK Git", "TK Git", "TK Git"),
         "TK Git Engine Settings" to UiTrRow("TK গিট ইঞ্জিন সেটিংস", "إعدادات محرك TK Git", "TK Git 引擎设置", "TK Git انجن ترتیبات"),
-        "Auto-detects project modules, checks offline readiness, builds, signs & verifies APK" to UiTrRow(
-            "স্বয়ংক্রিয়ভাবে প্রজেক্ট মডিউল সনাক্ত, অফলাইন প্রস্তুতি যাচাই, বিল্ড, সাইন ও পরীক্ষা করে",
-            "يكتشف وحدات المشروع تلقائيًا ويفحص الجاهزية ويبني ويوقّع ويدقق الحزمة",
-            "自动检测项目模块、检查离线就绪状态，并完成构建、签名与校验",
-            "خودکار طور پر پروجیکٹ ماڈیولز، آف لائن تیاری، بلڈ، سائن اور تصدیق کرتا ہے"
+        "Auto-detects project type, enforces real toolchain checks, builds Web/Next/Python locally & routes Gradle/Compose projects to GitHub Actions CI" to UiTrRow(
+            "স্বয়ংক্রিয়ভাবে প্রজেক্ট সনাক্ত ও টুলচেইন যাচাই করে, Web/Next/Python স্থানীয়ভাবে বিল্ড করে এবং Gradle/Compose প্রজেক্ট GitHub Actions CI-তে পাঠায়",
+            "يكتشف نوع المشروع تلقائيًا ويفحص الأدوات ويبني Web/Next/Python محليًا ويوجه مشاريع Gradle/Compose إلى GitHub Actions CI",
+            "自动识别项目类型并严格校验工具链，在本地构建 Web/Next/Python，并将 Gradle/Compose 项目路由至 GitHub Actions CI",
+            "خودکار طور پر پروجیکٹ کی قسم شناخت کرتا ہے، Web/Next/Python مقامی طور پر بناتا ہے اور Gradle/Compose کو GitHub Actions CI پر بھیجتا ہے"
         ),
         "Choose target module, Debug/Release variant, signing keystore, and build options" to UiTrRow(
             "টার্গেট মডিউল, Debug/Release ধরন, সাইনিং কীস্টোর ও বিল্ড অপশন বেছে নিন",

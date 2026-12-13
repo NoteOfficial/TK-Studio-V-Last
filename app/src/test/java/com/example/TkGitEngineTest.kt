@@ -450,4 +450,155 @@ class TkGitEngineTest {
             db.close()
         }
     }
+
+    @Test
+    fun fullAgpComposeRoomProjectNeverEmitsFakeNativeAppApkInAutomaticMode() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = TkGitStorageManager(context).also { it.ensureHierarchyInitialized() }
+        val signingRepo = SigningRepository(context)
+        val apkRepo = ApkToolRepository(context)
+        val toolchainEngine = TkGitToolchainAndDependencyEngine(context, storage)
+        val keystoreVerifier = TkGitKeystoreAndVerifierEngine(context, storage, signingRepo, apkRepo)
+        val repairEngine = TkGitErrorAndRepairEngine(storage)
+        val buildEngine = TkGitBuildEngine(context, storage, toolchainEngine, keystoreVerifier, repairEngine, signingRepo)
+        val scratch = createTempDirectory("tkgit_full_agp_gate").toFile()
+
+        try {
+            // 1. Full AGP 9.1.1 + Compose + Room + libs.versions.toml project (applicationId after namespace)
+            val fullDir = File(scratch, "tk_studio_full").apply { mkdirs() }
+            File(fullDir, "settings.gradle.kts").writeText("include(\":app\")")
+            File(fullDir, "gradle/wrapper").mkdirs()
+            File(fullDir, "gradle/wrapper/gradle-wrapper.properties").writeText(
+                "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-bin.zip"
+            )
+            File(fullDir, "gradle/libs.versions.toml").writeText(
+                """
+                [versions]
+                agp = "9.1.1"
+                kotlin = "2.2.10"
+                room = "2.7.2"
+                [libraries]
+                androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3", version = "1.4.0" }
+                androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
+                [plugins]
+                android-application = { id = "com.android.application", version.ref = "agp" }
+                """.trimIndent()
+            )
+            File(fullDir, "build.gradle.kts").writeText("plugins { alias(libs.plugins.android.application) apply false }")
+            File(fullDir, "app/build.gradle.kts").apply {
+                parentFile?.mkdirs()
+                writeText(
+                    """
+                    plugins { alias(libs.plugins.android.application) }
+                    android {
+                        namespace = "com.example"
+                        compileSdk = 36
+                        defaultConfig {
+                            applicationId = "com.tkofficial.tkstudio"
+                            minSdk = 24
+                            targetSdk = 36
+                            versionCode = 7
+                            versionName = "0.6.8"
+                        }
+                    }
+                    dependencies {
+                        implementation(libs.androidx.compose.material3)
+                        "ksp"(libs.androidx.room.compiler)
+                    }
+                    """.trimIndent()
+                )
+            }
+            File(fullDir, "app/src/main/AndroidManifest.xml").apply {
+                parentFile?.mkdirs()
+                writeText("""<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application/></manifest>""")
+            }
+            File(fullDir, "app/src/main/java/com/example/MainActivity.kt").apply {
+                parentFile?.mkdirs()
+                writeText(
+                    """
+                    package com.example
+                    import androidx.compose.material3.Text
+                    import androidx.room.Database
+                    fun AppRoot() { Text("TK Studio") }
+                    """.trimIndent()
+                )
+            }
+
+            val detected = TkGitProjectDetector.analyzeProjectDirectory("p_full", "TK Studio", fullDir)
+            assertEquals("com.tkofficial.tkstudio", detected.manifestPackageId)
+            assertEquals("9.1.1", detected.agpVersion)
+            assertTrue(detected.requiresUpstreamGradleDaemon)
+            assertTrue(detected.modules.first().declaredDependencies.any { it.contains("room-compiler") })
+
+            val audit = toolchainEngine.auditProjectToolchainAndDependencies(detected, hasKeystoreSelected = true, isReleaseVariant = false)
+            assertFalse("Full Compose/Room project must never claim READY_FOR_OFFLINE_BUILD", audit.readiness == TkGitOfflineReadiness.READY_FOR_OFFLINE_BUILD)
+
+            val meta = ProjectMetadata(
+                id = "p_full",
+                name = "TK Studio",
+                directoryPath = fullDir.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 512L,
+                fileCount = 6,
+                entryFile = "app/src/main/java/com/example/MainActivity.kt",
+                packageId = "com.tkofficial.tkstudio"
+            )
+
+            // Default AUTOMATIC config MUST stop honestly (never emit fake NativeAppActivity APK)
+            val autoDefaultRes = buildEngine.executeBuild(
+                project = meta,
+                config = TkGitBuildConfig(mode = TkGitBuildMode.AUTOMATIC, variant = TkGitVariant.DEBUG),
+                selectedKeystore = null,
+                keystorePassword = ""
+            ) { _, _, _, _, _ -> }
+            assertFalse("Default Automatic build must not fake success", autoDefaultRes.success)
+            assertTrue(autoDefaultRes.blockedByPlatformLimit)
+            assertEquals(null, autoDefaultRes.outputApkPath)
+            assertTrue(autoDefaultRes.errorDiagnostics.any { it.recommendedSolution.contains("GitHub Actions CI") })
+
+            // Even if allowOnDeviceUiAstFallback is toggled true, AUTOMATIC mode must still refuse silent proxy APK
+            val autoForcedFallbackRes = buildEngine.executeBuild(
+                project = meta,
+                config = TkGitBuildConfig(
+                    mode = TkGitBuildMode.AUTOMATIC,
+                    variant = TkGitVariant.DEBUG,
+                    allowOnDeviceUiAstFallback = true
+                ),
+                selectedKeystore = null,
+                keystorePassword = ""
+            ) { _, _, _, _, _ -> }
+            assertFalse(autoForcedFallbackRes.success)
+            assertTrue(autoForcedFallbackRes.blockedByPlatformLimit)
+
+            // Stripped Gradle scripts with libs.versions.toml + Compose imports must ALSO never report READY_FOR_OFFLINE_BUILD
+            val strippedDir = File(scratch, "stripped_catalog_only").apply { mkdirs() }
+            File(strippedDir, "gradle").mkdirs()
+            File(fullDir, "gradle/libs.versions.toml").copyTo(File(strippedDir, "gradle/libs.versions.toml"))
+            File(strippedDir, "app/src/main/java/com/example").mkdirs()
+            File(fullDir, "app/src/main/java/com/example/MainActivity.kt").copyTo(File(strippedDir, "app/src/main/java/com/example/MainActivity.kt"))
+            val strippedAnalysis = TkGitProjectDetector.analyzeProjectDirectory("p_strip", "Stripped", strippedDir)
+            assertTrue(strippedAnalysis.requiresUpstreamGradleDaemon)
+            val strippedAudit = toolchainEngine.auditProjectToolchainAndDependencies(strippedAnalysis)
+            assertFalse(strippedAudit.readiness == TkGitOfflineReadiness.READY_FOR_OFFLINE_BUILD)
+
+            // Explicit opt-in ADVANCED UI-AST Preview still works when requested
+            val advPreview = buildEngine.executeBuild(
+                project = meta,
+                config = TkGitBuildConfig(
+                    mode = TkGitBuildMode.ADVANCED,
+                    variant = TkGitVariant.DEBUG,
+                    strictOfflineMode = false,
+                    allowOnDeviceUiAstFallback = true
+                ),
+                selectedKeystore = null,
+                keystorePassword = ""
+            ) { _, _, _, _, _ -> }
+            assertTrue("Opt-in Advanced UI-AST Preview should succeed: ${advPreview.summaryMessage}", advPreview.success)
+            assertEquals(true, advPreview.apkVerification?.allPassed)
+        } finally {
+            scratch.deleteRecursively()
+        }
+    }
 }

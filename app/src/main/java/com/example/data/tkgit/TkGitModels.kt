@@ -3,7 +3,7 @@ package com.example.data.tkgit
 import com.example.model.BuildOutputFormat
 
 enum class TkGitBuildMode(val label: String, val description: String) {
-    AUTOMATIC("Automatic", "Auto-detects project modules, checks offline readiness, builds, signs & verifies APK"),
+    AUTOMATIC("Automatic", "Auto-detects project type, enforces real toolchain checks, builds Web/Next/Python locally & routes Gradle/Compose projects to GitHub Actions CI"),
     MANUAL("Manual", "Choose target module, Debug/Release variant, signing keystore, and build options"),
     ADVANCED("Advanced", "Full control over Gradle task hints, SDK targets, strict offline mode, QA & AST fallback")
 }
@@ -82,7 +82,8 @@ data class TkGitProjectAnalysis(
     val isOnDeviceWebApkSupported: Boolean,
     val requiresUpstreamGradleDaemon: Boolean,
     val securityWarnings: List<String>,
-    val analyzedAt: Long
+    val analyzedAt: Long,
+    val externalFrameworkImports: List<String> = emptyList()
 )
 
 data class TkGitToolchainSlot(
@@ -207,7 +208,7 @@ data class TkGitBuildConfig(
     val selectedFlavor: String = "default",
     val selectedKeystoreId: String? = null,
     val strictOfflineMode: Boolean = true,
-    val allowOnDeviceUiAstFallback: Boolean = true,
+    val allowOnDeviceUiAstFallback: Boolean = false,
     val runUnitTestPrecheck: Boolean = false,
     val runLintPrecheck: Boolean = false,
     val overrideMinSdk: Int? = null,
@@ -252,7 +253,7 @@ data class TkGitTestMatrixEntry(
 
 data class TkGitSettings(
     val strictOfflineDefault: Boolean = true,
-    val preferUiAstPackagingWhenCompatible: Boolean = true,
+    val preferUiAstPackagingWhenCompatible: Boolean = false,
     val warnUntrustedGradleScripts: Boolean = true,
     val lowMemoryThrottle: Boolean = false,
     val maxWorkerThreads: Int = 2,

@@ -192,6 +192,7 @@ class TkGitBuildEngine(
                 }
 
                 // Stage 3: Toolchain Validation
+                val effectiveUiAstOptIn = config.allowOnDeviceUiAstFallback && config.mode != TkGitBuildMode.AUTOMATIC
                 val audit = runStage(3, 20) {
                     val hasKs = selectedKeystore != null
                     val rep = toolchainEngine.auditProjectToolchainAndDependencies(
@@ -205,8 +206,8 @@ class TkGitBuildEngine(
                         !it.compatible && (it.componentPair.contains("AGP ↔ Gradle") || it.componentPair.contains("Kotlin ↔") || it.componentPair.contains("compileSdk"))
                     }
                     if (incompatibleRow != null) {
-                        if (config.allowOnDeviceUiAstFallback) {
-                            log("[WARN] ${incompatibleRow.componentPair}: ${incompatibleRow.explanation} (continuing with on-device runtime)")
+                        if (effectiveUiAstOptIn) {
+                            log("[WARN] ${incompatibleRow.componentPair}: ${incompatibleRow.explanation} (continuing with opt-in UI-AST preview runtime)")
                         } else {
                             throw TkGitBuildFailure(
                                 TkGitErrorDiagnostic(
@@ -281,7 +282,7 @@ class TkGitBuildEngine(
 
                 // Stage 5: Dependency Resolution (Strict Offline Audit)
                 runStage(5, 35) {
-                    if (config.strictOfflineMode && audit.missingDependencies.isNotEmpty() && !config.allowOnDeviceUiAstFallback) {
+                    if (config.strictOfflineMode && audit.missingDependencies.isNotEmpty() && !effectiveUiAstOptIn) {
                         throw TkGitBuildFailure(
                             TkGitErrorDiagnostic(
                                 id = "err_missing_deps",
@@ -291,13 +292,13 @@ class TkGitBuildEngine(
                                 lineNumber = null,
                                 gradleTask = stages[4].gradleTaskHint,
                                 possibleCause = "Missing local cache for: ${audit.missingDependencies.take(5).joinToString(", ")}",
-                                recommendedSolution = "External AndroidX/Gradle artifacts cannot be compiled offline on-device without a cached host Gradle environment."
+                                recommendedSolution = "Full Gradle/Compose/AndroidX projects cannot compile offline on Android. Tap 'Build Real APK via GitHub Actions CI' to build the real APK, or switch to Advanced mode for a UI-AST layout preview only."
                             ),
                             blockedByPlatform = detected.requiresUpstreamGradleDaemon
                         )
                     }
                     if (audit.versionConflicts.isNotEmpty()) {
-                        if (config.allowOnDeviceUiAstFallback) {
+                        if (effectiveUiAstOptIn) {
                             log("[WARN] Dependency alignment note: ${audit.versionConflicts.joinToString("; ")}")
                         } else {
                             throw TkGitBuildFailure(
@@ -315,7 +316,7 @@ class TkGitBuildEngine(
                             )
                         }
                     }
-                    if (detected.requiresUpstreamGradleDaemon && !config.allowOnDeviceUiAstFallback) {
+                    if (detected.requiresUpstreamGradleDaemon && !effectiveUiAstOptIn) {
                         val reason = audit.platformBlockerDetail
                             ?: "Upstream Gradle/AGP daemon execution is blocked on Android targetSdk 36 W^X sandbox."
                         throw TkGitBuildFailure(
@@ -326,8 +327,8 @@ class TkGitBuildEngine(
                                 sourceFile = if (detected.gradleDslLabel.contains("Kotlin")) "build.gradle.kts" else "build.gradle",
                                 lineNumber = null,
                                 gradleTask = stages[4].gradleTaskHint,
-                                possibleCause = "Android OS ART lacks desktop javac / Gradle daemon / ARM64 aapt2 exec privileges (Termux & Cloud disabled).",
-                                recommendedSolution = "Use Web-to-APK/UI-AST on-device runtime in Advanced Build, or build standard AGP/Compose projects with a desktop Gradle host."
+                                possibleCause = "Android OS ART lacks desktop javac / Gradle daemon / kotlinc Compose plugin privileges.",
+                                recommendedSolution = "Tap 'Build Real APK via GitHub Actions CI' for true Compose/Gradle compilation, or switch to Advanced mode for an opt-in UI-AST layout preview."
                             ),
                             blockedByPlatform = true
                         )

@@ -511,9 +511,15 @@ fun BuildCenterScreen(
 
         state.nativeCompatReport?.let { rep ->
             item {
+                val needsCiForRealApk = rep.hasGradleFiles || rep.issues.any { it.severity == "BLOCKING" }
+                val cardAccent = when {
+                    !rep.isLocallyCompilable -> p.error
+                    needsCiForRealApk -> p.warning
+                    else -> p.success
+                }
                 GlassCard(
                     onClick = { showNativeCompatDialog = true },
-                    glowAccent = if (rep.isLocallyCompilable) p.success else p.warning,
+                    glowAccent = cardAccent,
                     contentPadding = PaddingValues(14.dp)
                 ) {
                     Row(
@@ -522,19 +528,27 @@ fun BuildCenterScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = if (rep.isLocallyCompilable) p.success else p.warning)
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = cardAccent)
                             Column {
                                 Text(tr("Native Android & UI AST Compiler"), style = MaterialTheme.typography.titleSmall, color = p.text)
                                 Text(
-                                    tr("${rep.issues.size} diagnostic(s) • Native DEX APK ready"),
+                                    if (needsCiForRealApk) {
+                                        tr("${rep.issues.size} diagnostic(s) • Gradle/Compose needs GitHub CI; local build creates UI Preview only")
+                                    } else {
+                                        tr("${rep.issues.size} diagnostic(s) • Native DEX APK ready")
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.textSecondary
                                 )
                             }
                         }
                         StatusPill(
-                            text = if (rep.isLocallyCompilable) "APK Ready" else "Compat Report",
-                            color = if (rep.isLocallyCompilable) p.success else p.warning
+                            text = when {
+                                !rep.isLocallyCompilable -> "Compat Report"
+                                needsCiForRealApk -> "UI Preview / CI"
+                                else -> "APK Ready"
+                            },
+                            color = cardAccent
                         )
                     }
                     if (rep.hasGradleFiles && selectedProj != null) {

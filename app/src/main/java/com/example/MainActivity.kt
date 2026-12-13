@@ -880,6 +880,10 @@ fun TKStudioAppRoot(
                                             navigateTab(StudioRoutes.ROUTE_PROJECT)
                                         },
                                         onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
+                                        onBuildViaGitCi = { proj ->
+                                            viewModel.setupAndroidCiWorkflow(proj.id)
+                                            navController.navigate(StudioRoutes.ROUTE_GIT_CI)
+                                        },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }

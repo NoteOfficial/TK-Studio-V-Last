@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -146,6 +147,7 @@ fun TkGitDashboardScreen(
     onSaveApkToUri: (File, Uri) -> Unit,
     onOpenExplorer: (ProjectMetadata) -> Unit,
     onInstallApk: ((File) -> Unit)? = null,
+    onBuildViaGitCi: ((ProjectMetadata) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -366,22 +368,39 @@ fun TkGitDashboardScreen(
                                     color = p.warning
                                 )
                             }
-                            val canOfferUiAstSwitch = selectedProject != null &&
+                            val needsCloudCi = selectedProject != null &&
                                 !tkGitState.isBuilding &&
-                                !tkGitState.buildConfig.allowOnDeviceUiAstFallback &&
-                                (tkGitState.analysis?.isOnDeviceUiAstSupported == true) &&
-                                (readiness == TkGitOfflineReadiness.MISSING_REQUIRED_COMPONENTS ||
+                                (tkGitState.analysis?.requiresUpstreamGradleDaemon == true ||
+                                    readiness == TkGitOfflineReadiness.MISSING_REQUIRED_COMPONENTS ||
                                     tkGitState.lastResult?.blockedByPlatformLimit == true)
-                            if (canOfferUiAstSwitch && selectedProject != null) {
-                                Spacer(Modifier.height(10.dp))
-                                StudioSecondaryButton(
-                                    text = "Build On-Device UI-AST APK Instead",
-                                    icon = Icons.Rounded.Build,
-                                    onClick = { controller.enableOnDeviceUiAstAndBuild(selectedProject, keystorePasswordInput) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("tk_git_enable_ui_ast_button")
-                                )
+                            if (needsCloudCi && selectedProject != null) {
+                                if (onBuildViaGitCi != null) {
+                                    Spacer(Modifier.height(10.dp))
+                                    StudioPrimaryButton(
+                                        text = "Build Real APK via GitHub Actions CI",
+                                        icon = Icons.Rounded.CloudUpload,
+                                        onClick = { onBuildViaGitCi(selectedProject) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("tk_git_build_ci_button")
+                                    )
+                                }
+                                val canOfferUiAstSwitch = !tkGitState.buildConfig.allowOnDeviceUiAstFallback &&
+                                    (tkGitState.analysis?.isOnDeviceUiAstSupported == true) &&
+                                    (readiness == TkGitOfflineReadiness.MISSING_REQUIRED_COMPONENTS ||
+                                        readiness == TkGitOfflineReadiness.PARTIALLY_READY ||
+                                        tkGitState.lastResult?.blockedByPlatformLimit == true)
+                                if (canOfferUiAstSwitch) {
+                                    Spacer(Modifier.height(8.dp))
+                                    StudioSecondaryButton(
+                                        text = "Build UI-AST Layout Preview Only",
+                                        icon = Icons.Rounded.Build,
+                                        onClick = { controller.enableOnDeviceUiAstAndBuild(selectedProject, keystorePasswordInput) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("tk_git_enable_ui_ast_button")
+                                    )
+                                }
                             }
                         }
                     }
