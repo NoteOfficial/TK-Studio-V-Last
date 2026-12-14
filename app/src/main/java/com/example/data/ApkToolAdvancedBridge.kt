@@ -57,15 +57,16 @@ class ApkToolAdvancedBridge(
                 seenPackages.putIfAbsent(ai.packageName, ai)
             }
 
-            // 2. Also include visible installed applications (includes own app + visible packages)
-            val installedApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getInstalledApplications(0)
-            }
-            installedApps.forEach { ai ->
-                seenPackages.putIfAbsent(ai.packageName, ai)
+            // 2. Also include TK Studio's own package entry via Play-compliant self lookup
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getApplicationInfo(context.packageName, PackageManager.ApplicationInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getApplicationInfo(context.packageName, 0)
+                }
+            }.getOrNull()?.let { selfAi ->
+                seenPackages.putIfAbsent(selfAi.packageName, selfAi)
             }
 
             val entries = seenPackages.values.mapNotNull { ai ->
@@ -397,6 +398,41 @@ class ApkToolAdvancedBridge(
     }
 
     companion object {
+        fun isSplitBundleArchive(file: File): Boolean {
+            val lower = file.name.lowercase(Locale.US)
+            if (lower.endsWith(".apks") || lower.endsWith(".xapk") || lower.endsWith(".apkm")) {
+                return true
+            }
+            if (!file.isFile || file.length() <= 0L) return false
+            return runCatching {
+                java.util.zip.ZipFile(file).use { zip ->
+                    if (zip.getEntry("AndroidManifest.xml") != null) {
+                        return@use false
+                    }
+                    var apkCount = 0
+                    var hasBaseApk = false
+                    var hasBundleJson = false
+                    val en = zip.entries()
+                    while (en.hasMoreElements()) {
+                        val name = en.nextElement().name.lowercase(Locale.US)
+                        when {
+                            name == "manifest.json" || name == "info.json" -> hasBundleJson = true
+                            name.endsWith(".apk") -> {
+                                apkCount++
+                                if (name == "base.apk" || name.endsWith("/base.apk")) {
+                                    hasBaseApk = true
+                                }
+                            }
+                        }
+                        if ((hasBundleJson && apkCount >= 1) || hasBaseApk || apkCount >= 2) {
+                            return@use true
+                        }
+                    }
+                    false
+                }
+            }.getOrDefault(false)
+        }
+
         fun mapExceptionToDiagnostic(err: Throwable, stepFallback: String, targetFallback: String): ApkToolDiagnostic {
             val diag = err as? ApkToolDiagnosticException ?: (err.cause as? ApkToolDiagnosticException)
             return if (diag != null) {

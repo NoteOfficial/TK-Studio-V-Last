@@ -152,8 +152,8 @@ public final class BinaryXmlSplitCleaner {
                     continue;
                 }
 
-                if ("manifest".equals(tagName) && attrCount > 0) {
-                    byte[] rebuilt = filterStartTagAttributes(rawManifest, offset, chunkSize, attrStart, attrSize, attrCount, strings, notes);
+                if (("manifest".equals(tagName) || "application".equals(tagName)) && attrCount > 0) {
+                    byte[] rebuilt = filterStartTagAttributes(tagName, rawManifest, offset, chunkSize, attrStart, attrSize, attrCount, strings, notes);
                     int newAttrCount = ByteBuffer.wrap(rebuilt).order(ByteOrder.LITTLE_ENDIAN).getShort(28) & 0xFFFF;
                     removedAttrs += (attrCount - newAttrCount);
                     chunksOut.write(rebuilt, 0, rebuilt.length);
@@ -239,6 +239,7 @@ public final class BinaryXmlSplitCleaner {
     }
 
     private static byte[] filterStartTagAttributes(
+            String tagName,
             byte[] data,
             int chunkOffset,
             int chunkSize,
@@ -251,6 +252,12 @@ public final class BinaryXmlSplitCleaner {
         ByteBuffer buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
         int fixedPrefixLen = 16 + attrStart;
         int attrBase = chunkOffset + fixedPrefixLen;
+        int origIdIdx = buf.getShort(chunkOffset + 30) & 0xFFFF;
+        int origClassIdx = buf.getShort(chunkOffset + 32) & 0xFFFF;
+        int origStyleIdx = buf.getShort(chunkOffset + 34) & 0xFFFF;
+        int newIdIdx = 0;
+        int newClassIdx = 0;
+        int newStyleIdx = 0;
         List<byte[]> keptAttrs = new ArrayList<byte[]>();
 
         for (int i = 0; i < attrCount; i++) {
@@ -259,12 +266,17 @@ public final class BinaryXmlSplitCleaner {
             int nameIdx = buf.getInt(pos + 4);
             String attrName = getStringOrEmpty(strings, nameIdx);
             if (SPLIT_MANIFEST_ATTRS.contains(attrName)) {
-                notes.add("Removed <manifest> attribute '" + attrName + "'");
+                notes.add("Removed <" + tagName + "> attribute '" + attrName + "'");
                 continue;
             }
             byte[] entry = new byte[attrSize];
             System.arraycopy(data, pos, entry, 0, attrSize);
             keptAttrs.add(entry);
+            int oneBasedOld = i + 1;
+            int oneBasedNew = keptAttrs.size();
+            if (oneBasedOld == origIdIdx) newIdIdx = oneBasedNew;
+            if (oneBasedOld == origClassIdx) newClassIdx = oneBasedNew;
+            if (oneBasedOld == origStyleIdx) newStyleIdx = oneBasedNew;
         }
 
         int tailStart = attrBase + attrCount * attrSize;
@@ -280,6 +292,9 @@ public final class BinaryXmlSplitCleaner {
         }
         out.putInt(4, newSize);
         out.putShort(28, (short) keptAttrs.size());
+        out.putShort(30, (short) newIdIdx);
+        out.putShort(32, (short) newClassIdx);
+        out.putShort(34, (short) newStyleIdx);
         return out.array();
     }
 

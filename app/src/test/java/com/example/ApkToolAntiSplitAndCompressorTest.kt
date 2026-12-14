@@ -76,7 +76,7 @@ class ApkToolAntiSplitAndCompressorTest {
                 $splitAttrs>
                 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
                 <uses-permission android:name="android.permission.INTERNET" />
-                <application android:label="SplitSample">
+                <application android:label="SplitSample" android:isSplitRequired="true">
                     <activity android:name=".MainActivity" android:exported="true" />
                     $splitMeta
                     <meta-data android:name="com.tkofficial.keep" android:value="ok" />
@@ -586,6 +586,75 @@ class ApkToolAntiSplitAndCompressorTest {
                     val translated = LocalizationEngine.translateUi(key, lang.code)
                     assertTrue("Missing translation for '$key' in ${lang.code}", translated.isNotBlank() && translated != key)
                 }
+            }
+
+            // 6. Test .zip-renamed split bundle auto-routing & custom XAPK manifest.json base APK + STORED .mp3 preservation
+            val customPkg = "com.tkofficial.customxapk"
+            val customBaseFile = createApkFile(
+                File(tempDir, "$customPkg.apk"),
+                baseManifest,
+                baseDex,
+                arsc,
+                mapOf(
+                    "res/raw/sound.mp3" to ("ID3\u0003\u0000audio-bytes-placeholder".toByteArray() to true),
+                    "stamp-cert-sha256" to ("play-stamp".toByteArray() to false)
+                )
+            )
+            val xapkWithCustomName = File(tempDir, "renamed_bundle.zip")
+            ZipOutputStream(FileOutputStream(xapkWithCustomName)).use { zos ->
+                val manifestJson = """
+                    {
+                      "xapk_version": 2,
+                      "package_name": "$customPkg",
+                      "name": "CustomNameXAPK",
+                      "split_apks": [
+                        {"file": "$customPkg.apk", "id": "base"},
+                        {"file": "split_extra.apk", "id": "split_extra"}
+                      ]
+                    }
+                """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+                zos.putNextEntry(ZipEntry("manifest.json"))
+                zos.write(manifestJson)
+                zos.closeEntry()
+                listOf(customBaseFile, splitApk).forEach { f ->
+                    zos.putNextEntry(ZipEntry(f.name))
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            assertTrue("Zip-renamed XAPK must be detected as split bundle", ApkToolAdvancedBridge.isSplitBundleArchive(xapkWithCustomName))
+            assertFalse("Single regular APK must NOT be misdetected as split bundle", ApkToolAdvancedBridge.isSplitBundleArchive(customBaseFile))
+
+            val customMergedOut = File(tempDir, "custom_xapk_merged.apk")
+            val customMergedRes = AntiSplitMergeEngine.mergeBundleArchive(
+                xapkWithCustomName,
+                File(tempDir, "work_custom").apply { mkdirs() },
+                customMergedOut,
+                false,
+                buildAlignBridge(),
+                null,
+                null
+            )
+            assertEquals(1, customMergedRes.mergedSplitCount)
+            assertEquals("CustomNameXAPK", customMergedRes.appLabel)
+            ZipFile(customMergedOut).use { zf ->
+                assertNull("Old stamp-cert-sha256 must be stripped", zf.getEntry("stamp-cert-sha256"))
+                assertEquals(ZipEntry.STORED, zf.getEntry("res/raw/sound.mp3").method)
+            }
+
+            val compressedCustom = File(tempDir, "custom_xapk_compressed.apk")
+            val compCustomRes = ApkSizeCompressorEngine.compressApk(
+                customMergedOut,
+                compressedCustom,
+                false,
+                true,
+                buildAlignBridge(),
+                null,
+                null
+            )
+            assertTrue(compCustomRes.isIntegrityVerified)
+            ZipFile(compressedCustom).use { zf ->
+                assertEquals("Originally STORED .mp3 must remain STORED after compression", ZipEntry.STORED, zf.getEntry("res/raw/sound.mp3").method)
             }
         } finally {
             tempDir.deleteRecursively()

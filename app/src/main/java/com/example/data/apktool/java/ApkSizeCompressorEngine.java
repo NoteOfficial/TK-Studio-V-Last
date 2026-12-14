@@ -139,8 +139,8 @@ public final class ApkSizeCompressorEngine {
                     }
 
                     ZipEntry out = new ZipEntry(name);
-                    if (mustRemainStored(name)) {
-                        // Preserve STORED for resources.arsc & .so to comply with Android 11+ loader alignment
+                    if (mustRemainStored(name, ze.getMethod())) {
+                        // Preserve STORED for resources.arsc, .so, and originally-STORED media assets
                         out.setMethod(ZipEntry.STORED);
                         out.setSize(bytes.length);
                         out.setCompressedSize(bytes.length);
@@ -260,12 +260,21 @@ public final class ApkSizeCompressorEngine {
     private static boolean verifyCompressedApk(File outputApk, int expectedDexCount) {
         if (outputApk == null || !outputApk.isFile() || outputApk.length() <= 0L) return false;
         try (ZipFile verifyZip = new ZipFile(outputApk)) {
-            if (verifyZip.getEntry("AndroidManifest.xml") == null) return false;
+            ZipEntry manifestEntry = verifyZip.getEntry("AndroidManifest.xml");
+            if (manifestEntry == null) return false;
+            byte[] manifestHead = readHeaderBytes(verifyZip, manifestEntry, 4);
+            if (manifestHead.length < 4 || (manifestHead[0] & 0xFF) != 0x03 || (manifestHead[1] & 0xFF) != 0x00) {
+                return false;
+            }
             int outDex = 0;
             Enumeration<? extends ZipEntry> en = verifyZip.entries();
             while (en.hasMoreElements()) {
                 ZipEntry ze = en.nextElement();
                 if (!ze.isDirectory() && ze.getName().startsWith("classes") && ze.getName().endsWith(".dex")) {
+                    byte[] dexHead = readHeaderBytes(verifyZip, ze, 4);
+                    if (dexHead.length < 4 || dexHead[0] != 0x64 || dexHead[1] != 0x65 || dexHead[2] != 0x78 || dexHead[3] != 0x0A) {
+                        return false;
+                    }
                     outDex++;
                 }
             }
@@ -275,8 +284,27 @@ public final class ApkSizeCompressorEngine {
         }
     }
 
+    private static byte[] readHeaderBytes(ZipFile zip, ZipEntry ze, int count) throws IOException {
+        byte[] buf = new byte[count];
+        int total = 0;
+        try (InputStream is = zip.getInputStream(ze)) {
+            while (total < count) {
+                int n = is.read(buf, total, count - total);
+                if (n <= 0) break;
+                total += n;
+            }
+        }
+        if (total == count) return buf;
+        byte[] trimmed = new byte[total];
+        System.arraycopy(buf, 0, trimmed, 0, total);
+        return trimmed;
+    }
+
     private static boolean isSignatureMetaInf(String name) {
         String upper = name.toUpperCase(Locale.US);
+        if (upper.equals("STAMP-CERT-SHA256") || upper.startsWith("META-INF/STAMP")) {
+            return true;
+        }
         return upper.startsWith("META-INF/") && (
                 upper.endsWith(".SF") ||
                 upper.endsWith(".RSA") ||
@@ -300,9 +328,28 @@ public final class ApkSizeCompressorEngine {
                 || lower.endsWith(".version");
     }
 
-    private static boolean mustRemainStored(String name) {
+    private static boolean mustRemainStored(String name, int origMethod) {
         String lower = name.toLowerCase(Locale.US);
-        return "resources.arsc".equals(lower) || lower.endsWith(".so");
+        if ("resources.arsc".equals(lower) || lower.endsWith(".so")) {
+            return true;
+        }
+        if (origMethod == ZipEntry.STORED) {
+            return lower.endsWith(".mp3")
+                    || lower.endsWith(".mp4")
+                    || lower.endsWith(".ogg")
+                    || lower.endsWith(".wav")
+                    || lower.endsWith(".aac")
+                    || lower.endsWith(".m4a")
+                    || lower.endsWith(".webm")
+                    || lower.endsWith(".flac")
+                    || lower.endsWith(".jet")
+                    || lower.endsWith(".mid")
+                    || lower.endsWith(".midi")
+                    || lower.endsWith(".mkv")
+                    || lower.endsWith(".avi")
+                    || lower.endsWith(".3gp");
+        }
+        return false;
     }
 
     private static byte[] readBytes(ZipFile zip, ZipEntry ze) throws IOException {

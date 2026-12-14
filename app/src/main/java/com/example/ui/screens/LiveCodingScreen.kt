@@ -1533,8 +1533,9 @@ private fun PreviewPane(
         }
 
         val entryContent = remember(revision, entryAbs, entryFileObj, nextBundled?.generatedHtml, tabsMap, language) {
-            if (language == LiveCodingLanguage.NEXT_JS && !nextBundled?.generatedHtml.isNullOrBlank()) {
-                nextBundled!!.generatedHtml!!
+            val bundledHtml = nextBundled?.generatedHtml
+            if (language == LiveCodingLanguage.NEXT_JS && !bundledHtml.isNullOrBlank()) {
+                bundledHtml
             } else {
                 tabsMap[entryAbs] ?: runCatching { entryFileObj.readText() }.getOrElse {
                     "<html><body><h3>No entry HTML found ($entryFile)</h3></body></html>"
@@ -1595,7 +1596,12 @@ private fun PreviewPane(
                         settings.builtInZoomControls = false
                         settings.displayZoomControls = false
                         settings.textZoom = 100
-                        setOnTouchListener { _, ev -> ev != null && ev.pointerCount > 1 }
+                        setOnTouchListener { v, ev ->
+                            if (ev != null && ev.action == android.view.MotionEvent.ACTION_UP) {
+                                v.performClick()
+                            }
+                            ev != null && ev.pointerCount > 1
+                        }
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         disableLegacyFileUrlAccess(settings)

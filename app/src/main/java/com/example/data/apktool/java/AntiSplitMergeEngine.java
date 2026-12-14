@@ -165,6 +165,7 @@ public final class AntiSplitMergeEngine {
         List<File> apkFiles = new ArrayList<File>();
         String hintPackage = null;
         String hintName = null;
+        String baseSplitHint = null;
 
         try {
             String canonicalRoot = extractRoot.getCanonicalPath();
@@ -229,6 +230,16 @@ public final class AntiSplitMergeEngine {
                             if (obj.has("split_apks")) {
                                 JSONArray arr = obj.optJSONArray("split_apks");
                                 if (arr != null) {
+                                    for (int s = 0; s < arr.length(); s++) {
+                                        JSONObject splitObj = arr.optJSONObject(s);
+                                        if (splitObj != null && "base".equalsIgnoreCase(splitObj.optString("id"))) {
+                                            String filePath = splitObj.optString("file", null);
+                                            if (filePath != null && !filePath.trim().isEmpty()) {
+                                                baseSplitHint = filePath.trim();
+                                                break;
+                                            }
+                                        }
+                                    }
                                     log(callback, "INFO", "Parsed " + safeName + " split descriptor (" + arr.length() + " APK entries)");
                                 }
                             }
@@ -271,7 +282,7 @@ public final class AntiSplitMergeEngine {
                 );
             }
 
-            File baseApk = locateBaseApk(apkFiles);
+            File baseApk = locateBaseApk(apkFiles, baseSplitHint);
             if (baseApk == null) {
                 throw new ApkToolDiagnosticException(
                         "Base APK Verification",
@@ -555,15 +566,27 @@ public final class AntiSplitMergeEngine {
         }
     }
 
-    private static File locateBaseApk(List<File> apkFiles) {
-        // Priority 1: explicit base.apk / base-master.apk filename
+    private static File locateBaseApk(List<File> apkFiles, String baseHintFile) {
+        // Priority 1: explicit base path from XAPK manifest.json split_apks (id == "base")
+        if (baseHintFile != null && !baseHintFile.isEmpty()) {
+            String normalizedHint = baseHintFile.replace('\\', '/').toLowerCase(Locale.US);
+            String hintBaseName = new File(baseHintFile).getName().toLowerCase(Locale.US);
+            for (File f : apkFiles) {
+                String path = f.getPath().replace('\\', '/').toLowerCase(Locale.US);
+                String name = f.getName().toLowerCase(Locale.US);
+                if ((path.endsWith("/" + normalizedHint) || name.equals(hintBaseName)) && hasRootManifest(f)) {
+                    return f;
+                }
+            }
+        }
+        // Priority 2: explicit base.apk / base-master.apk / master.apk filename
         for (File f : apkFiles) {
             String n = f.getName().toLowerCase(Locale.US);
             if ("base.apk".equals(n) || "base-master.apk".equals(n) || "master.apk".equals(n)) {
                 if (hasRootManifest(f)) return f;
             }
         }
-        // Priority 2: any APK whose name doesn't start with config. or split_config. and has AndroidManifest.xml
+        // Priority 3: any APK whose name doesn't start with config. or split_config. and has AndroidManifest.xml
         for (File f : apkFiles) {
             String n = f.getName().toLowerCase(Locale.US);
             if (!n.startsWith("config.") && !n.startsWith("split_config.") && !n.contains(".config.") && hasRootManifest(f)) {
@@ -587,6 +610,9 @@ public final class AntiSplitMergeEngine {
 
     private static boolean isSignatureMetaInf(String name) {
         String upper = name.toUpperCase(Locale.US);
+        if (upper.equals("STAMP-CERT-SHA256") || upper.startsWith("META-INF/STAMP")) {
+            return true;
+        }
         return upper.startsWith("META-INF/") && (
                 upper.endsWith(".SF") ||
                 upper.endsWith(".RSA") ||

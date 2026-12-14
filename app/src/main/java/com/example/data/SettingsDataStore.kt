@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
@@ -214,6 +215,7 @@ class SettingsDataStore(private val context: Context) {
         )
     }
 
+    @SuppressLint("ApplySharedPref")
     private fun writeSyncMirror(next: AppSettingsState, commitSync: Boolean) {
         val editor = syncPrefs.edit()
             .putString("theme_id", next.themeId.name)

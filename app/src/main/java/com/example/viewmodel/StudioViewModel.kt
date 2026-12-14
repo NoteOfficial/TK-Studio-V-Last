@@ -1838,8 +1838,9 @@ run_module()
                 )
             }
             apkAdvancedBridge.copyIncomingUriToWorkFile(uri, hintName).onSuccess { file ->
-                val lower = file.name.lowercase()
-                val isSplitBundle = lower.endsWith(".apks") || lower.endsWith(".xapk") || lower.endsWith(".apkm")
+                val isSplitBundle = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ApkToolAdvancedBridge.isSplitBundleArchive(file)
+                }
                 _uiState.update {
                     it.copy(
                         isInspectingApk = false,
