@@ -51,7 +51,7 @@ fun StudioBrandMark(
             .size(size)
             .shadow(elevation = 4.dp, shape = shape, ambientColor = p.glow, spotColor = p.primary)
             .clip(shape)
-            .background(Color.White)
+            .background(Color(0xFF0C1524))
             .border(width = 1.dp, color = p.primary.copy(alpha = 0.45f), shape = shape)
             .semantics { contentDescription = contentDesc }
     ) {

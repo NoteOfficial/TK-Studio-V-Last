@@ -1284,6 +1284,67 @@ object MultiLanguageLiveRuntime {
     // 2. ON-DEVICE JAVA ANALYZER & EXECUTION ENGINE
     // -------------------------------------------------------------------------
 
+    fun inspectJavaDiagnostics(source: String, relPath: String): List<BuildDiagnosticItem> {
+        val rawDiags = mutableListOf<LanguageDiagnostic>()
+        rawDiags += checkBalancedDelimiters(source)
+        rawDiags += checkJavaSemicolons(source)
+        return rawDiags.filter { it.severity == "ERROR" }.map { d ->
+            BuildDiagnosticItem(
+                title = "Java Syntax Error",
+                location = "$relPath:${d.line}",
+                reason = d.message,
+                solution = "Open $relPath at line ${d.line} and fix the Java syntax or delimiter.",
+                boundary = BuildBoundaryKind.PROJECT_SYNTAX_OR_CONFIG,
+                isBlocking = true
+            )
+        }
+    }
+
+    private fun checkJavaSemicolons(source: String): List<LanguageDiagnostic> {
+        val out = mutableListOf<LanguageDiagnostic>()
+        var inBlockComment = false
+        source.lines().forEachIndexed { idx, raw ->
+            var line = raw
+            if (inBlockComment) {
+                val endIdx = line.indexOf("*/")
+                if (endIdx < 0) return@forEachIndexed
+                line = line.substring(endIdx + 2)
+                inBlockComment = false
+            }
+            while (line.contains("/*")) {
+                val s = line.indexOf("/*")
+                val e = line.indexOf("*/", s + 2)
+                if (e >= 0) {
+                    line = line.removeRange(s, e + 2)
+                } else {
+                    line = line.substring(0, s)
+                    inBlockComment = true
+                    break
+                }
+            }
+            val clean = line.substringBefore("//").trim()
+            if (clean.isEmpty() || clean.startsWith("@") || clean.startsWith("case ") || clean.startsWith("default:")) {
+                return@forEachIndexed
+            }
+            val isBlockHeader = clean.endsWith("{") || clean.endsWith("}") || clean.endsWith(";") ||
+                clean.endsWith(",") || clean.endsWith("(") || clean.endsWith("+") || clean.endsWith(".") ||
+                Regex("""^(?:if|else\s+if|else|for|while|switch|try|catch|finally|class|interface|enum|public|private|protected)\b""").containsMatchIn(clean)
+            if (!isBlockHeader && (
+                    clean.startsWith("System.out.") ||
+                        clean.startsWith("return ") ||
+                        clean == "return" ||
+                        clean == "break" ||
+                        clean == "continue" ||
+                        Regex("""^(?:int|long|double|float|boolean|String|var)\s+[A-Za-z_][A-Za-z0-9_]*\s*=""").containsMatchIn(clean) ||
+                        Regex("""^[A-Za-z_][A-Za-z0-9_]*\s*(?:\+\+|--|[+\-*/]?=)""").containsMatchIn(clean)
+                    )
+            ) {
+                out.add(LanguageDiagnostic(idx + 1, "ERROR", "Missing ';' at end of statement"))
+            }
+        }
+        return out
+    }
+
     fun executeJava(
         source: String,
         projectDir: File? = null,
@@ -1300,19 +1361,7 @@ object MultiLanguageLiveRuntime {
         if (source.isBlank()) {
             diagnostics.add(LanguageDiagnostic(1, "ERROR", "Java source file is empty."))
         } else {
-            // Check simple missing semicolon on obvious statements
-            source.lines().forEachIndexed { idx, raw ->
-                val line = raw.substringBefore("//").trim()
-                if (line.isEmpty() || line.startsWith("/*") || line.startsWith("*") || line.startsWith("@") || line.startsWith("package ") || line.startsWith("import ")) {
-                    return@forEachIndexed
-                }
-                val isBlockHeader = line.endsWith("{") || line.endsWith("}") || line.endsWith(";") ||
-                    line.startsWith("if") || line.startsWith("else") || line.startsWith("for") ||
-                    line.startsWith("while") || line.startsWith("public class") || line.startsWith("class ")
-                if (!isBlockHeader && (line.startsWith("System.out.") || line.startsWith("return "))) {
-                    diagnostics.add(LanguageDiagnostic(idx + 1, "ERROR", "Missing ';' at end of statement"))
-                }
-            }
+            diagnostics.addAll(checkJavaSemicolons(source))
 
             if (diagnostics.none { it.severity == "ERROR" }) {
                 runCatching {
@@ -1370,50 +1419,444 @@ object MultiLanguageLiveRuntime {
         )
     }
 
+    private data class JavaMethodDef(val params: List<String>, val body: String)
+    private class JavaReturnSignal(val value: Any?) : Throwable()
+    private class JavaBreakSignal : Throwable()
+
+    private fun stripJavaComments(source: String): String {
+        val sb = StringBuilder(source.length)
+        var i = 0; var inS = false; var inD = false; var esc = false
+        while (i < source.length) {
+            val c = source[i]
+            val next = source.getOrNull(i + 1) ?: '\u0000'
+            if (esc) { sb.append(c); esc = false; i++; continue }
+            if ((inS || inD) && c == '\\') { sb.append(c); esc = true; i++; continue }
+            if (!inD && c == '\'') { inS = !inS; sb.append(c); i++; continue }
+            if (!inS && c == '"') { inD = !inD; sb.append(c); i++; continue }
+            if (!inS && !inD && c == '/' && next == '/') {
+                while (i < source.length && source[i] != '\n') i++
+                continue
+            }
+            if (!inS && !inD && c == '/' && next == '*') {
+                i += 2
+                while (i + 1 < source.length && !(source[i] == '*' && source[i + 1] == '/')) i++
+                i += 2
+                continue
+            }
+            sb.append(c)
+            i++
+        }
+        return sb.toString()
+    }
+
     private fun interpretJavaStatements(source: String, out: MutableList<String>) {
-        // Extract body of main(...) if present, otherwise scan printable statements
-        val mainRegex = Regex("""static\s+void\s+main\s*\([^)]*\)\s*\{""")
-        val mainMatch = mainRegex.find(source)
-        val body = if (mainMatch != null) {
-            extractBraceBlock(source, mainMatch.range.last)
-        } else source
-
-        val env = linkedMapOf<String, Any?>()
-        val statements = body
-            .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
-            .lines()
-            .map { it.substringBefore("//").trim() }
-            .filter { it.isNotEmpty() }
-            .joinToString("\n")
-            .split(';')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-
-        for (stmt in statements) {
-            val printlnMatch = Regex("""^System\.out\.println\s*\(([\s\S]*)\)$""").find(stmt)
-            if (printlnMatch != null) {
-                val value = evalSimpleExpr(printlnMatch.groupValues[1], env)
-                out.add(value?.toString() ?: "null")
-                continue
-            }
-            val printMatch = Regex("""^System\.out\.print\s*\(([\s\S]*)\)$""").find(stmt)
-            if (printMatch != null) {
-                val value = evalSimpleExpr(printMatch.groupValues[1], env)
-                if (out.isEmpty()) out.add(value?.toString() ?: "null")
-                else out[out.lastIndex] = out.last() + (value?.toString() ?: "null")
-                continue
-            }
-            // Local variable declaration: int x = 5 / String name = "TK" / var x = ...
-            val declMatch = Regex("""^(?:final\s+)?(?:int|long|double|float|boolean|String|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+)$""").find(stmt)
-            if (declMatch != null) {
-                env[declMatch.groupValues[1]] = evalSimpleExpr(declMatch.groupValues[2], env)
-                continue
-            }
-            val assignMatch = Regex("""^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+)$""").find(stmt)
-            if (assignMatch != null && env.containsKey(assignMatch.groupValues[1])) {
-                env[assignMatch.groupValues[1]] = evalSimpleExpr(assignMatch.groupValues[2], env)
+        val clean = stripJavaComments(source)
+        val methods = linkedMapOf<String, JavaMethodDef>()
+        val methodSigRegex = Regex("""(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?[A-Za-z_][A-Za-z0-9_<>\[\]]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*\{""")
+        methodSigRegex.findAll(clean).forEach { m ->
+            val name = m.groupValues[1]
+            if (name !in setOf("if", "for", "while", "switch", "catch")) {
+                val params = m.groupValues[2].split(',')
+                    .map { it.trim().substringAfterLast(' ').trim() }
+                    .filter { it.isNotEmpty() }
+                val body = extractBraceBlock(clean, m.range.last)
+                methods[name] = JavaMethodDef(params, body)
             }
         }
+
+        val entryBody = methods["main"]?.body
+            ?: methods["onCreate"]?.body
+            ?: clean
+
+        val env = linkedMapOf<String, Any?>()
+        try {
+            executeJavaBlock(entryBody, env, methods, out)
+        } catch (_: JavaReturnSignal) {
+        } catch (_: JavaBreakSignal) {
+        }
+    }
+
+    private fun executeJavaBlock(
+        block: String,
+        env: MutableMap<String, Any?>,
+        methods: Map<String, JavaMethodDef>,
+        out: MutableList<String>
+    ) {
+        var i = 0
+        val n = block.length
+        while (i < n) {
+            while (i < n && (block[i].isWhitespace() || block[i] == ';')) i++
+            if (i >= n) break
+
+            val rest = block.substring(i)
+            when {
+                rest.startsWith("if") && (rest.getOrNull(2)?.let { !it.isLetterOrDigit() && it != '_' } == true) -> {
+                    val openParen = block.indexOf('(', i)
+                    val closeParen = if (openParen >= 0) matchingCloseIndex(block, openParen) else -1
+                    if (closeParen < 0) break
+                    val condStr = block.substring(openParen + 1, closeParen)
+                    var bodyStart = closeParen + 1
+                    while (bodyStart < n && block[bodyStart].isWhitespace()) bodyStart++
+                    val (ifBody, afterIf) = readJavaStatementOrBlock(block, bodyStart)
+                    var cursor = afterIf
+                    val branches = mutableListOf(condStr to ifBody)
+                    var elseBody: String? = null
+                    while (true) {
+                        while (cursor < n && block[cursor].isWhitespace()) cursor++
+                        if (!block.startsWith("else", cursor)) break
+                        var nextPos = cursor + 4
+                        while (nextPos < n && block[nextPos].isWhitespace()) nextPos++
+                        if (block.startsWith("if", nextPos) && block.getOrNull(nextPos + 2)?.let { !it.isLetterOrDigit() } == true) {
+                            val ep = block.indexOf('(', nextPos)
+                            val cp = if (ep >= 0) matchingCloseIndex(block, ep) else -1
+                            if (cp < 0) break
+                            val eCond = block.substring(ep + 1, cp)
+                            var bs = cp + 1
+                            while (bs < n && block[bs].isWhitespace()) bs++
+                            val (bTxt, afterB) = readJavaStatementOrBlock(block, bs)
+                            branches += eCond to bTxt
+                            cursor = afterB
+                        } else {
+                            val (bTxt, afterB) = readJavaStatementOrBlock(block, nextPos)
+                            elseBody = bTxt
+                            cursor = afterB
+                            break
+                        }
+                    }
+                    var matched = false
+                    for ((cStr, bTxt) in branches) {
+                        if (isPyTruthy(evalJavaExpr(cStr, env, methods, out))) {
+                            executeJavaBlock(bTxt, env, methods, out)
+                            matched = true
+                            break
+                        }
+                    }
+                    if (!matched && elseBody != null) {
+                        executeJavaBlock(elseBody, env, methods, out)
+                    }
+                    i = cursor
+                }
+                rest.startsWith("for") && (rest.getOrNull(3)?.let { !it.isLetterOrDigit() && it != '_' } == true) -> {
+                    val openParen = block.indexOf('(', i)
+                    val closeParen = if (openParen >= 0) matchingCloseIndex(block, openParen) else -1
+                    if (closeParen < 0) break
+                    val header = block.substring(openParen + 1, closeParen)
+                    var bodyStart = closeParen + 1
+                    while (bodyStart < n && block[bodyStart].isWhitespace()) bodyStart++
+                    val (loopBody, afterLoop) = readJavaStatementOrBlock(block, bodyStart)
+                    val parts = header.split(';')
+                    if (parts.size == 3) {
+                        val initStmt = parts[0].trim()
+                        val condStr = parts[1].trim()
+                        val stepStmt = parts[2].trim()
+                        if (initStmt.isNotEmpty()) executeJavaSingleStatement(initStmt, env, methods, out)
+                        var guard = 0
+                        while (guard++ < 2000 && (condStr.isEmpty() || isPyTruthy(evalJavaExpr(condStr, env, methods, out)))) {
+                            try {
+                                executeJavaBlock(loopBody, env, methods, out)
+                            } catch (_: JavaBreakSignal) {
+                                break
+                            }
+                            if (stepStmt.isNotEmpty()) executeJavaSingleStatement(stepStmt, env, methods, out)
+                        }
+                    }
+                    i = afterLoop
+                }
+                rest.startsWith("while") && (rest.getOrNull(5)?.let { !it.isLetterOrDigit() && it != '_' } == true) -> {
+                    val openParen = block.indexOf('(', i)
+                    val closeParen = if (openParen >= 0) matchingCloseIndex(block, openParen) else -1
+                    if (closeParen < 0) break
+                    val condStr = block.substring(openParen + 1, closeParen)
+                    var bodyStart = closeParen + 1
+                    while (bodyStart < n && block[bodyStart].isWhitespace()) bodyStart++
+                    val (loopBody, afterLoop) = readJavaStatementOrBlock(block, bodyStart)
+                    var guard = 0
+                    while (guard++ < 2000 && isPyTruthy(evalJavaExpr(condStr, env, methods, out))) {
+                        try {
+                            executeJavaBlock(loopBody, env, methods, out)
+                        } catch (_: JavaBreakSignal) {
+                            break
+                        }
+                    }
+                    i = afterLoop
+                }
+                block[i] == '{' -> {
+                    val close = matchingCloseIndex(block, i)
+                    if (close < 0) break
+                    executeJavaBlock(block.substring(i + 1, close), env, methods, out)
+                    i = close + 1
+                }
+                else -> {
+                    val semi = findJavaStatementEnd(block, i)
+                    val stmt = block.substring(i, semi).trim()
+                    if (stmt.isNotEmpty()) {
+                        executeJavaSingleStatement(stmt, env, methods, out)
+                    }
+                    i = semi + 1
+                }
+            }
+        }
+    }
+
+    private fun readJavaStatementOrBlock(block: String, start: Int): Pair<String, Int> {
+        if (start >= block.length) return "" to start
+        return if (block[start] == '{') {
+            val close = matchingCloseIndex(block, start)
+            if (close < 0) block.substring(start + 1) to block.length
+            else block.substring(start + 1, close) to (close + 1)
+        } else {
+            val semi = findJavaStatementEnd(block, start)
+            block.substring(start, semi) to (semi + 1).coerceAtMost(block.length)
+        }
+    }
+
+    private fun findJavaStatementEnd(s: String, start: Int): Int {
+        var pDepth = 0; var inS = false; var inD = false; var esc = false
+        for (idx in start until s.length) {
+            val c = s[idx]
+            if (esc) { esc = false; continue }
+            if (c == '\\') { esc = true; continue }
+            if (c == '\'' && !inD) inS = !inS
+            else if (c == '"' && !inS) inD = !inD
+            else if (!inS && !inD) {
+                when (c) {
+                    '(', '[' -> pDepth++
+                    ')', ']' -> pDepth--
+                    ';' -> if (pDepth == 0) return idx
+                }
+            }
+        }
+        return s.length
+    }
+
+    private fun executeJavaSingleStatement(
+        stmt: String,
+        env: MutableMap<String, Any?>,
+        methods: Map<String, JavaMethodDef>,
+        out: MutableList<String>
+    ) {
+        if (stmt == "break") throw JavaBreakSignal()
+        if (stmt == "return") throw JavaReturnSignal(null)
+        if (stmt.startsWith("return ")) {
+            throw JavaReturnSignal(evalJavaExpr(stmt.removePrefix("return ").trim(), env, methods, out))
+        }
+        Regex("""^System\.out\.println\s*\(([\s\S]*)\)$""").find(stmt)?.let { m ->
+            val arg = m.groupValues[1].trim()
+            val value = if (arg.isEmpty()) "" else evalJavaExpr(arg, env, methods, out)
+            out.add(value?.toString() ?: "null")
+            return
+        }
+        Regex("""^System\.out\.print\s*\(([\s\S]*)\)$""").find(stmt)?.let { m ->
+            val value = evalJavaExpr(m.groupValues[1], env, methods, out)?.toString() ?: "null"
+            if (out.isEmpty()) out.add(value) else out[out.lastIndex] = out.last() + value
+            return
+        }
+        Regex("""^([A-Za-z_][A-Za-z0-9_]*)\s*(\+\+|--)$""").find(stmt)?.let { m ->
+            val name = m.groupValues[1]
+            val cur = toPyDouble(env[name]).toLong()
+            env[name] = if (m.groupValues[2] == "++") cur + 1L else cur - 1L
+            return
+        }
+        Regex("""^(\+\+|--)\s*([A-Za-z_][A-Za-z0-9_]*)$""").find(stmt)?.let { m ->
+            val name = m.groupValues[2]
+            val cur = toPyDouble(env[name]).toLong()
+            env[name] = if (m.groupValues[1] == "++") cur + 1L else cur - 1L
+            return
+        }
+        Regex("""^([A-Za-z_][A-Za-z0-9_]*)\s*\.append\s*\(""").find(stmt)?.let { m ->
+            val name = m.groupValues[1]
+            var pos = m.range.last // index of '('
+            val acc = StringBuilder(env[name]?.toString().orEmpty())
+            var ok = true
+            while (ok && pos < stmt.length && stmt[pos] == '(') {
+                val close = matchingCloseIndex(stmt, pos)
+                if (close < 0) {
+                    ok = false
+                    break
+                }
+                val argExpr = stmt.substring(pos + 1, close)
+                val addVal = evalJavaExpr(argExpr, env, methods, out)?.toString() ?: "null"
+                acc.append(addVal)
+                var nextPos = close + 1
+                while (nextPos < stmt.length && stmt[nextPos].isWhitespace()) nextPos++
+                if (stmt.startsWith(".append", nextPos)) {
+                    var parenPos = nextPos + 7
+                    while (parenPos < stmt.length && stmt[parenPos].isWhitespace()) parenPos++
+                    pos = parenPos
+                } else {
+                    break
+                }
+            }
+            if (ok) {
+                env[name] = acc.toString()
+                return
+            }
+        }
+        Regex("""^(?:final\s+)?(?:int|long|double|float|boolean|String|StringBuilder|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+)$""").find(stmt)?.let { m ->
+            env[m.groupValues[1]] = evalJavaExpr(m.groupValues[2], env, methods, out)
+            return
+        }
+        Regex("""^([A-Za-z_][A-Za-z0-9_]*)\s*([+\-*/])=\s*([\s\S]+)$""").find(stmt)?.let { m ->
+            val name = m.groupValues[1]
+            val rhs = evalJavaExpr(m.groupValues[3], env, methods, out)
+            val lhs = env[name]
+            env[name] = when (m.groupValues[2]) {
+                "+" -> if (lhs is String || rhs is String) "${lhs ?: ""}${rhs ?: ""}" else pyAdd(lhs, rhs)
+                "-" -> pySub(lhs, rhs)
+                "*" -> pyMul(lhs, rhs)
+                "/" -> pyDiv(lhs, rhs)
+                else -> rhs
+            }
+            return
+        }
+        Regex("""^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+)$""").find(stmt)?.let { m ->
+            env[m.groupValues[1]] = evalJavaExpr(m.groupValues[2], env, methods, out)
+            return
+        }
+        // Standalone helper method call
+        Regex("""^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$""").find(stmt)?.let { m ->
+            val fn = methods[m.groupValues[1]]
+            if (fn != null) {
+                invokeJavaMethod(fn, m.groupValues[2], env, methods, out)
+            }
+        }
+    }
+
+    private fun invokeJavaMethod(
+        fn: JavaMethodDef,
+        rawArgs: String,
+        callerEnv: Map<String, Any?>,
+        methods: Map<String, JavaMethodDef>,
+        out: MutableList<String>
+    ): Any? {
+        val localEnv = LinkedHashMap<String, Any?>()
+        val args = if (rawArgs.isBlank()) emptyList() else splitTopLevelArgs(rawArgs)
+        fn.params.forEachIndexed { idx, pName ->
+            localEnv[pName] = args.getOrNull(idx)?.let { evalJavaExpr(it, callerEnv, methods, out) }
+        }
+        return try {
+            executeJavaBlock(fn.body, localEnv, methods, out)
+            null
+        } catch (ret: JavaReturnSignal) {
+            ret.value
+        } catch (_: JavaBreakSignal) {
+            null
+        }
+    }
+
+    private fun evalJavaExpr(
+        raw: String,
+        env: Map<String, Any?>,
+        methods: Map<String, JavaMethodDef>,
+        out: MutableList<String>
+    ): Any? {
+        var expr = raw.trim()
+        while (expr.startsWith("(") && matchingCloseIndex(expr, 0) == expr.lastIndex) {
+            expr = expr.substring(1, expr.lastIndex).trim()
+        }
+        if (expr.isEmpty()) return ""
+        if ((expr.startsWith("\"") && expr.endsWith("\"")) || (expr.startsWith("'") && expr.endsWith("'"))) {
+            return expr.substring(1, expr.length - 1)
+                .replace("\\n", "\n")
+                .replace("\\t", "\t")
+        }
+        if (expr == "true") return true
+        if (expr == "false") return false
+        if (expr == "null") return null
+        if (expr.startsWith("new StringBuilder")) {
+            val inner = expr.substringAfter('(').substringBeforeLast(')').trim()
+            return if (inner.isEmpty()) "" else evalJavaExpr(inner, env, methods, out)?.toString() ?: ""
+        }
+        expr.toLongOrNull()?.let { return it }
+        expr.toDoubleOrNull()?.let { return it }
+        if (env.containsKey(expr)) return env[expr]
+
+        if (expr.startsWith("!")) {
+            return !isPyTruthy(evalJavaExpr(expr.drop(1), env, methods, out))
+        }
+
+        splitTopLevelKeyword(expr, "||")?.let { (l, r) ->
+            return isPyTruthy(evalJavaExpr(l, env, methods, out)) || isPyTruthy(evalJavaExpr(r, env, methods, out))
+        }
+        splitTopLevelKeyword(expr, "&&")?.let { (l, r) ->
+            return isPyTruthy(evalJavaExpr(l, env, methods, out)) && isPyTruthy(evalJavaExpr(r, env, methods, out))
+        }
+        for (op in listOf("==", "!=", "<=", ">=", "<", ">")) {
+            splitTopLevelKeyword(expr, op)?.let { (l, r) ->
+                if (l.isNotEmpty() && r.isNotEmpty()) {
+                    val lv = evalJavaExpr(l, env, methods, out)
+                    val rv = evalJavaExpr(r, env, methods, out)
+                    return when (op) {
+                        "==" -> lv == rv || (lv is Number && rv is Number && lv.toDouble() == rv.toDouble())
+                        "!=" -> !(lv == rv || (lv is Number && rv is Number && lv.toDouble() == rv.toDouble()))
+                        "<=" -> pyCompare(lv, rv) <= 0
+                        ">=" -> pyCompare(lv, rv) >= 0
+                        "<" -> pyCompare(lv, rv) < 0
+                        ">" -> pyCompare(lv, rv) > 0
+                        else -> false
+                    }
+                }
+            }
+        }
+        splitTopLevelBinaryOp(expr, charArrayOf('+', '-'))?.let { (l, op, r) ->
+            if (l.isNotBlank()) {
+                val lv = evalJavaExpr(l, env, methods, out)
+                val rv = evalJavaExpr(r, env, methods, out)
+                return if (op == '+') {
+                    if (lv is String || rv is String) "${lv ?: "null"}${rv ?: "null"}"
+                    else pyAdd(lv, rv)
+                } else pySub(lv, rv)
+            }
+        }
+        splitTopLevelSlashOrMul(expr)?.let { (l, op, r) ->
+            val lv = evalJavaExpr(l, env, methods, out)
+            val rv = evalJavaExpr(r, env, methods, out)
+            return when (op) {
+                "*" -> pyMul(lv, rv)
+                "/" -> if (lv is Long && rv is Long && rv != 0L) lv / rv else pyDiv(lv, rv)
+                "%" -> toPyDouble(lv).toLong() % toPyDouble(rv).toLong().coerceAtLeast(1L)
+                else -> lv
+            }
+        }
+        Regex("""^Math\.(max|min|abs|sqrt|pow)\s*\(([\s\S]*)\)$""").find(expr)?.let { m ->
+            val evaluated = splitTopLevelArgs(m.groupValues[2]).map { evalJavaExpr(it, env, methods, out) }
+            val allInts = evaluated.isNotEmpty() && evaluated.all { it is Long || it is Int }
+            val args = evaluated.map { toPyDouble(it) }
+            return when (m.groupValues[1]) {
+                "max" -> {
+                    val v = kotlin.math.max(args.getOrElse(0) { 0.0 }, args.getOrElse(1) { 0.0 })
+                    if (allInts) v.toLong() else v
+                }
+                "min" -> {
+                    val v = kotlin.math.min(args.getOrElse(0) { 0.0 }, args.getOrElse(1) { 0.0 })
+                    if (allInts) v.toLong() else v
+                }
+                "abs" -> {
+                    val v = kotlin.math.abs(args.getOrElse(0) { 0.0 })
+                    if (allInts) v.toLong() else v
+                }
+                "sqrt" -> kotlin.math.sqrt(args.getOrElse(0) { 0.0 })
+                "pow" -> Math.pow(args.getOrElse(0) { 0.0 }, args.getOrElse(1) { 1.0 })
+                else -> 0.0
+            }
+        }
+        Regex("""^([A-Za-z_][A-Za-z0-9_]*)\.(length|toUpperCase|toLowerCase|toString)\s*\(\s*\)$""").find(expr)?.let { m ->
+            val v = env[m.groupValues[1]]?.toString().orEmpty()
+            return when (m.groupValues[2]) {
+                "length" -> v.length.toLong()
+                "toUpperCase" -> v.uppercase()
+                "toLowerCase" -> v.lowercase()
+                "toString" -> v
+                else -> v
+            }
+        }
+        Regex("""^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$""").find(expr)?.let { m ->
+            val fn = methods[m.groupValues[1]]
+            if (fn != null) {
+                return invokeJavaMethod(fn, m.groupValues[2], env, methods, out)
+            }
+        }
+        return expr
     }
 
     private fun extractBraceBlock(text: String, openBraceIdx: Int): String {

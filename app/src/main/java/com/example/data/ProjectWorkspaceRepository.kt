@@ -191,9 +191,14 @@ class ProjectWorkspaceRepository(private val context: Context) {
     suspend fun createProject(
         name: String,
         type: ProjectType,
-        packageId: String = "com.tkofficial.app"
+        packageId: String = ""
     ): ProjectMetadata = withContext(Dispatchers.IO) {
         val cleanName = name.trim().ifEmpty { "Untitled Project" }
+        val resolvedPkg = packageId.trim().takeIf { it.isNotBlank() } ?: run {
+            val slug = cleanName.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" }
+                .let { if (it.first().isDigit()) "app$it" else it }
+            "com.tkofficial.$slug"
+        }
         val id = UUID.randomUUID().toString().take(8)
         val safeFolder = cleanName.replace(Regex("[^A-Za-z0-9._-]"), "_") + "_$id"
         val dir = File(projectsDir, safeFolder).apply { mkdirs() }
@@ -205,11 +210,11 @@ class ProjectWorkspaceRepository(private val context: Context) {
                 "index.html"
             }
             ProjectType.WEB_TO_APK -> {
-                writeWebToApkStarter(dir, cleanName, packageId)
+                writeWebToApkStarter(dir, cleanName, resolvedPkg)
                 "www/index.html"
             }
             ProjectType.ANDROID_KOTLIN -> {
-                writeKotlinStarter(dir, cleanName, packageId)
+                writeKotlinStarter(dir, cleanName, resolvedPkg)
                 "app/src/main/java/MainActivity.kt"
             }
             ProjectType.NEXT_JS -> {
@@ -217,7 +222,7 @@ class ProjectWorkspaceRepository(private val context: Context) {
                 "src/app/page.tsx"
             }
             ProjectType.JAVA_ANDROID -> {
-                writeJavaAndroidStarter(dir, cleanName, packageId)
+                writeJavaAndroidStarter(dir, cleanName, resolvedPkg)
                 "app/src/main/java/MainActivity.java"
             }
             ProjectType.PYTHON -> {
@@ -241,7 +246,7 @@ class ProjectWorkspaceRepository(private val context: Context) {
             sizeBytes = stats.first,
             fileCount = stats.second,
             entryFile = entryFile,
-            packageId = packageId
+            packageId = resolvedPkg
         )
         val all = readIndexList().toMutableList().apply { add(0, meta) }
         saveIndexList(all)
@@ -771,10 +776,15 @@ class ProjectWorkspaceRepository(private val context: Context) {
 
     private fun unwrapSingleRootDirectory(targetDir: File) {
         File(targetDir, "__MACOSX").takeIf { it.exists() }?.deleteRecursively()
-        repeat(2) {
+        val rootMarkers = setOf(
+            "settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle",
+            "package.json", "app.config.json", "index.html", "AndroidManifest.xml"
+        )
+        repeat(5) {
             val entries = targetDir.listFiles()
                 ?.filter { it.name != "__MACOSX" && !it.name.equals(".DS_Store", true) }
                 .orEmpty()
+            if (entries.any { it.isFile && it.name in rootMarkers }) return
             if (entries.size != 1 || !entries[0].isDirectory) return
             val wrapper = entries[0]
             val renamedWrapper = File(targetDir, "__tk_unwrap_${System.nanoTime()}")
@@ -1039,6 +1049,7 @@ class ProjectWorkspaceRepository(private val context: Context) {
             import androidx.activity.compose.setContent
             import androidx.compose.foundation.layout.Arrangement
             import androidx.compose.foundation.layout.Column
+            import androidx.compose.foundation.layout.Row
             import androidx.compose.foundation.layout.fillMaxSize
             import androidx.compose.foundation.layout.fillMaxWidth
             import androidx.compose.foundation.layout.padding
@@ -1055,6 +1066,7 @@ class ProjectWorkspaceRepository(private val context: Context) {
             import androidx.compose.runtime.mutableStateOf
             import androidx.compose.runtime.remember
             import androidx.compose.runtime.setValue
+            import androidx.compose.ui.Alignment
             import androidx.compose.ui.Modifier
             import androidx.compose.ui.platform.LocalContext
             import androidx.compose.ui.unit.dp
@@ -1094,10 +1106,17 @@ class ProjectWorkspaceRepository(private val context: Context) {
                             label = { Text("Quick Note") },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Switch(
-                            checked = liveNotifications,
-                            onCheckedChange = { liveNotifications = it }
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Live Notifications")
+                            Switch(
+                                checked = liveNotifications,
+                                onCheckedChange = { liveNotifications = it }
+                            )
+                        }
                         Button(
                             onClick = {
                                 tapCount++

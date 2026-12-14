@@ -96,8 +96,7 @@ object NativeCompatibilityAnalyzer {
             }
         }
 
-        val externalImportPrefixes = listOf(
-            "import androidx.compose.",
+        val nonUiExternalPrefixes = listOf(
             "import androidx.room.",
             "import androidx.navigation.",
             "import androidx.lifecycle.",
@@ -105,15 +104,20 @@ object NativeCompatibilityAnalyzer {
             "import dagger.hilt.",
             "import retrofit2.",
             "import okhttp3.",
-            "import com.google.firebase."
+            "import com.google.firebase.",
+            "import io.ktor.",
+            "import kotlinx.serialization."
         )
+        val externalImportPrefixes = listOf("import androidx.compose.") + nonUiExternalPrefixes
         val detectedExternalImports = linkedSetOf<String>()
+        var hasBackendOrThirdPartyImport = false
         var firstExternalImportLoc: Pair<String, Int>? = null
-        codeFiles.forEach { cf ->
+        val userCodeFiles = codeFiles.filter { cf ->
             val rel = cf.relativeTo(projectDir).path.replace(File.separatorChar, '/')
-            if (rel.startsWith("runtime-templates/", ignoreCase = true) || rel.contains("/src/test/", ignoreCase = true)) {
-                return@forEach
-            }
+            !rel.startsWith("runtime-templates/", ignoreCase = true) && !rel.contains("/src/test/", ignoreCase = true)
+        }
+        userCodeFiles.forEach { cf ->
+            val rel = cf.relativeTo(projectDir).path.replace(File.separatorChar, '/')
             val lines = runCatching { cf.readLines() }.getOrDefault(emptyList())
             lines.forEachIndexed { idx, line ->
                 val trimmed = line.trimStart()
@@ -121,22 +125,43 @@ object NativeCompatibilityAnalyzer {
                 if (matchedPrefix != null) {
                     val pkg = matchedPrefix.removePrefix("import ").trimEnd('.')
                     detectedExternalImports.add(pkg)
+                    if (nonUiExternalPrefixes.any { trimmed.startsWith(it) }) {
+                        hasBackendOrThirdPartyImport = true
+                    }
                     if (firstExternalImportLoc == null) {
                         firstExternalImportLoc = rel to (idx + 1)
                     }
                 }
             }
         }
+        val isLightweightStudioUiAstWorkspace = gradleFiles.isEmpty() &&
+            versionCatalogs.isEmpty() &&
+            nativeSoFiles.isEmpty() &&
+            jarAarFiles.isEmpty() &&
+            !hasBackendOrThirdPartyImport &&
+            userCodeFiles.size <= 16
+
         if (detectedExternalImports.isNotEmpty()) {
             val loc = firstExternalImportLoc
-            issues.add(
-                NativeCompatIssue(
-                    severity = "BLOCKING",
-                    file = loc?.first ?: project.entryFile,
-                    line = loc?.second,
-                    message = "Uses Jetpack/third-party libraries (${detectedExternalImports.take(4).joinToString(", ")}) requiring upstream Gradle/CI for real bytecode APK compilation (on-device UI Preview covers layout preview only)."
+            if (isLightweightStudioUiAstWorkspace) {
+                issues.add(
+                    NativeCompatIssue(
+                        severity = "INFO",
+                        file = loc?.first ?: project.entryFile,
+                        line = loc?.second,
+                        message = "UI-AST Kotlin Compose workspace ready offline via NativeApp DEX; add Gradle + CI files in TK Git when exporting to GitHub Actions."
+                    )
                 )
-            )
+            } else {
+                issues.add(
+                    NativeCompatIssue(
+                        severity = "BLOCKING",
+                        file = loc?.first ?: project.entryFile,
+                        line = loc?.second,
+                        message = "Uses Jetpack/third-party libraries (${detectedExternalImports.take(4).joinToString(", ")}) requiring upstream Gradle/CI for real bytecode APK compilation (on-device UI Preview covers layout preview only)."
+                    )
+                )
+            }
         }
 
         if (nativeSoFiles.isNotEmpty()) {

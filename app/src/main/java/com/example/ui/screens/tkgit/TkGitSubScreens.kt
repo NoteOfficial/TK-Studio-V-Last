@@ -121,6 +121,25 @@ fun TkGitProjectsAndAnalysisSection(
                         )
                     }
                 }
+                val activeSelProj = projects.firstOrNull { it.id == a.projectId }
+                if (activeSelProj != null && tkGitState.missingBuildFiles.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "${tr("Missing build/CI files:")} ${tkGitState.missingBuildFiles.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.warning
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    StudioPrimaryButton(
+                        text = "Add Gradle & CI Build Files",
+                        icon = Icons.Rounded.Build,
+                        onClick = { controller.scaffoldGradleAndCiFiles(activeSelProj) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else if (activeSelProj != null) {
+                    Spacer(Modifier.height(6.dp))
+                    StatusPill(text = tr("Build Files Ready"), color = p.success)
+                }
             }
         }
     }

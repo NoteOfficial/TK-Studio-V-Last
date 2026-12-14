@@ -362,7 +362,7 @@ fun LiveCodingScreen(
                     )
                     DropdownMenu(expanded = showFileDropdown, onDismissRequest = { showFileDropdown = false }) {
                         DropdownMenuItem(
-                            text = { Text(tr("+ New Project File...")) },
+                            text = { Text(tr("New Project File...")) },
                             onClick = {
                                 showFileDropdown = false
                                 showNewFileDialog = true
@@ -380,7 +380,7 @@ fun LiveCodingScreen(
                     }
                 }
                 SoftChip(
-                    label = "+ File",
+                    label = "New File",
                     selected = false,
                     icon = Icons.Rounded.Add,
                     onClick = { showNewFileDialog = true },
@@ -1733,6 +1733,15 @@ private fun PreviewPane(
                 }
             )
         }
+        Spacer(Modifier.height(6.dp))
+        StudioSecondaryButton(
+            text = "Build Installable APK / AAB",
+            icon = Icons.Rounded.Build,
+            onClick = onNavigateBuildCenter,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("live_web_build_apk_button")
+        )
 
         if (showQuickEditSheet) {
             val activeSrc = activeTab?.content ?: entryContent
@@ -2059,7 +2068,7 @@ private fun NativeUiAstWidgetPreview(
                         )
                     }
                 }
-                if (canEdit && (editMode || node.rawLiteral.isNotBlank())) {
+                if (canEdit && editMode) {
                     IconButton(
                         onClick = { onEditNode(node) },
                         modifier = Modifier

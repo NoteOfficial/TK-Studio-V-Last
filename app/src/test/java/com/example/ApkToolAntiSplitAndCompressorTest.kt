@@ -1,0 +1,594 @@
+package com.example
+
+import android.app.Application
+import android.net.Uri
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.Aapt2ResourceEngine
+import com.example.data.ApkSignerEngine
+import com.example.data.ApkToolAdvancedBridge
+import com.example.data.ApkToolRepository
+import com.example.data.DexToolkitEngine
+import com.example.data.LocalizationEngine
+import com.example.data.StudioLanguage
+import com.example.data.TestQaEngine
+import com.example.data.ZipAlignEngine
+import com.example.data.apktool.java.AntiSplitMergeEngine
+import com.example.data.apktool.java.ApkSizeCompressorEngine
+import com.example.data.apktool.java.ApkToolDiagnosticException
+import com.example.data.apktool.java.BinaryXmlSplitCleaner
+import com.example.data.db.StudioDatabase
+import com.example.model.ApkToolDiagnostic
+import com.example.model.ApkToolSubSection
+import com.example.model.AppSettingsState
+import com.example.model.InstalledAppEntry
+import com.example.viewmodel.StudioViewModel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import kotlin.io.path.createTempDirectory
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ApkToolAntiSplitAndCompressorTest {
+
+    private fun buildSplitManifestXml(
+        pkg: String = "com.tkofficial.splitsample",
+        includeSplitAttrs: Boolean = true
+    ): String {
+        val splitAttrs = if (includeSplitAttrs) {
+            """
+            android:isSplitRequired="true"
+            android:requiredSplitTypes="abi,density"
+            android:splitTypes="base"
+            android:split="config.arm64_v8a"
+            """.trimIndent()
+        } else ""
+        val splitMeta = if (includeSplitAttrs) {
+            """
+            <meta-data android:name="com.android.vending.splits.required" android:value="true" />
+            <meta-data android:name="com.android.dynamic.apk.fused.modules" android:value="base" />
+            <meta-data android:name="com.android.vending.derived.apk.id" android:value="42" />
+            """.trimIndent()
+        } else ""
+        return """
+            <?xml version="1.0" encoding="utf-8"?>
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                package="$pkg"
+                android:versionCode="12"
+                android:versionName="2.4.0"
+                $splitAttrs>
+                <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+                <uses-permission android:name="android.permission.INTERNET" />
+                <application android:label="SplitSample">
+                    <activity android:name=".MainActivity" android:exported="true" />
+                    $splitMeta
+                    <meta-data android:name="com.tkofficial.keep" android:value="ok" />
+                </application>
+            </manifest>
+        """.trimIndent().trimStart()
+    }
+
+    private fun createApkFile(
+        target: File,
+        manifestBytes: ByteArray,
+        dexPayload: ByteArray? = null,
+        arscBytes: ByteArray? = null,
+        extraEntries: Map<String, Pair<ByteArray, Boolean>> = emptyMap()
+    ): File {
+        target.parentFile?.mkdirs()
+        ZipOutputStream(FileOutputStream(target)).use { zos ->
+            zos.putNextEntry(ZipEntry("AndroidManifest.xml"))
+            zos.write(manifestBytes)
+            zos.closeEntry()
+
+            if (dexPayload != null) {
+                zos.putNextEntry(ZipEntry("classes.dex"))
+                zos.write(dexPayload)
+                zos.closeEntry()
+            }
+            if (arscBytes != null) {
+                val entry = ZipEntry("resources.arsc").apply {
+                    method = ZipEntry.STORED
+                    size = arscBytes.size.toLong()
+                    compressedSize = arscBytes.size.toLong()
+                    crc = CRC32().apply { update(arscBytes) }.value
+                }
+                zos.putNextEntry(entry)
+                zos.write(arscBytes)
+                zos.closeEntry()
+            }
+            extraEntries.forEach { (name, pair) ->
+                val (bytes, stored) = pair
+                val entry = if (stored) {
+                    ZipEntry(name).apply {
+                        method = ZipEntry.STORED
+                        size = bytes.size.toLong()
+                        compressedSize = bytes.size.toLong()
+                        crc = CRC32().apply { update(bytes) }.value
+                    }
+                } else {
+                    ZipEntry(name).apply { method = ZipEntry.DEFLATED }
+                }
+                zos.putNextEntry(entry)
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+        return target
+    }
+
+    private fun buildAlignBridge(): ApkToolDiagnosticException.ApkAlignBridge =
+        ApkToolDiagnosticException.ApkAlignBridge { input, output ->
+            ZipAlignEngine.alignZipOrApk(input, output).getOrThrow()
+        }
+
+    private fun buildSignerBridge(keysDir: File): ApkToolDiagnosticException.ApkSignerBridge =
+        ApkToolDiagnosticException.ApkSignerBridge { input, output ->
+            val (kp, _) = ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(keysDir)
+            ApkSignerEngine.signApk(input, output, kp.private, kp.public, null, alignFirst = false)
+                .getOrThrow().outputFile
+        }
+
+    @Test
+    fun binaryXmlSplitCleanerStripsSplitAttributesAndMetadata() {
+        val rawAxml = Aapt2ResourceEngine.compileXmlToBinaryAxml(buildSplitManifestXml(includeSplitAttrs = true))
+        val beforeDecoded = Aapt2ResourceEngine.decodeBinaryManifest(rawAxml)
+        assertNotNull(beforeDecoded)
+        assertTrue(beforeDecoded!!.reconstructedXml.contains("isSplitRequired"))
+        assertTrue(beforeDecoded.reconstructedXml.contains("com.android.vending.splits.required"))
+
+        val cleaned = BinaryXmlSplitCleaner.cleanManifest(rawAxml)
+        val totalCleaned = cleaned.removedAttributes + cleaned.strippedMetaTags
+        assertTrue("Expected split attributes/tags removed, count=$totalCleaned", totalCleaned >= 3)
+
+        val afterDecoded = Aapt2ResourceEngine.decodeBinaryManifest(cleaned.cleanedBytes)
+        assertNotNull("Cleaned binary AXML must still decode cleanly", afterDecoded)
+        assertEquals("com.tkofficial.splitsample", afterDecoded!!.packageName)
+        assertTrue("Non-split permissions must remain intact", afterDecoded.permissions.contains("android.permission.INTERNET"))
+        assertFalse("isSplitRequired must be removed", afterDecoded.reconstructedXml.contains("isSplitRequired"))
+        assertFalse("requiredSplitTypes must be removed", afterDecoded.reconstructedXml.contains("requiredSplitTypes"))
+        assertFalse("split attribute must be removed", afterDecoded.reconstructedXml.contains("split=\"config.arm64_v8a\""))
+        assertFalse("vending.splits metadata must be removed", afterDecoded.reconstructedXml.contains("com.android.vending.splits.required"))
+        assertFalse("fused.modules metadata must be removed", afterDecoded.reconstructedXml.contains("com.android.dynamic.apk.fused.modules"))
+        assertTrue("App meta-data must remain intact", afterDecoded.reconstructedXml.contains("com.tkofficial.keep"))
+    }
+
+    @Test
+    fun antiSplitMergeEngineMergesApksXapkApkmWithSignOnAndOff() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val tempDir = createTempDirectory("tk_antisplit_test").toFile()
+        try {
+            val workDir = File(tempDir, "work").apply { mkdirs() }
+            val keysDir = File(tempDir, "keys").apply { mkdirs() }
+            val pkg = "com.tkofficial.splitsample"
+            val baseManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(buildSplitManifestXml(pkg, includeSplitAttrs = true))
+            val splitManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(
+                """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                    package="$pkg"
+                    android:split="config.arm64_v8a">
+                </manifest>
+                """.trimIndent().trimStart()
+            )
+            val baseDex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/splitsample/MainActivity;")
+            val featureDex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/splitsample/FeatureProEntry;")
+            val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc(pkg, "SplitSample")
+            val soBytes = byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 2, 1, 1, 0)
+
+            val baseApk = createApkFile(
+                File(tempDir, "base.apk"),
+                baseManifest,
+                baseDex,
+                arsc,
+                mapOf("assets/base.txt" to ("hello-base".toByteArray() to false))
+            )
+            val armSplit = createApkFile(
+                File(tempDir, "config.arm64_v8a.apk"),
+                splitManifest,
+                null,
+                null,
+                mapOf(
+                    "lib/arm64-v8a/libnative.so" to (soBytes to true),
+                    "res/raw/abi_flag.txt" to ("arm64".toByteArray() to false)
+                )
+            )
+            val featureSplit = createApkFile(
+                File(tempDir, "feature_pro.apk"),
+                splitManifest,
+                featureDex,
+                null,
+                mapOf("assets/feature.json" to ("{\"pro\":true}".toByteArray() to false))
+            )
+
+            // 1. Test .apks bundle with Sign ON
+            val apksBundle = File(tempDir, "sample.apks")
+            ZipOutputStream(FileOutputStream(apksBundle)).use { zos ->
+                listOf(baseApk, armSplit, featureSplit).forEach { f ->
+                    zos.putNextEntry(ZipEntry(f.name))
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            val signedOut = File(tempDir, "out_signed.apk")
+            val signedRes = AntiSplitMergeEngine.mergeBundleArchive(
+                apksBundle, workDir, signedOut, true,
+                buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+            assertTrue(signedOut.isFile)
+            assertTrue(signedRes.isSigned)
+            assertTrue(signedRes.isZipAligned)
+            assertEquals(2, signedRes.mergedSplitCount)
+            assertEquals(2, signedRes.dexCount)
+            assertTrue(signedRes.cleanedManifestAttrs > 0)
+            assertTrue(signedRes.mergedAbis.contains("arm64-v8a"))
+
+            val repo = ApkToolRepository(ctx)
+            val inspectedSigned = runBlocking { repo.inspectApk(signedOut) }.getOrThrow()
+            assertTrue(inspectedSigned.isValidApk)
+            assertTrue(inspectedSigned.isVerifiedSignature)
+            assertTrue(inspectedSigned.isZipAligned)
+            assertEquals(2, inspectedSigned.dexCount)
+            assertEquals(pkg, inspectedSigned.packageName)
+
+            ZipFile(signedOut).use { zf ->
+                assertNotNull(zf.getEntry("classes.dex"))
+                assertNotNull(zf.getEntry("classes2.dex"))
+                assertNotNull(zf.getEntry("assets/feature.json"))
+                assertNotNull(zf.getEntry("res/raw/abi_flag.txt"))
+                assertEquals(ZipEntry.STORED, zf.getEntry("resources.arsc").method)
+                assertEquals(ZipEntry.STORED, zf.getEntry("lib/arm64-v8a/libnative.so").method)
+            }
+
+            // 2. Test .xapk with manifest.json and Sign OFF
+            val xapkBundle = File(tempDir, "sample.xapk")
+            ZipOutputStream(FileOutputStream(xapkBundle)).use { zos ->
+                val manifestJson = """
+                    {
+                      "xapk_version": 2,
+                      "package_name": "$pkg",
+                      "name": "SplitSample XAPK",
+                      "split_apks": [
+                        {"file": "base.apk", "id": "base"},
+                        {"file": "config.arm64_v8a.apk", "id": "config.arm64_v8a"},
+                        {"file": "feature_pro.apk", "id": "feature_pro"}
+                      ]
+                    }
+                """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+                zos.putNextEntry(ZipEntry("manifest.json"))
+                zos.write(manifestJson)
+                zos.closeEntry()
+                listOf(baseApk, armSplit, featureSplit).forEach { f ->
+                    zos.putNextEntry(ZipEntry("apks/${f.name}"))
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            val unsignedOut = File(tempDir, "out_unsigned.apk")
+            val unsignedRes = AntiSplitMergeEngine.mergeBundleArchive(
+                xapkBundle, workDir, unsignedOut, false,
+                buildAlignBridge(), null, null
+            )
+            assertFalse("Unsigned mode must NOT sign APK", unsignedRes.isSigned)
+            assertTrue(unsignedRes.isZipAligned)
+            assertEquals(2, unsignedRes.dexCount)
+            ZipFile(unsignedOut).use { zf ->
+                val hasSigFiles = zf.entries().toList().any {
+                    val u = it.name.uppercase()
+                    u.startsWith("META-INF/") && (u.endsWith(".SF") || u.endsWith(".RSA") || u.endsWith(".EC"))
+                }
+                assertFalse("Unsigned APK must contain zero META-INF signature files", hasSigFiles)
+            }
+
+            // 3. Test .apkm with info.json and Sign ON
+            val apkmBundle = File(tempDir, "sample.apkm")
+            ZipOutputStream(FileOutputStream(apkmBundle)).use { zos ->
+                val infoJson = """{"pname":"$pkg","app_name":"SplitSample APKM"}""".toByteArray()
+                zos.putNextEntry(ZipEntry("info.json"))
+                zos.write(infoJson)
+                zos.closeEntry()
+                listOf(baseApk, armSplit, featureSplit).forEach { f ->
+                    zos.putNextEntry(ZipEntry(f.name))
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            val apkmOut = File(tempDir, "out_apkm.apk")
+            val apkmRes = AntiSplitMergeEngine.mergeBundleArchive(
+                apkmBundle, workDir, apkmOut, true,
+                buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+            assertTrue(apkmRes.isSigned)
+            assertEquals("SplitSample APKM", apkmRes.appLabel)
+            assertEquals(2, apkmRes.mergedSplitCount)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun antiSplitMergeEngineAndBridgeProduceStructuredDiagnosticsOnErrors() {
+        val tempDir = createTempDirectory("tk_diag_test").toFile()
+        try {
+            val workDir = File(tempDir, "work").apply { mkdirs() }
+            // Case A: Split bundle missing base.apk
+            val noBaseBundle = File(tempDir, "missing_base.apks")
+            val splitManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(
+                buildSplitManifestXml("com.tkofficial.nobase", includeSplitAttrs = true)
+            )
+            val splitOnly = createApkFile(File(tempDir, "config.xxhdpi.apk"), splitManifest)
+            ZipOutputStream(FileOutputStream(noBaseBundle)).use { zos ->
+                zos.putNextEntry(ZipEntry(splitOnly.name))
+                splitOnly.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+
+            var caughtMissingBase: ApkToolDiagnosticException? = null
+            try {
+                AntiSplitMergeEngine.mergeBundleArchive(
+                    noBaseBundle, workDir, File(tempDir, "fail1.apk"),
+                    false, buildAlignBridge(), null, null
+                )
+            } catch (ex: ApkToolDiagnosticException) {
+                caughtMissingBase = ex
+            }
+            assertNotNull("Missing base.apk must throw structured ApkToolDiagnosticException", caughtMissingBase)
+            val diag1: ApkToolDiagnostic = ApkToolAdvancedBridge.mapExceptionToDiagnostic(
+                caughtMissingBase!!, "Bundle Merge", noBaseBundle.name
+            )
+            assertTrue(diag1.isError)
+            assertEquals("Base APK Verification", diag1.failedStep)
+            assertTrue(diag1.missingOrInvalidItem.contains("base.apk"))
+            assertTrue(diag1.whatWentWrong.isNotBlank())
+            assertTrue(diag1.whyItHappened.isNotBlank())
+            assertTrue(diag1.suggestedFix.isNotBlank())
+
+            // Case B: Corrupt ZIP archive
+            val corruptBundle = File(tempDir, "corrupt.xapk").apply {
+                writeText("not-a-valid-zip-header-corrupted-bytes")
+            }
+            var caughtCorrupt: ApkToolDiagnosticException? = null
+            try {
+                AntiSplitMergeEngine.mergeBundleArchive(
+                    corruptBundle, workDir, File(tempDir, "fail2.apk"),
+                    false, buildAlignBridge(), null, null
+                )
+            } catch (ex: ApkToolDiagnosticException) {
+                caughtCorrupt = ex
+            }
+            assertNotNull(caughtCorrupt)
+            val diag2 = ApkToolAdvancedBridge.mapExceptionToDiagnostic(caughtCorrupt!!, "Bundle Merge", corruptBundle.name)
+            assertTrue(diag2.isError)
+            assertTrue(diag2.suggestedFix.isNotBlank())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun apkSizeCompressorEngineCompressesSafelyStripsJunkAndVerifiesIntegrity() {
+        val tempDir = createTempDirectory("tk_compressor_test").toFile()
+        try {
+            val keysDir = File(tempDir, "keys").apply { mkdirs() }
+            val manifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(buildSplitManifestXml(includeSplitAttrs = false))
+            val dex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/splitsample/MainActivity;")
+            val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc("com.tkofficial.splitsample", "CompressTest")
+            val soBytes = byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 2, 1, 1, 0)
+            val repetitiveJson = ("{\"key\":\"compress_me_please\",\"value\":123456}\n").repeat(250).toByteArray()
+
+            // Store big repetitive JSON as STORED + include junk entries so compressor achieves dramatic savings
+            val bloatedApk = createApkFile(
+                File(tempDir, "bloated.apk"),
+                manifest,
+                dex,
+                arsc,
+                mapOf(
+                    "assets/big_data.json" to (repetitiveJson to true),
+                    "lib/arm64-v8a/libfoo.so" to (soBytes to true),
+                    "__MACOSX/._junk" to ("appledouble".toByteArray() to false),
+                    ".DS_Store" to ("finder".toByteArray() to false),
+                    "META-INF/proguard/rules.pro" to ("-keep class *".toByteArray() to false),
+                    "META-INF/OLD.SF" to ("stale-sig".toByteArray() to false)
+                )
+            )
+
+            // Signed compressed output
+            val compressedSigned = File(tempDir, "compressed_signed.apk")
+            val resSigned = ApkSizeCompressorEngine.compressApk(
+                bloatedApk,
+                compressedSigned,
+                true,
+                true,
+                buildAlignBridge(),
+                buildSignerBridge(keysDir),
+                null
+            )
+            assertTrue(resSigned.isIntegrityVerified)
+            assertTrue(resSigned.isZipAligned)
+            assertTrue(resSigned.isSigned)
+            assertTrue("Expected positive byte savings, got ${resSigned.savedBytes}", resSigned.savedBytes > 0)
+            assertTrue("Expected savedPercent > 10%, got ${resSigned.savedPercent}", resSigned.savedPercent > 10.0)
+            assertTrue("Expected >= 4 stripped junk/old signature entries", resSigned.entriesStripped >= 4)
+
+            ZipFile(compressedSigned).use { zf ->
+                assertEquals(ZipEntry.STORED, zf.getEntry("resources.arsc").method)
+                assertEquals(ZipEntry.STORED, zf.getEntry("lib/arm64-v8a/libfoo.so").method)
+                assertEquals(ZipEntry.DEFLATED, zf.getEntry("assets/big_data.json").method)
+                assertNull(zf.getEntry("__MACOSX/._junk"))
+                assertNull(zf.getEntry(".DS_Store"))
+                assertNull(zf.getEntry("META-INF/proguard/rules.pro"))
+                assertNull(zf.getEntry("META-INF/OLD.SF"))
+                assertNotNull(Aapt2ResourceEngine.decodeBinaryManifest(zf.getInputStream(zf.getEntry("AndroidManifest.xml")).readBytes()))
+            }
+
+            // Unsigned compressed output
+            val compressedUnsigned = File(tempDir, "compressed_unsigned.apk")
+            val resUnsigned = ApkSizeCompressorEngine.compressApk(
+                bloatedApk,
+                compressedUnsigned,
+                false,
+                true,
+                buildAlignBridge(),
+                null,
+                null
+            )
+            assertTrue(resUnsigned.isIntegrityVerified)
+            assertTrue(resUnsigned.isZipAligned)
+            assertFalse(resUnsigned.isSigned)
+            ZipFile(compressedUnsigned).use { zf ->
+                val hasSigs = zf.entries().toList().any {
+                    it.name.uppercase().let { u -> u.endsWith(".SF") || u.endsWith(".RSA") || u.endsWith(".EC") }
+                }
+                assertFalse("Unsigned compressed APK must have no signatures", hasSigs)
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun viewModelAntiSplitShareOpenWithInstalledAppsAndQaChecksPass() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(app)
+        val tempDir = createTempDirectory("tk_vm_antisplit").toFile()
+        try {
+            val pkg = "com.tkofficial.vminterop"
+            val baseManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(buildSplitManifestXml(pkg, includeSplitAttrs = true))
+            val splitManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(buildSplitManifestXml(pkg, includeSplitAttrs = true))
+            val baseDex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/vminterop/MainActivity;")
+            val featDex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/vminterop/Extra;")
+            val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc(pkg, "VmInterop")
+
+            val baseApk = createApkFile(File(tempDir, "base.apk"), baseManifest, baseDex, arsc)
+            val splitApk = createApkFile(
+                File(tempDir, "split_extra.apk"),
+                splitManifest,
+                featDex,
+                null,
+                mapOf("assets/payload.json" to (("{\"ok\":true}\n".repeat(120)).toByteArray() to true))
+            )
+
+            // 1. Test Share / Open-With bundle URI flow
+            val bundle = File(tempDir, "incoming_app.apks")
+            ZipOutputStream(FileOutputStream(bundle)).use { zos ->
+                listOf(baseApk, splitApk).forEach { f ->
+                    zos.putNextEntry(ZipEntry(f.name))
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            vm.handleIncomingExternalArchiveUri(Uri.fromFile(bundle), "incoming_app.apks")
+            val mergeDeadline = System.currentTimeMillis() + 15_000L
+            while ((vm.uiState.value.isInspectingApk || vm.uiState.value.antiSplitReport == null) &&
+                System.currentTimeMillis() < mergeDeadline
+            ) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(30)
+            }
+            assertEquals(ApkToolSubSection.ANTISPLIT, vm.uiState.value.apkToolSection)
+            val mergeReport = vm.uiState.value.antiSplitReport
+            assertNotNull("Open-With .apks URI should complete AntiSplit merge: logs=${vm.uiState.value.apkExecutionLogs}", mergeReport)
+            assertEquals(pkg, mergeReport!!.packageName)
+            assertEquals(2, mergeReport.dexCount)
+            assertTrue(vm.uiState.value.apkExecutionLogs.isNotEmpty())
+
+            // 2. Test standalone APK Compressor on the merged output
+            vm.setApkStripJunkEnabled(true)
+            vm.compressApkFile(File(mergeReport.outputFilePath), null, "")
+            val compDeadline = System.currentTimeMillis() + 15_000L
+            while ((vm.uiState.value.isInspectingApk || vm.uiState.value.apkCompressReport == null) &&
+                System.currentTimeMillis() < compDeadline
+            ) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(30)
+            }
+            val compReport = vm.uiState.value.apkCompressReport
+            assertNotNull("Compressor should output report", compReport)
+            assertTrue(compReport!!.integrityVerified)
+            assertTrue(compReport.zipAligned)
+            assertTrue("Already-L9 APK must not grow (${compReport.savedBytes})", compReport.savedBytes >= 0)
+
+            // 3. Test Installed App Split Merge flow
+            val installedEntry = InstalledAppEntry(
+                packageName = pkg,
+                appName = "VmInterop",
+                versionName = "1.0",
+                versionCode = 1L,
+                baseApkPath = baseApk.absolutePath,
+                splitApkPaths = listOf(splitApk.absolutePath),
+                totalSizeBytes = baseApk.length() + splitApk.length(),
+                isSplitApp = true,
+                isSystemApp = false
+            )
+            vm.setApkSignOutputEnabled(false)
+            vm.mergeInstalledAppSplits(installedEntry, null, "")
+            val appMergeDeadline = System.currentTimeMillis() + 15_000L
+            while ((vm.uiState.value.isInspectingApk || vm.uiState.value.antiSplitReport?.signed != false) &&
+                System.currentTimeMillis() < appMergeDeadline
+            ) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(30)
+            }
+            val unsignedMerge = vm.uiState.value.antiSplitReport
+            assertNotNull(unsignedMerge)
+            assertFalse(unsignedMerge!!.signed)
+
+            // 4. Test Installed Apps Loader (Play-compliant query)
+            vm.loadInstalledAppsForSplitMerge(splitOnly = false, includeSystem = true)
+            val loadDeadline = System.currentTimeMillis() + 10_000L
+            while (vm.uiState.value.isLoadingInstalledApps && System.currentTimeMillis() < loadDeadline) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(25)
+            }
+            assertFalse(vm.uiState.value.isLoadingInstalledApps)
+
+            // 5. Verify QA Suite ("Accessibility & Policy" + "Localization") & all 5 languages
+            val qa = runBlocking {
+                val db = StudioDatabase.getInstance(app)
+                TestQaEngine(app).runFullSuite(
+                    projects = emptyList(),
+                    settings = AppSettingsState(),
+                    db = db,
+                    buildHistory = emptyList(),
+                    signingKeys = emptyList(),
+                    selectedProjectId = null
+                )
+            }
+            assertTrue("Accessibility & Policy check must stay compliant: $qa", qa.first { it.suite == "Accessibility & Policy" }.passed)
+            assertTrue("Localization audit must pass 100%: $qa", qa.first { it.suite == "Localization" }.passed)
+
+            val newKeys = listOf(
+                "AntiSplit M Split APK Merger",
+                "Maximum Safe APK Size Compressor",
+                "Diagnostic Error Indicator",
+                "Live Execution Console",
+                "Sign Output APK (v1 + v2)"
+            )
+            StudioLanguage.entries.filter { it != StudioLanguage.ENGLISH }.forEach { lang ->
+                newKeys.forEach { key ->
+                    val translated = LocalizationEngine.translateUi(key, lang.code)
+                    assertTrue("Missing translation for '$key' in ${lang.code}", translated.isNotBlank() && translated != key)
+                }
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+}

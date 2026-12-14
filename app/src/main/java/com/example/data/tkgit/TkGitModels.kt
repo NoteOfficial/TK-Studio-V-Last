@@ -289,5 +289,7 @@ data class TkGitUiState(
     val activeRepairDiff: TkGitRepairProposal? = null,
     val buildOutputs: List<String> = emptyList(),
     val testMatrixResults: List<TkGitTestMatrixEntry> = emptyList(),
-    val pendingUntrustedWarningProjectId: String? = null
+    val pendingUntrustedWarningProjectId: String? = null,
+    val diagnosticsReport: com.example.data.BuildDiagnosticsReport? = null,
+    val missingBuildFiles: List<String> = emptyList()
 )

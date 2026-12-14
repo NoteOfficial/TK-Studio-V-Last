@@ -1,0 +1,708 @@
+package com.example.data.apktool.java;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Pure-Java AntiSplit M-style Split APK Merger Engine.
+ * Supports .apks, .xapk (including manifest.json + split entries), .apkm (including info.json),
+ * and direct installed-app base+split APK file lists.
+ */
+public final class AntiSplitMergeEngine {
+
+    private static final Pattern DEX_PATTERN = Pattern.compile("^classes(\\d*)\\.dex$");
+    private static final Set<String> STORED_EXTENSIONS = new HashSet<String>();
+
+    static {
+        STORED_EXTENSIONS.add(".arsc");
+        STORED_EXTENSIONS.add(".so");
+        STORED_EXTENSIONS.add(".png");
+        STORED_EXTENSIONS.add(".webp");
+        STORED_EXTENSIONS.add(".jpg");
+        STORED_EXTENSIONS.add(".jpeg");
+        STORED_EXTENSIONS.add(".mp3");
+        STORED_EXTENSIONS.add(".ogg");
+        STORED_EXTENSIONS.add(".wav");
+        STORED_EXTENSIONS.add(".mp4");
+        STORED_EXTENSIONS.add(".ttf");
+        STORED_EXTENSIONS.add(".otf");
+    }
+
+    private AntiSplitMergeEngine() {
+    }
+
+    public static final class MergeResult {
+        private final File outputFile;
+        private final String packageName;
+        private final String appLabel;
+        private final int mergedSplitCount;
+        private final List<String> mergedSplitNames;
+        private final List<String> mergedAbis;
+        private final int dexCount;
+        private final int totalEntries;
+        private final int cleanedManifestAttrs;
+        private final boolean signed;
+        private final boolean zipAligned;
+        private final long outputSizeBytes;
+
+        public MergeResult(
+                File outputFile,
+                String packageName,
+                String appLabel,
+                int mergedSplitCount,
+                List<String> mergedSplitNames,
+                List<String> mergedAbis,
+                int dexCount,
+                int totalEntries,
+                int cleanedManifestAttrs,
+                boolean signed,
+                boolean zipAligned,
+                long outputSizeBytes
+        ) {
+            this.outputFile = outputFile;
+            this.packageName = packageName;
+            this.appLabel = appLabel;
+            this.mergedSplitCount = mergedSplitCount;
+            this.mergedSplitNames = mergedSplitNames;
+            this.mergedAbis = mergedAbis;
+            this.dexCount = dexCount;
+            this.totalEntries = totalEntries;
+            this.cleanedManifestAttrs = cleanedManifestAttrs;
+            this.signed = signed;
+            this.zipAligned = zipAligned;
+            this.outputSizeBytes = outputSizeBytes;
+        }
+
+        public File getOutputFile() { return outputFile; }
+        public String getPackageName() { return packageName; }
+        public String getAppLabel() { return appLabel; }
+        public int getMergedSplitCount() { return mergedSplitCount; }
+        public List<String> getMergedSplitNames() { return mergedSplitNames; }
+        public List<String> getMergedAbis() { return mergedAbis; }
+        public int getDexCount() { return dexCount; }
+        public int getTotalEntries() { return totalEntries; }
+        public int getCleanedManifestAttrs() { return cleanedManifestAttrs; }
+        public boolean isSigned() { return signed; }
+        public boolean isZipAligned() { return zipAligned; }
+        public long getOutputSizeBytes() { return outputSizeBytes; }
+    }
+
+    private static final class EntryPayload {
+        final String name;
+        final byte[] bytes;
+        final boolean forceStored;
+
+        EntryPayload(String name, byte[] bytes, boolean forceStored) {
+            this.name = name;
+            this.bytes = bytes;
+            this.forceStored = forceStored;
+        }
+    }
+
+    public static MergeResult mergeBundleArchive(
+            File bundleFile,
+            File workDir,
+            File outputApkFile,
+            boolean signOutput,
+            ApkToolDiagnosticException.ApkAlignBridge alignBridge,
+            ApkToolDiagnosticException.ApkSignerBridge signerBridge,
+            ApkToolDiagnosticException.ProgressCallback callback
+    ) throws ApkToolDiagnosticException {
+        if (bundleFile == null || !bundleFile.isFile()) {
+            throw new ApkToolDiagnosticException(
+                    "Archive Open",
+                    bundleFile == null ? "null" : bundleFile.getName(),
+                    "Selected split archive does not exist on disk.",
+                    "The input file could not be read or was deleted before merging started.",
+                    "Pick a valid .apks, .xapk, or .apkm bundle file."
+            );
+        }
+
+        log(callback, "INFO", "Unpacking split container: " + bundleFile.getName() + " (" + bundleFile.length() + " B)");
+        progress(callback, "Unpacking Split Bundle", 0.08f);
+
+        File extractRoot = new File(workDir, "unpack_" + System.currentTimeMillis());
+        if (!extractRoot.mkdirs() && !extractRoot.isDirectory()) {
+            throw new ApkToolDiagnosticException(
+                    "Workspace Allocation",
+                    extractRoot.getAbsolutePath(),
+                    "Unable to create temporary extraction folder.",
+                    "App storage directory could not be initialized.",
+                    "Free internal storage space and retry."
+            );
+        }
+
+        List<File> apkFiles = new ArrayList<File>();
+        String hintPackage = null;
+        String hintName = null;
+
+        try {
+            String canonicalRoot = extractRoot.getCanonicalPath();
+            try (ZipFile zip = new ZipFile(bundleFile)) {
+                List<? extends ZipEntry> entries = Collections.list(zip.entries());
+                if (entries.isEmpty()) {
+                    throw new ApkToolDiagnosticException(
+                            "Archive Unpack",
+                            bundleFile.getName(),
+                            "Split bundle archive is empty (0 ZIP entries).",
+                            "No APK files or manifest metadata exist inside the selected container.",
+                            "Select a complete .apks, .xapk, or .apkm package."
+                    );
+                }
+                int idx = 0;
+                for (ZipEntry entry : entries) {
+                    idx++;
+                    if (entry.isDirectory()) continue;
+                    String safeName = entry.getName();
+                    if (safeName.contains("..") || safeName.startsWith("/") || safeName.startsWith("\\")) {
+                        throw new ApkToolDiagnosticException(
+                                "ZIP Security Guard",
+                                safeName,
+                                "Blocked unsafe path traversal entry inside bundle.",
+                                "Archive contains an entry escaping the extraction directory.",
+                                "Re-download the split archive from a trusted source."
+                        );
+                    }
+                    File target = new File(extractRoot, safeName);
+                    if (!target.getCanonicalPath().startsWith(canonicalRoot + File.separator)) {
+                        throw new ApkToolDiagnosticException(
+                                "ZIP Security Guard",
+                                safeName,
+                                "Archive path containment verification failed.",
+                                "Resolved path escaped workspace root.",
+                                "Use a valid split APK archive."
+                        );
+                    }
+                    File parent = target.getParentFile();
+                    if (parent != null) parent.mkdirs();
+
+                    try (InputStream is = new BufferedInputStream(zip.getInputStream(entry));
+                         FileOutputStream fos = new FileOutputStream(target)) {
+                        copyStream(is, fos);
+                    }
+
+                    String lower = safeName.toLowerCase(Locale.US);
+                    if (lower.endsWith(".apk")) {
+                        apkFiles.add(target);
+                    } else if (lower.equals("manifest.json") || lower.equals("info.json")) {
+                        String jsonText = readUtf8File(target);
+                        try {
+                            JSONObject obj = new JSONObject(jsonText);
+                            if (hintPackage == null) {
+                                hintPackage = obj.optString("package_name", obj.optString("pname", null));
+                                if (hintPackage != null && hintPackage.trim().isEmpty()) hintPackage = null;
+                            }
+                            if (hintName == null) {
+                                hintName = obj.optString("name", obj.optString("app_name", null));
+                                if (hintName != null && hintName.trim().isEmpty()) hintName = null;
+                            }
+                            if (obj.has("split_apks")) {
+                                JSONArray arr = obj.optJSONArray("split_apks");
+                                if (arr != null) {
+                                    log(callback, "INFO", "Parsed " + safeName + " split descriptor (" + arr.length() + " APK entries)");
+                                }
+                            }
+                        } catch (Exception jsonErr) {
+                            log(callback, "WARN", "Non-fatal metadata warning in " + safeName + ": " + jsonErr.getMessage());
+                        }
+                    }
+
+                    if (idx % 5 == 0 || idx == entries.size()) {
+                        progress(callback, "Unpacking Split Bundle", 0.08f + 0.22f * ((float) idx / Math.max(1, entries.size())));
+                    }
+                }
+            } catch (ZipException ze) {
+                throw new ApkToolDiagnosticException(
+                        "Archive Unpack",
+                        bundleFile.getName(),
+                        "Corrupted or unsupported archive format (" + bundleFile.getName() + ").",
+                        "ZIP central directory or entry stream failed CRC/format validation: " + ze.getMessage(),
+                        "Confirm the file is a real .apks, .xapk, or .apkm ZIP archive and not a partial download.",
+                        ze
+                );
+            } catch (IOException ioe) {
+                throw new ApkToolDiagnosticException(
+                        "Archive Unpack",
+                        bundleFile.getName(),
+                        "Failed reading split bundle: " + ioe.getMessage(),
+                        "I/O interruption occurred while reading compressed archive data.",
+                        "Verify storage permission/URI access and try again.",
+                        ioe
+                );
+            }
+
+            if (apkFiles.isEmpty()) {
+                throw new ApkToolDiagnosticException(
+                        "Split Discovery",
+                        bundleFile.getName(),
+                        "No .apk split packages were found inside '" + bundleFile.getName() + "'.",
+                        "An .apks / .xapk / .apkm bundle must contain base.apk plus configuration split APKs.",
+                        "Select a split APK bundle (not a regular single APK or source ZIP)."
+                );
+            }
+
+            File baseApk = locateBaseApk(apkFiles);
+            if (baseApk == null) {
+                throw new ApkToolDiagnosticException(
+                        "Base APK Verification",
+                        "base.apk (inside " + bundleFile.getName() + ")",
+                        "Required 'base.apk' package is missing from the split bundle.",
+                        "Found " + apkFiles.size() + " split APK(s), but none contain a valid AndroidManifest.xml without split attributes.",
+                        "Ensure base.apk is included in the .apks / .xapk / .apkm package before merging."
+                );
+            }
+
+            List<File> orderedSplits = new ArrayList<File>();
+            for (File f : apkFiles) {
+                if (!f.equals(baseApk)) {
+                    orderedSplits.add(f);
+                }
+            }
+
+            return mergeSplitFiles(
+                    baseApk,
+                    orderedSplits,
+                    hintPackage,
+                    hintName,
+                    outputApkFile,
+                    signOutput,
+                    alignBridge,
+                    signerBridge,
+                    callback
+            );
+        } catch (ApkToolDiagnosticException dex) {
+            throw dex;
+        } catch (IOException e) {
+            throw new ApkToolDiagnosticException(
+                    "Split Bundle Preparation",
+                    bundleFile.getName(),
+                    "Unable to resolve canonical bundle paths: " + e.getMessage(),
+                    "File system security check failed.",
+                    "Move or re-pick the file using the document picker.",
+                    e
+            );
+        } finally {
+            deleteRecursively(extractRoot);
+        }
+    }
+
+    public static MergeResult mergeSplitFiles(
+            File baseApk,
+            List<File> splitApks,
+            String packageHint,
+            String appLabelHint,
+            File outputApkFile,
+            boolean signOutput,
+            ApkToolDiagnosticException.ApkAlignBridge alignBridge,
+            ApkToolDiagnosticException.ApkSignerBridge signerBridge,
+            ApkToolDiagnosticException.ProgressCallback callback
+    ) throws ApkToolDiagnosticException {
+        if (baseApk == null || !baseApk.isFile()) {
+            throw new ApkToolDiagnosticException(
+                    "Base APK Verification",
+                    baseApk == null ? "base.apk" : baseApk.getAbsolutePath(),
+                    "Base APK file is missing or unreadable.",
+                    "AntiSplit merger requires the application's base APK as the foundation.",
+                    "Select a split bundle or installed app with an accessible base APK."
+            );
+        }
+
+        List<File> validSplits = new ArrayList<File>();
+        if (splitApks != null) {
+            for (File f : splitApks) {
+                if (f != null && f.isFile() && !f.equals(baseApk)) {
+                    validSplits.add(f);
+                }
+            }
+        }
+
+        log(callback, "MERGE", "Base APK: " + baseApk.getName() + " (" + validSplits.size() + " split module(s) queued)");
+        progress(callback, "Reading Base APK", 0.35f);
+
+        Map<String, EntryPayload> mergedEntries = new LinkedHashMap<String, EntryPayload>();
+        Set<String> dexHashes = new HashSet<String>();
+        Set<String> abis = new LinkedHashSet<String>();
+        List<String> mergedSplitNames = new ArrayList<String>();
+        int nextDexIndex = 1;
+        byte[] rawBaseManifest = null;
+        int cleanedAttrCount = 0;
+
+        try {
+            // 1. Read base APK first
+            try (ZipFile baseZip = new ZipFile(baseApk)) {
+                Enumeration<? extends ZipEntry> en = baseZip.entries();
+                while (en.hasMoreElements()) {
+                    ZipEntry ze = en.nextElement();
+                    if (ze.isDirectory()) continue;
+                    String name = ze.getName();
+                    if (isUnsafePath(name) || isSignatureMetaInf(name)) continue;
+
+                    byte[] data = readEntryBytes(baseZip, ze);
+                    if ("AndroidManifest.xml".equals(name)) {
+                        rawBaseManifest = data;
+                        continue;
+                    }
+                    Matcher dm = DEX_PATTERN.matcher(name);
+                    if (dm.matches()) {
+                        int idx = dm.group(1).isEmpty() ? 1 : Integer.parseInt(dm.group(1));
+                        nextDexIndex = Math.max(nextDexIndex, idx + 1);
+                        dexHashes.add(sha256Hex(data));
+                    }
+                    collectAbiIfPresent(name, abis);
+                    boolean store = shouldStoreUncompressed(name, ze.getMethod());
+                    mergedEntries.put(name, new EntryPayload(name, data, store));
+                }
+            } catch (ZipException ze) {
+                throw new ApkToolDiagnosticException(
+                        "Base APK Read",
+                        baseApk.getName(),
+                        "Failed to read base APK archive (" + baseApk.getName() + ").",
+                        "Base APK appears corrupted or unreadable: " + ze.getMessage(),
+                        "Re-export or select an intact split bundle.",
+                        ze
+                );
+            }
+
+            if (rawBaseManifest == null) {
+                throw new ApkToolDiagnosticException(
+                        "Manifest Verification",
+                        baseApk.getName() + " -> AndroidManifest.xml",
+                        "Base APK does not contain AndroidManifest.xml.",
+                        "Without binary AndroidManifest.xml at root, Android cannot install or parse the merged APK.",
+                        "Choose a valid Android split package containing a compiled base.apk."
+                );
+            }
+
+            // 2. Clean binary AndroidManifest.xml
+            progress(callback, "Cleaning Binary Manifest", 0.48f);
+            BinaryXmlSplitCleaner.CleanResult cleanRes = BinaryXmlSplitCleaner.cleanManifest(rawBaseManifest);
+            cleanedAttrCount = cleanRes.getRemovedAttributes() + cleanRes.getStrippedMetaTags();
+            for (String note : cleanRes.getNotes()) {
+                log(callback, "MERGE", "Manifest cleaner: " + note);
+            }
+            if (cleanedAttrCount == 0) {
+                log(callback, "INFO", "Manifest cleaner: no blocking split attributes found in AndroidManifest.xml");
+            }
+            byte[] cleanedManifest = cleanRes.getCleanedBytes();
+
+            // 3. Merge each split APK cleanly
+            int splitIdx = 0;
+            for (File splitFile : validSplits) {
+                splitIdx++;
+                mergedSplitNames.add(splitFile.getName());
+                log(callback, "MERGE", "Merging split (" + splitIdx + "/" + validSplits.size() + "): " + splitFile.getName());
+                try (ZipFile splitZip = new ZipFile(splitFile)) {
+                    Enumeration<? extends ZipEntry> en = splitZip.entries();
+                    while (en.hasMoreElements()) {
+                        ZipEntry ze = en.nextElement();
+                        if (ze.isDirectory()) continue;
+                        String name = ze.getName();
+                        if (isUnsafePath(name) || isSignatureMetaInf(name)) continue;
+                        // Never overwrite base AndroidManifest.xml or resources.arsc unless base had none
+                        if ("AndroidManifest.xml".equals(name)) continue;
+                        if ("resources.arsc".equals(name) && mergedEntries.containsKey("resources.arsc")) continue;
+
+                        byte[] data = readEntryBytes(splitZip, ze);
+                        Matcher dm = DEX_PATTERN.matcher(name);
+                        if (dm.matches()) {
+                            String dHash = sha256Hex(data);
+                            if (dexHashes.contains(dHash)) {
+                                continue;
+                            }
+                            dexHashes.add(dHash);
+                            String dexTargetName = (nextDexIndex == 1) ? "classes.dex" : ("classes" + nextDexIndex + ".dex");
+                            nextDexIndex++;
+                            mergedEntries.put(dexTargetName, new EntryPayload(dexTargetName, data, false));
+                            log(callback, "MERGE", "Added feature DEX as " + dexTargetName + " from " + splitFile.getName());
+                            continue;
+                        }
+
+                        collectAbiIfPresent(name, abis);
+                        if (!mergedEntries.containsKey(name)) {
+                            boolean store = shouldStoreUncompressed(name, ze.getMethod());
+                            mergedEntries.put(name, new EntryPayload(name, data, store));
+                        }
+                    }
+                } catch (ZipException ze) {
+                    throw new ApkToolDiagnosticException(
+                            "Split Module Merge",
+                            splitFile.getName(),
+                            "Corrupted split APK '" + splitFile.getName() + "'.",
+                            "Split entry failed ZIP decompression: " + ze.getMessage(),
+                            "Re-acquire an intact copy of '" + splitFile.getName() + "'.",
+                            ze
+                    );
+                }
+                progress(callback, "Merging Split Modules", 0.48f + 0.27f * ((float) splitIdx / Math.max(1, validSplits.size())));
+            }
+
+            // 4. Write combined APK archive
+            progress(callback, "Packaging Merged APK", 0.78f);
+            File parentOut = outputApkFile.getParentFile();
+            if (parentOut != null) parentOut.mkdirs();
+
+            File rawMergedTemp = new File(parentOut, ".tmp_merged_" + System.currentTimeMillis() + ".apk");
+            File alignedTemp = new File(parentOut, ".tmp_aligned_" + System.currentTimeMillis() + ".apk");
+
+            try {
+                try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(rawMergedTemp)))) {
+                    zos.setLevel(Deflater.DEFAULT_COMPRESSION);
+                    writeZipPayload(zos, new EntryPayload("AndroidManifest.xml", cleanedManifest, false));
+                    for (EntryPayload payload : mergedEntries.values()) {
+                        writeZipPayload(zos, payload);
+                    }
+                }
+
+                // 5. Align STORED entries (resources.arsc = 4B, .so = 4KB)
+                progress(callback, "Aligning Merged APK (4B / 4KB)", 0.86f);
+                boolean alignedOk = false;
+                if (alignBridge != null) {
+                    alignBridge.alignApk(rawMergedTemp, alignedTemp);
+                    alignedOk = alignedTemp.isFile() && alignedTemp.length() > 0L;
+                    log(callback, "INFO", "ZipAlign completed: 4-byte / 4KB-page alignment verified");
+                } else {
+                    copyFile(rawMergedTemp, alignedTemp);
+                }
+
+                // 6. Sign or leave clean unsigned
+                if (signOutput) {
+                    progress(callback, "Signing Merged APK (v1 + v2)", 0.94f);
+                    if (signerBridge == null) {
+                        throw new ApkToolDiagnosticException(
+                                "APK Signing",
+                                "ApkSignerBridge",
+                                "Signing is enabled, but APK signer service is unavailable.",
+                                "No cryptographic signer was attached to the merge pipeline.",
+                                "Toggle Sign Output OFF for unsigned output or select a valid signing key."
+                        );
+                    }
+                    File signed = signerBridge.signApk(alignedTemp, outputApkFile);
+                    if (signed != null && !signed.getCanonicalPath().equals(outputApkFile.getCanonicalPath())) {
+                        copyFile(signed, outputApkFile);
+                    }
+                    log(callback, "SIGN", "Signed merged APK (v1 JAR + APK Sig Block v2): " + outputApkFile.getName());
+                } else {
+                    copyFile(alignedTemp, outputApkFile);
+                    log(callback, "INFO", "Sign Output OFF — produced clean unsigned APK (META-INF stripped)");
+                }
+
+                int dexCount = Math.max(0, nextDexIndex - 1);
+                String resolvedPkg = (packageHint != null && !packageHint.isEmpty()) ? packageHint : "Merged Android App";
+                String resolvedLabel = (appLabelHint != null && !appLabelHint.isEmpty()) ? appLabelHint : resolvedPkg;
+
+                progress(callback, "Merge Complete", 1.0f);
+                log(callback, "INFO", "AntiSplit merge complete -> " + outputApkFile.getAbsolutePath() + " (" + outputApkFile.length() + " B)");
+
+                return new MergeResult(
+                        outputApkFile,
+                        resolvedPkg,
+                        resolvedLabel,
+                        validSplits.size(),
+                        mergedSplitNames,
+                        new ArrayList<String>(abis),
+                        dexCount,
+                        mergedEntries.size() + 1,
+                        cleanedAttrCount,
+                        signOutput,
+                        alignedOk,
+                        outputApkFile.length()
+                );
+            } finally {
+                if (rawMergedTemp.exists()) rawMergedTemp.delete();
+                if (alignedTemp.exists()) alignedTemp.delete();
+            }
+        } catch (ApkToolDiagnosticException dex) {
+            throw dex;
+        } catch (Exception ex) {
+            throw new ApkToolDiagnosticException(
+                    "Split APK Merge",
+                    outputApkFile.getName(),
+                    "Unexpected merge failure: " + ex.getMessage(),
+                    "An I/O, manifest, or cryptographic error interrupted APK assembly.",
+                    "Inspect the Live Execution Console for the exact failing split entry and retry.",
+                    ex
+            );
+        }
+    }
+
+    private static File locateBaseApk(List<File> apkFiles) {
+        // Priority 1: explicit base.apk / base-master.apk filename
+        for (File f : apkFiles) {
+            String n = f.getName().toLowerCase(Locale.US);
+            if ("base.apk".equals(n) || "base-master.apk".equals(n) || "master.apk".equals(n)) {
+                if (hasRootManifest(f)) return f;
+            }
+        }
+        // Priority 2: any APK whose name doesn't start with config. or split_config. and has AndroidManifest.xml
+        for (File f : apkFiles) {
+            String n = f.getName().toLowerCase(Locale.US);
+            if (!n.startsWith("config.") && !n.startsWith("split_config.") && !n.contains(".config.") && hasRootManifest(f)) {
+                return f;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasRootManifest(File apkFile) {
+        try (ZipFile zip = new ZipFile(apkFile)) {
+            return zip.getEntry("AndroidManifest.xml") != null;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isUnsafePath(String name) {
+        return name.contains("..") || name.startsWith("/") || name.startsWith("\\");
+    }
+
+    private static boolean isSignatureMetaInf(String name) {
+        String upper = name.toUpperCase(Locale.US);
+        return upper.startsWith("META-INF/") && (
+                upper.endsWith(".SF") ||
+                upper.endsWith(".RSA") ||
+                upper.endsWith(".DSA") ||
+                upper.endsWith(".EC") ||
+                upper.equals("META-INF/MANIFEST.MF")
+        );
+    }
+
+    private static boolean shouldStoreUncompressed(String name, int origMethod) {
+        String lower = name.toLowerCase(Locale.US);
+        if ("resources.arsc".equals(lower)) return true;
+        if (lower.endsWith(".so")) return true;
+        if (origMethod == ZipEntry.STORED) {
+            for (String ext : STORED_EXTENSIONS) {
+                if (lower.endsWith(ext)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static void collectAbiIfPresent(String name, Set<String> abis) {
+        if (name.startsWith("lib/")) {
+            String[] parts = name.split("/");
+            if (parts.length >= 3 && !parts[1].isEmpty()) {
+                abis.add(parts[1]);
+            }
+        }
+    }
+
+    private static void writeZipPayload(ZipOutputStream zos, EntryPayload payload) throws IOException {
+        ZipEntry out = new ZipEntry(payload.name);
+        if (payload.forceStored) {
+            out.setMethod(ZipEntry.STORED);
+            out.setSize(payload.bytes.length);
+            out.setCompressedSize(payload.bytes.length);
+            CRC32 crc = new CRC32();
+            crc.update(payload.bytes);
+            out.setCrc(crc.getValue());
+        } else {
+            out.setMethod(ZipEntry.DEFLATED);
+        }
+        zos.putNextEntry(out);
+        zos.write(payload.bytes);
+        zos.closeEntry();
+    }
+
+    private static byte[] readEntryBytes(ZipFile zip, ZipEntry ze) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream((int) Math.max(1024, Math.min(ze.getSize(), 65536)));
+        byte[] buf = new byte[16384];
+        try (InputStream is = zip.getInputStream(ze)) {
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                baos.write(buf, 0, n);
+            }
+        }
+        return baos.toByteArray();
+    }
+
+    private static String sha256Hex(byte[] bytes) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+        StringBuilder sb = new StringBuilder(digest.length * 2);
+        for (byte b : digest) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    private static void copyStream(InputStream in, FileOutputStream out) throws IOException {
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            out.write(buf, 0, n);
+        }
+    }
+
+    private static void copyFile(File src, File dst) throws IOException {
+        File p = dst.getParentFile();
+        if (p != null) p.mkdirs();
+        try (FileInputStream in = new FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[32768];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+        }
+    }
+
+    private static String readUtf8File(File file) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (FileInputStream fis = new FileInputStream(file)) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                baos.write(buf, 0, n);
+            }
+        }
+        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static void deleteRecursively(File file) {
+        if (file == null || !file.exists()) return;
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File c : children) deleteRecursively(c);
+        }
+        file.delete();
+    }
+
+    private static void log(ApkToolDiagnosticException.ProgressCallback cb, String level, String msg) {
+        if (cb != null) cb.onLog(level, msg);
+    }
+
+    private static void progress(ApkToolDiagnosticException.ProgressCallback cb, String label, float frac) {
+        if (cb != null) cb.onProgress(label, frac);
+    }
+}

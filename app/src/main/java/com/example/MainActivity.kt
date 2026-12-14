@@ -159,15 +159,18 @@ private data class BottomNavTab(
 
 class MainActivity : ComponentActivity() {
     private val pendingDeepLinkUri = mutableStateOf<Uri?>(null)
+    private val pendingExternalArchiveUri = mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingDeepLinkUri.value = intent?.data
+        dispatchIncomingIntent(intent)
         enableEdgeToEdge()
         setContent {
             TKStudioAppRoot(
                 deepLinkUri = pendingDeepLinkUri.value,
-                onDeepLinkHandled = { pendingDeepLinkUri.value = null }
+                onDeepLinkHandled = { pendingDeepLinkUri.value = null },
+                externalArchiveUri = pendingExternalArchiveUri.value,
+                onExternalArchiveHandled = { pendingExternalArchiveUri.value = null }
             )
         }
     }
@@ -175,7 +178,32 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingDeepLinkUri.value = intent.data
+        dispatchIncomingIntent(intent)
+    }
+
+    private fun dispatchIncomingIntent(incoming: Intent?) {
+        if (incoming == null) return
+        val dataUri = incoming.data
+        if (dataUri != null && dataUri.scheme.equals("tkstudio", ignoreCase = true)) {
+            pendingDeepLinkUri.value = dataUri
+            return
+        }
+        val externalUri: Uri? = when (incoming.action) {
+            Intent.ACTION_VIEW -> dataUri
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                val extraStream: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    incoming.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                extraStream ?: incoming.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            else -> null
+        }
+        if (externalUri != null) {
+            pendingExternalArchiveUri.value = externalUri
+        }
     }
 }
 
@@ -208,6 +236,8 @@ private fun resolveDeepLinkRoute(uri: Uri?): String? {
 fun TKStudioAppRoot(
     deepLinkUri: Uri? = null,
     onDeepLinkHandled: () -> Unit = {},
+    externalArchiveUri: Uri? = null,
+    onExternalArchiveHandled: () -> Unit = {},
     viewModel: StudioViewModel = viewModel()
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -364,8 +394,8 @@ fun TKStudioAppRoot(
                 }
             }
 
-            LaunchedEffect(uiState.isInitializing, deepLinkUri) {
-                if (!appliedStartupRoute && !uiState.isInitializing && deepLinkUri == null) {
+            LaunchedEffect(uiState.isInitializing, deepLinkUri, externalArchiveUri) {
+                if (!appliedStartupRoute && !uiState.isInitializing && deepLinkUri == null && externalArchiveUri == null) {
                     appliedStartupRoute = true
                     val startTarget = settings.startupRoute
                     if (startTarget != StudioRoutes.ROUTE_HOME && bottomNavTabs.any { it.route == startTarget }) {
@@ -381,6 +411,15 @@ fun TKStudioAppRoot(
                     if (bottomNavTabs.any { it.route == target }) navigateTab(target)
                     else navController.navigate(target) { launchSingleTop = true }
                     onDeepLinkHandled()
+                }
+            }
+
+            LaunchedEffect(externalArchiveUri) {
+                if (externalArchiveUri != null) {
+                    appliedStartupRoute = true
+                    viewModel.handleIncomingExternalArchiveUri(externalArchiveUri)
+                    navigateTab(StudioRoutes.ROUTE_APK_TOOL)
+                    onExternalArchiveHandled()
                 }
             }
 
@@ -485,7 +524,7 @@ fun TKStudioAppRoot(
                                         onNavigateSettings = { openSettings(null) },
                                         onRestoreDraft = viewModel::restoreRecoveryDraft,
                                         onDismissDraft = viewModel::dismissRecoveryDraft,
-                                        onQuickBuild = { viewModel.startBuild() },
+                                        onQuickBuild = { viewModel.quickBuildActiveProject() },
                                         apkRepo = viewModel.apkRepo,
                                         onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
                                         onDownloadApk = viewModel::downloadApkToDownloads,
@@ -587,6 +626,18 @@ fun TKStudioAppRoot(
                                         onDownloadApkToDownloads = viewModel::downloadApkToDownloads,
                                         onNavigateSigningWizard = { navController.navigate(StudioRoutes.ROUTE_SIGNING_WIZARD) },
                                         onNavigateBuildCenter = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) },
+                                        onSelectSection = viewModel::setApkToolSection,
+                                        onToggleSignOutput = viewModel::setApkSignOutputEnabled,
+                                        onToggleStripJunk = viewModel::setApkStripJunkEnabled,
+                                        onMergeSplitArchiveUri = viewModel::mergeSplitArchiveUri,
+                                        onLoadInstalledApps = viewModel::loadInstalledAppsForSplitMerge,
+                                        onMergeInstalledApp = viewModel::mergeInstalledAppSplits,
+                                        onCompressApkUri = viewModel::compressApkUri,
+                                        onCompressApkFile = viewModel::compressApkFile,
+                                        onClearExecutionLogs = viewModel::clearApkExecutionLogs,
+                                        onDismissDiagnostic = viewModel::dismissApkDiagnostic,
+                                        onFolderPermissionGranted = viewModel::onFolderPermissionGranted,
+                                        onRefreshPermissions = viewModel::refreshDevicePermissionsStatus,
                                         onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
                                         onShowMessage = viewModel::showMessage
                                     )
@@ -885,6 +936,13 @@ fun TKStudioAppRoot(
                                             viewModel.setupAndroidCiWorkflow(proj.id)
                                             navController.navigate(StudioRoutes.ROUTE_GIT_CI)
                                         },
+                                        githubRepoSlug = listOf(settings.githubOwner, settings.githubRepo).filter { it.isNotBlank() }.joinToString("/"),
+                                        githubOverview = uiState.githubOverview,
+                                        isLoadingGitCi = uiState.isLoadingGitCi,
+                                        isDownloadingArtifact = uiState.isDownloadingArtifact,
+                                        onTriggerCiWorkflow = viewModel::triggerWorkflow,
+                                        onRefreshCiOverview = viewModel::fetchGitHubRemote,
+                                        onDownloadCiArtifact = viewModel::downloadCiArtifact,
                                         onBack = { navController.popBackStack() }
                                     )
                                 }

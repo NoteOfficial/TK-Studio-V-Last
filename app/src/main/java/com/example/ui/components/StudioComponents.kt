@@ -226,15 +226,17 @@ fun NeuSurfaceCard(
     val p = StudioTheme.palette
     val motion = StudioTheme.motion
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val bgBrush = remember(p.elevated, p.card, p.isDark) {
+    val solidElevated = p.elevated.copy(alpha = 1f)
+    val solidCard = p.card.copy(alpha = 1f)
+    val bgBrush = remember(solidElevated, solidCard, p.isDark) {
         Brush.linearGradient(
             colors = listOf(
-                p.elevated,
-                p.card
+                solidElevated,
+                solidCard
             )
         )
     }
-    val edgeColor = accent?.copy(alpha = 0.42f) ?: p.border
+    val edgeColor = accent?.copy(alpha = 0.48f) ?: p.border
     val shadowMod = if (!motion.lowPerformanceMode) {
         Modifier.shadow(
             elevation = 16.dp,
@@ -248,6 +250,7 @@ fun NeuSurfaceCard(
         modifier = modifier
             .then(shadowMod)
             .clip(shape)
+            .background(solidCard, shape)
             .background(bgBrush, shape)
             .border(1.dp, edgeColor, shape)
     ) {
@@ -1086,13 +1089,12 @@ fun TopSoftGlassNotificationOverlay(
                     ),
                     label = "border_alpha"
                 ).value
-            } else 0.34f
-            val bgBrush = remember(p.elevated, p.card, accent, p.isDark) {
+            } else 0.45f
+            val solidElevated = p.elevated.copy(alpha = 1f)
+            val solidCard = p.card.copy(alpha = 1f)
+            val bgBrush = remember(solidElevated, solidCard, accent, p.isDark) {
                 Brush.horizontalGradient(
-                    colors = listOf(
-                        p.elevated.copy(alpha = if (p.isDark) 0.95f else 0.98f),
-                        p.card.copy(alpha = if (p.isDark) 0.92f else 0.96f)
-                    )
+                    colors = listOf(solidElevated, solidCard)
                 )
             }
             Box(
@@ -1106,8 +1108,9 @@ fun TopSoftGlassNotificationOverlay(
                         spotColor = p.neuShadowDark
                     )
                     .clip(toastShape)
+                    .background(solidCard, toastShape)
                     .background(bgBrush, toastShape)
-                    .border(1.dp, accent.copy(alpha = borderAlpha), toastShape)
+                    .border(1.2.dp, accent.copy(alpha = borderAlpha.coerceAtLeast(0.45f)), toastShape)
                     .testTag("top_soft_glass_notification")
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ApkToolAdvancedBridge
 import com.example.data.ApkToolRepository
 import com.example.data.AssetStudioEngine
 import com.example.data.BackupRepository
@@ -43,9 +44,15 @@ import com.example.data.db.CrashRecoveryEntity
 import com.example.data.db.DatabaseIntegrityManager
 import com.example.data.db.IncrementalCacheEntity
 import com.example.data.db.StudioDatabase
+import com.example.model.AntiSplitMergeReport
 import com.example.model.ApkComparisonResult
+import com.example.model.ApkCompressReport
 import com.example.model.ApkInspectionReport
 import com.example.model.ApkSdkCompatibilityReport
+import com.example.model.ApkToolDiagnostic
+import com.example.model.ApkToolLogLine
+import com.example.model.ApkToolSubSection
+import com.example.model.InstalledAppEntry
 import com.example.model.AppLockPolicyConfig
 import com.example.model.AppSettingsState
 import com.example.model.AutoBuildProposal
@@ -164,6 +171,16 @@ data class StudioUiState(
     val apkTaskLabel: String = "",
     val apkTaskProgress: Float? = null,
     val apkError: String? = null,
+    val apkToolSection: ApkToolSubSection = ApkToolSubSection.INSPECTOR,
+    val apkSignOutputEnabled: Boolean = true,
+    val apkStripJunkEnabled: Boolean = true,
+    val apkExecutionLogs: List<ApkToolLogLine> = emptyList(),
+    val apkDiagnostic: ApkToolDiagnostic? = null,
+    val installedAppsList: List<InstalledAppEntry> = emptyList(),
+    val isLoadingInstalledApps: Boolean = false,
+    val antiSplitReport: AntiSplitMergeReport? = null,
+    val apkCompressReport: ApkCompressReport? = null,
+    val pendingExternalArchiveName: String? = null,
 
     // Build Center & Incremental Cache
     val selectedBuildProjectId: String? = null,
@@ -173,6 +190,7 @@ data class StudioUiState(
     val autoBuildProposal: AutoBuildProposal? = null,
     val webWrapperPreview: WebWrapperPreview? = null,
     val nativeCompatReport: NativeCompatibilityReport? = null,
+    val buildDiagnosticsReport: com.example.data.BuildDiagnosticsReport? = null,
     val preflightChecks: List<Pair<String, Boolean>> = emptyList(),
     val isBuilding: Boolean = false,
     val activeBuildStage: BuildStage = BuildStage.IDLE,
@@ -268,6 +286,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     val workspaceRepo = ProjectWorkspaceRepository(application)
     val apkRepo = ApkToolRepository(application)
+    val apkAdvancedBridge = ApkToolAdvancedBridge(application, apkRepo)
     private val buildEngine = BuildPipelineEngine(application)
     private val toolchainRepo = ToolchainRepository(application)
     private val signingRepo = SigningRepository(application)
@@ -630,6 +649,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             selectBuildProject(created.id)
             selectLiveCodingProject(created.id)
+            tkGit.refreshEnvironment(projects)
+            tkGit.selectProject(created)
             showMessage("Created '${created.name}'", title = "Project Ready")
         }
     }
@@ -672,6 +693,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 selectBuildProject(proj.id)
                 selectLiveCodingProject(proj.id)
+                tkGit.refreshEnvironment(projects)
+                tkGit.selectProject(proj)
                 val doneMsg = "Imported '${proj.name}' (${proj.fileCount} files)"
                 showMessage(doneMsg, title = "Import Complete")
                 notificationManager.postTaskNotification(
@@ -964,6 +987,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             selectBuildProject(created.id)
             selectLiveCodingProject(created.id)
+            tkGit.refreshEnvironment(projects)
+            tkGit.selectProject(created)
             showMessage("Ready: '${created.name}' (${language.label})", title = "Workspace Ready")
         }
     }
@@ -1743,11 +1768,292 @@ run_module()
                 )
             }
             apkRepo.signApkFile(File(path), key, password).onSuccess { summary ->
+                appendApkLog("SIGN", "Signed ${summary.outputFile.name} (${summary.schemesApplied.joinToString(" + ")})")
                 inspectApkFile(summary.outputFile, isSecondary = false)
                 showMessage("Signed ${summary.outputFile.name} (${summary.schemesApplied.joinToString(" + ")})")
             }.onFailure { err ->
-                _uiState.update { it.copy(isInspectingApk = false, apkError = err.message) }
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "APK Signing", File(path).name)
+                _uiState.update { it.copy(isInspectingApk = false, apkError = err.message, apkDiagnostic = diag) }
+                appendApkLog("ERR", diag.whatWentWrong)
                 showMessage("APK signing failed: ${err.message}", isError = true)
+            }
+        }
+    }
+
+    fun setApkToolSection(section: ApkToolSubSection) {
+        _uiState.update { it.copy(apkToolSection = section) }
+    }
+
+    fun setApkSignOutputEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(apkSignOutputEnabled = enabled) }
+    }
+
+    fun setApkStripJunkEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(apkStripJunkEnabled = enabled) }
+    }
+
+    fun clearApkExecutionLogs() {
+        _uiState.update { it.copy(apkExecutionLogs = emptyList()) }
+    }
+
+    fun dismissApkDiagnostic() {
+        _uiState.update { it.copy(apkDiagnostic = null, apkError = null) }
+    }
+
+    fun reportApkDiagnostic(diagnostic: ApkToolDiagnostic) {
+        appendApkLog(if (diagnostic.isError) "ERR" else "WARN", "${diagnostic.failedStep}: ${diagnostic.whatWentWrong}")
+        _uiState.update { it.copy(apkDiagnostic = diagnostic) }
+    }
+
+    private fun appendApkLog(level: String, message: String) {
+        val redacted = securityEngine.redactLogLine(message)
+        val entry = ApkToolLogLine(timestamp = System.currentTimeMillis(), level = level, message = redacted)
+        _uiState.update { it.copy(apkExecutionLogs = (it.apkExecutionLogs + entry).takeLast(160)) }
+    }
+
+    fun loadInstalledAppsForSplitMerge(splitOnly: Boolean = false, includeSystem: Boolean = false) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingInstalledApps = true) }
+            apkAdvancedBridge.loadInstalledApps(splitOnly = splitOnly, includeSystem = includeSystem).onSuccess { list ->
+                _uiState.update { it.copy(isLoadingInstalledApps = false, installedAppsList = list) }
+                val splitCount = list.count { it.isSplitApp }
+                appendApkLog("INFO", "Scanned ${list.size} installed app(s) ($splitCount split APK app(s))")
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "Installed Apps Query", "PackageManager")
+                _uiState.update { it.copy(isLoadingInstalledApps = false, apkDiagnostic = diag) }
+                appendApkLog("ERR", diag.whatWentWrong)
+            }
+        }
+    }
+
+    fun handleIncomingExternalArchiveUri(uri: Uri, hintName: String? = null) {
+        viewModelScope.launch {
+            appendApkLog("INFO", "Received Share / Open-With URI: $uri")
+            _uiState.update {
+                it.copy(
+                    isInspectingApk = true,
+                    apkTaskLabel = "Importing External Archive",
+                    apkTaskProgress = null,
+                    apkDiagnostic = null
+                )
+            }
+            apkAdvancedBridge.copyIncomingUriToWorkFile(uri, hintName).onSuccess { file ->
+                val lower = file.name.lowercase()
+                val isSplitBundle = lower.endsWith(".apks") || lower.endsWith(".xapk") || lower.endsWith(".apkm")
+                _uiState.update {
+                    it.copy(
+                        isInspectingApk = false,
+                        pendingExternalArchiveName = file.name,
+                        apkToolSection = if (isSplitBundle) ApkToolSubSection.ANTISPLIT else ApkToolSubSection.INSPECTOR
+                    )
+                }
+                if (isSplitBundle) {
+                    appendApkLog("MERGE", "Auto-starting AntiSplit Merger for ${file.name}")
+                    mergeSplitBundleFile(file, key = null, password = "")
+                } else {
+                    inspectApkFile(file, isSecondary = false)
+                }
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "External Intent Open", uri.toString())
+                _uiState.update { it.copy(isInspectingApk = false, apkDiagnostic = diag, apkError = diag.whatWentWrong) }
+                appendApkLog("ERR", diag.whatWentWrong)
+                showMessage(diag.whatWentWrong, isError = true)
+            }
+        }
+    }
+
+    fun mergeSplitArchiveUri(uri: Uri, key: SigningKeyInfo?, password: String) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingApk = true,
+                    apkTaskLabel = "Importing Split Bundle",
+                    apkTaskProgress = 0.05f,
+                    apkDiagnostic = null,
+                    apkError = null,
+                    apkToolSection = ApkToolSubSection.ANTISPLIT
+                )
+            }
+            apkAdvancedBridge.copyIncomingUriToWorkFile(uri).onSuccess { file ->
+                mergeSplitBundleFile(file, key, password)
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "Split Archive Import", uri.toString())
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkDiagnostic = diag, apkError = diag.whatWentWrong) }
+                appendApkLog("ERR", diag.whatWentWrong)
+                showMessage(diag.whatWentWrong, isError = true)
+            }
+        }
+    }
+
+    fun mergeSplitBundleFile(bundleFile: File, key: SigningKeyInfo?, password: String) {
+        viewModelScope.launch {
+            val signEnabled = _uiState.value.apkSignOutputEnabled
+            _uiState.update {
+                it.copy(
+                    isInspectingApk = true,
+                    apkTaskLabel = "Running AntiSplit Merge",
+                    apkTaskProgress = 0.1f,
+                    apkDiagnostic = null,
+                    apkError = null,
+                    apkToolSection = ApkToolSubSection.ANTISPLIT
+                )
+            }
+            apkAdvancedBridge.mergeSplitBundleFile(
+                bundleFile = bundleFile,
+                signOutput = signEnabled,
+                signingKey = key,
+                signingPassword = password,
+                onLog = { lvl, msg -> appendApkLog(lvl, msg) },
+                onProgress = { label, frac ->
+                    _uiState.update { it.copy(apkTaskLabel = label, apkTaskProgress = frac) }
+                }
+            ).onSuccess { report ->
+                _uiState.update {
+                    it.copy(
+                        isInspectingApk = false,
+                        apkTaskProgress = null,
+                        antiSplitReport = report,
+                        pendingExternalArchiveName = null
+                    )
+                }
+                inspectApkFile(File(report.outputFilePath), isSecondary = false)
+                showMessage("Merged ${report.mergedSplitCount} split(s) -> ${report.fileName}", title = "AntiSplit Merge Complete")
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "AntiSplit Merge", bundleFile.name)
+                _uiState.update {
+                    it.copy(
+                        isInspectingApk = false,
+                        apkTaskProgress = null,
+                        apkDiagnostic = diag,
+                        apkError = diag.whatWentWrong
+                    )
+                }
+                appendApkLog("ERR", diag.whatWentWrong)
+                showMessage(diag.whatWentWrong, isError = true)
+            }
+        }
+    }
+
+    fun mergeInstalledAppSplits(app: InstalledAppEntry, key: SigningKeyInfo?, password: String) {
+        viewModelScope.launch {
+            val signEnabled = _uiState.value.apkSignOutputEnabled
+            _uiState.update {
+                it.copy(
+                    isInspectingApk = true,
+                    apkTaskLabel = "Extracting ${app.appName}",
+                    apkTaskProgress = 0.1f,
+                    apkDiagnostic = null,
+                    apkError = null,
+                    apkToolSection = ApkToolSubSection.ANTISPLIT
+                )
+            }
+            apkAdvancedBridge.mergeInstalledApp(
+                app = app,
+                signOutput = signEnabled,
+                signingKey = key,
+                signingPassword = password,
+                onLog = { lvl, msg -> appendApkLog(lvl, msg) },
+                onProgress = { label, frac ->
+                    _uiState.update { it.copy(apkTaskLabel = label, apkTaskProgress = frac) }
+                }
+            ).onSuccess { report ->
+                _uiState.update {
+                    it.copy(
+                        isInspectingApk = false,
+                        apkTaskProgress = null,
+                        antiSplitReport = report
+                    )
+                }
+                inspectApkFile(File(report.outputFilePath), isSecondary = false)
+                showMessage("Built standalone APK for ${app.appName}", title = "Installed App Merged")
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "Installed App Merge", app.packageName)
+                _uiState.update {
+                    it.copy(
+                        isInspectingApk = false,
+                        apkTaskProgress = null,
+                        apkDiagnostic = diag,
+                        apkError = diag.whatWentWrong
+                    )
+                }
+                appendApkLog("ERR", diag.whatWentWrong)
+                showMessage(diag.whatWentWrong, isError = true)
+            }
+        }
+    }
+
+    fun compressApkUri(uri: Uri, key: SigningKeyInfo?, password: String) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingApk = true,
+                    apkTaskLabel = "Loading APK for Compression",
+                    apkTaskProgress = 0.05f,
+                    apkDiagnostic = null,
+                    apkError = null,
+                    apkToolSection = ApkToolSubSection.COMPRESSOR
+                )
+            }
+            apkAdvancedBridge.copyIncomingUriToWorkFile(uri).onSuccess { file ->
+                compressApkFile(file, key, password)
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "APK Compressor Import", uri.toString())
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkDiagnostic = diag, apkError = diag.whatWentWrong) }
+                appendApkLog("ERR", diag.whatWentWrong)
+                showMessage(diag.whatWentWrong, isError = true)
+            }
+        }
+    }
+
+    fun compressApkFile(inputFile: File, key: SigningKeyInfo?, password: String) {
+        viewModelScope.launch {
+            val signEnabled = _uiState.value.apkSignOutputEnabled
+            val stripJunk = _uiState.value.apkStripJunkEnabled
+            _uiState.update {
+                it.copy(
+                    isInspectingApk = true,
+                    apkTaskLabel = "Compressing APK Archive",
+                    apkTaskProgress = 0.1f,
+                    apkDiagnostic = null,
+                    apkError = null,
+                    apkToolSection = ApkToolSubSection.COMPRESSOR
+                )
+            }
+            apkAdvancedBridge.compressApkFile(
+                inputApk = inputFile,
+                signOutput = signEnabled,
+                stripJunk = stripJunk,
+                signingKey = key,
+                signingPassword = password,
+                onLog = { lvl, msg -> appendApkLog(lvl, msg) },
+                onProgress = { label, frac ->
+                    _uiState.update { it.copy(apkTaskLabel = label, apkTaskProgress = frac) }
+                }
+            ).onSuccess { report ->
+                _uiState.update {
+                    it.copy(
+                        isInspectingApk = false,
+                        apkTaskProgress = null,
+                        apkCompressReport = report
+                    )
+                }
+                inspectApkFile(File(report.outputFilePath), isSecondary = false)
+                showMessage(
+                    String.format(java.util.Locale.US, "Saved %.1f%% (%s)", report.savedPercent, report.outputFileName),
+                    title = "APK Compressed"
+                )
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "APK Compressor", inputFile.name)
+                _uiState.update {
+                    it.copy(
+                        isInspectingApk = false,
+                        apkTaskProgress = null,
+                        apkDiagnostic = diag,
+                        apkError = diag.whatWentWrong
+                    )
+                }
+                appendApkLog("ERR", diag.whatWentWrong)
+                showMessage(diag.whatWentWrong, isError = true)
             }
         }
     }
@@ -1840,6 +2146,17 @@ run_module()
                     NativeCompatibilityAnalyzer.analyze(dir, proj, tools)
                 }
             } else null
+            val lastProjBuild = _uiState.value.buildHistory.firstOrNull { it.projectId == proj.id }
+            val tkAnalysis = tkGit.state.value.analysis?.takeIf { it.projectId == proj.id }
+            val unifiedDiag = withContext(Dispatchers.IO) {
+                com.example.data.BuildDiagnosticsEngine.inspectProject(
+                    project = proj,
+                    toolchainItems = tools,
+                    nativeReport = nativeRep,
+                    tkGitAnalysis = tkAnalysis,
+                    lastBuildRecord = lastProjBuild
+                )
+            }
 
             _uiState.update {
                 it.copy(
@@ -1847,6 +2164,7 @@ run_module()
                     autoBuildProposal = proposal,
                     webWrapperPreview = webPrev,
                     nativeCompatReport = nativeRep,
+                    buildDiagnosticsReport = unifiedDiag,
                     buildConfigSpec = cfg
                 )
             }
@@ -1884,6 +2202,44 @@ run_module()
             )
         }
         startBuild(signingPassword)
+    }
+
+    fun quickBuildActiveProject() {
+        val state = _uiState.value
+        val targetId = state.selectedBuildProjectId ?: state.liveProjectId ?: state.projects.firstOrNull()?.id
+        val proj = state.projects.firstOrNull { it.id == targetId }
+        if (proj == null) {
+            showMessage("Create or select a project first.", isError = true)
+            return
+        }
+        selectBuildProject(proj.id)
+        viewModelScope.launch {
+            val dir = File(proj.directoryPath)
+            val isWebApk = proj.type in setOf(
+                ProjectType.WEB_APP,
+                ProjectType.WEB_TO_APK,
+                ProjectType.NEXT_JS,
+                ProjectType.PYTHON
+            ) || (proj.type != ProjectType.ANDROID_KOTLIN && proj.type != ProjectType.JAVA_ANDROID &&
+                withContext(Dispatchers.IO) { WebToApkWrapperEngine.resolveHtmlEntryFile(dir, proj.entryFile) != null })
+            val canBuildLocally = if (isWebApk) {
+                true
+            } else {
+                val tools = _uiState.value.toolchainItems.ifEmpty { toolchainRepo.inspectToolchain() }
+                withContext(Dispatchers.IO) {
+                    NativeCompatibilityAnalyzer.analyze(dir, proj, tools).isLocallyCompilable
+                }
+            }
+            if (canBuildLocally || _uiState.value.selectedBuildMode != BuildMode.AUTO) {
+                startBuild()
+            } else {
+                refreshBuildDiagnostics(proj.id)
+                showMessage(
+                    "Gradle/Compose workspace loaded — use GitHub Actions CI or UI-AST Layout Preview.",
+                    title = "Build Options Ready"
+                )
+            }
+        }
     }
 
     fun startBuild(signingPassword: String = "") {

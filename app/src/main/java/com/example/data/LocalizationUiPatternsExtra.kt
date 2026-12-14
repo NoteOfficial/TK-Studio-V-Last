@@ -61,6 +61,18 @@ internal object LocalizationUiPatternsExtra {
     private val reWorkflowRuns = Regex("""^Workflow Runs \((\d+)\)$""")
     private val reWorkflowsCount = Regex("""^Workflows \((\d+)\)$""")
     private val reUnknownAppsPrompt = Regex("""^Android requires 'Install unknown apps' permission for TK Studio to install (.+) directly\. Enable the toggle in Settings and return to start installation\.$""")
+    private val reVerifiedEnginesReady = Regex("""^(\d+)/(\d+) verified build engines ready$""")
+    private val reSyntaxErrorsDetected = Regex("""^(\d+) syntax or project config error\(s\) detected — fix highlighted file:line before building\.$""")
+    private val reRunWorkflowName = Regex("""^Run (.+)$""")
+    private val reFixKotlinLine = Regex("""^Open (.+?) at line (\d+) in Live Coding and fix the syntax error\.$""")
+    private val reFixJavaLine = Regex("""^Open (.+?) at line (\d+) and fix the Java syntax or delimiter\.$""")
+    private val reRecentBuildFail = Regex("""^Recent Build Failure \((.+)\)$""")
+    private val reOpenWithShare = Regex("""^Open-With / Share: (.+)$""")
+    private val reSplitsCount = Regex("""^(\d+) Splits$""")
+    private val reSavedPct = Regex("""^Saved (-?\d+(?:\.\d+)?)%$""")
+    private val reApkTaskMergeApp = Regex("""^Merging Split App \((.+)\)$""")
+    private val reApkTaskMergeBundle = Regex("""^AntiSplit Merge \((.+)\)$""")
+    private val reApkTaskCompress = Regex("""^Compressing APK \((.+)\)$""")
 
     fun translateDynamic(raw: String, langCode: String): String? {
         val lang = StudioLanguage.fromCode(langCode)
@@ -661,6 +673,126 @@ internal object LocalizationUiPatternsExtra {
                 StudioLanguage.ARABIC -> "يتطلب Android إذن 'تثبيت التطبيقات غير المعروفة' لكي يثبّت TK Studio الحزمة $apk مباشرة. فعّل الخيار في الإعدادات ثم ارجع للبدء."
                 StudioLanguage.CHINESE -> "Android 需要为 TK Studio 开启“安装未知应用”权限才能直接安装 $apk。请在设置中开启开关后返回。"
                 StudioLanguage.URDU -> "$apk کو براہ راست انسٹال کرنے کے لیے TK Studio کو 'Install unknown apps' اجازت درکار ہے۔ ترتیبات میں ٹوگل آن کر کے واپس آئیں۔"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reVerifiedEnginesReady.matchEntire(raw)?.let { m ->
+            val a = m.groupValues[1]; val b = m.groupValues[2]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "$a/${b}টি যাচাইকৃত বিল্ড ইঞ্জিন প্রস্তুত"
+                StudioLanguage.ARABIC -> "$a/$b محركات بناء موثّقة جاهزة"
+                StudioLanguage.CHINESE -> "$a/$b 个已验证构建引擎就绪"
+                StudioLanguage.URDU -> "$a/$b تصدیق شدہ بلڈ انجن تیار"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reSyntaxErrorsDetected.matchEntire(raw)?.let { m ->
+            val n = m.groupValues[1]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "${n}টি সিনট্যাক্স বা প্রজেক্ট কনফিগ ত্রুটি শনাক্ত হয়েছে — বিল্ডের আগে চিহ্নিত file:line ঠিক করুন।"
+                StudioLanguage.ARABIC -> "تم اكتشاف $n أخطاء في الصيغة أو إعداد المشروع — أصلح الموضع المشار إليه قبل البناء."
+                StudioLanguage.CHINESE -> "检测到 $n 个语法或项目配置错误 — 请先修复标出的文件与行号后再构建。"
+                StudioLanguage.URDU -> "$n نحو یا پروجیکٹ کنفگ خرابیاں ملیں — بلڈ سے پہلے نشان زد file:line ٹھیک کریں۔"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reRunWorkflowName.matchEntire(raw)?.let { m ->
+            val wf = m.groupValues[1]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "$wf চালান"
+                StudioLanguage.ARABIC -> "تشغيل $wf"
+                StudioLanguage.CHINESE -> "运行 $wf"
+                StudioLanguage.URDU -> "$wf چلائیں"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reFixKotlinLine.matchEntire(raw)?.let { m ->
+            val f = m.groupValues[1]; val ln = m.groupValues[2]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "লাইভ কোডিংয়ে $f ফাইলটি লাইন $ln-এ খুলুন এবং সিনট্যাক্স ত্রুটি ঠিক করুন।"
+                StudioLanguage.ARABIC -> "افتح $f عند السطر $ln في البرمجة الحية وأصلح خطأ الصيغة."
+                StudioLanguage.CHINESE -> "在实时编码中打开 $f 第 $ln 行并修复语法错误。"
+                StudioLanguage.URDU -> "لائیو کوڈنگ میں $f کو لائن $ln پر کھولیں اور نحو کی خرابی ٹھیک کریں۔"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reFixJavaLine.matchEntire(raw)?.let { m ->
+            val f = m.groupValues[1]; val ln = m.groupValues[2]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "$f ফাইলটি লাইন $ln-এ খুলুন এবং Java সিনট্যাক্স বা ডেলিমিটার ঠিক করুন।"
+                StudioLanguage.ARABIC -> "افتح $f عند السطر $ln وأصلح صيغة Java أو الفواصل."
+                StudioLanguage.CHINESE -> "打开 $f 第 $ln 行并修复 Java 语法或分隔符。"
+                StudioLanguage.URDU -> "$f کو لائن $ln پر کھولیں اور Java نحو یا ڈیمی لیٹر ٹھیک کریں۔"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reRecentBuildFail.matchEntire(raw)?.let { m ->
+            val st = m.groupValues[1]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "সাম্প্রতিক বিল্ড ব্যর্থ ($st)"
+                StudioLanguage.ARABIC -> "فشل البناء الأخير ($st)"
+                StudioLanguage.CHINESE -> "最近构建失败 ($st)"
+                StudioLanguage.URDU -> "حالیہ بلڈ ناکام ($st)"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reOpenWithShare.matchEntire(raw)?.let { m ->
+            val n = m.groupValues[1]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "ওপেন-উইথ / শেয়ার: $n"
+                StudioLanguage.ARABIC -> "فتح / مشاركة: $n"
+                StudioLanguage.CHINESE -> "打开方式 / 分享：$n"
+                StudioLanguage.URDU -> "اوپن وِد / شیئر: $n"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reSplitsCount.matchEntire(raw)?.let { m ->
+            val n = m.groupValues[1]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "${n}টি স্প্লিট"
+                StudioLanguage.ARABIC -> "$n حزم مقسمة"
+                StudioLanguage.CHINESE -> "$n 个分包"
+                StudioLanguage.URDU -> "$n اسپلٹس"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reSavedPct.matchEntire(raw)?.let { m ->
+            val pct = m.groupValues[1]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "$pct% সাশ্রয়"
+                StudioLanguage.ARABIC -> "تم توفير $pct%"
+                StudioLanguage.CHINESE -> "已节省 $pct%"
+                StudioLanguage.URDU -> "$pct% بچت"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reApkTaskMergeApp.matchEntire(raw)?.let { m ->
+            val pkg = m.groupValues[1]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "স্প্লিট অ্যাপ মার্জ হচ্ছে ($pkg)"
+                StudioLanguage.ARABIC -> "جارٍ دمج التطبيق المقسم ($pkg)"
+                StudioLanguage.CHINESE -> "正在合并拆分应用 ($pkg)"
+                StudioLanguage.URDU -> "اسپلٹ ایپ مرج ہو رہی ہے ($pkg)"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reApkTaskMergeBundle.matchEntire(raw)?.let { m ->
+            val name = m.groupValues[1]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "AntiSplit মার্জ ($name)"
+                StudioLanguage.ARABIC -> "دمج AntiSplit ($name)"
+                StudioLanguage.CHINESE -> "AntiSplit 合并 ($name)"
+                StudioLanguage.URDU -> "AntiSplit مرج ($name)"
+                StudioLanguage.ENGLISH -> raw
+            }
+        }
+        reApkTaskCompress.matchEntire(raw)?.let { m ->
+            val name = m.groupValues[1]
+            return when (lang) {
+                StudioLanguage.BENGALI -> "APK কম্প্রেস হচ্ছে ($name)"
+                StudioLanguage.ARABIC -> "جارٍ ضغط APK ($name)"
+                StudioLanguage.CHINESE -> "正在压缩 APK ($name)"
+                StudioLanguage.URDU -> "APK کمپریس ہو رہا ہے ($name)"
                 StudioLanguage.ENGLISH -> raw
             }
         }

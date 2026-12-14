@@ -132,6 +132,11 @@ class TkGitController(
         )
         val diags = errorRepairEngine.analyzeErrors(emptyList(), analysis, audit)
         val repairs = errorRepairEngine.generateRepairProposals(dir, analysis, diags)
+        val unifiedDiag = com.example.data.BuildDiagnosticsEngine.inspectProject(
+            project = project,
+            tkGitAnalysis = analysis
+        )
+        val missingBuild = TkGitBuildScaffolderEngine.inspectMissingBuildFiles(dir, project.type)
 
         _state.update {
             it.copy(
@@ -141,8 +146,28 @@ class TkGitController(
                 buildConfig = updatedCfg,
                 securityFindings = analysis.securityWarnings,
                 repairProposals = repairs,
+                diagnosticsReport = unifiedDiag,
+                missingBuildFiles = missingBuild,
                 isAnalyzing = false
             )
+        }
+    }
+
+    fun scaffoldGradleAndCiFiles(project: ProjectMetadata, overwriteExisting: Boolean = false) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                TkGitBuildScaffolderEngine.scaffoldProjectBuildFiles(
+                    projectDir = File(project.directoryPath),
+                    project = project,
+                    overwriteExisting = overwriteExisting
+                )
+            }.onSuccess { res ->
+                onProjectsChanged()
+                analyzeProjectInternal(project)
+                onShowBanner("Gradle & CI Build Files Ready", res.summary, false, false)
+            }.onFailure { err ->
+                onShowBanner("Build File Setup Failed", err.message ?: "Error", true, false)
+            }
         }
     }
 
@@ -553,6 +578,29 @@ class TkGitController(
             val ok = storage.deleteBuiltOutput(apkFile)
             _state.update { it.copy(buildOutputs = storage.listBuiltApks().map { f -> f.absolutePath }) }
             onShowBanner(if (ok) "Deleted Build Output" else "Delete Failed", apkFile.name, !ok, false)
+        }
+    }
+
+    fun exportDexBundleZip(projectId: String, artifactFile: File) {
+        scope.launch(Dispatchers.IO) {
+            val verify = _state.value.activeVerificationReport?.takeIf { it.apkPath == artifactFile.absolutePath }
+            storage.exportDexInspectBundleZip(artifactFile, projectId, verify).onSuccess { zipFile ->
+                _state.update { it.copy(buildOutputs = storage.listBuiltApks().map { f -> f.absolutePath }) }
+                onShowBanner(".DEX Bundle ZIP Ready", "${zipFile.name} (${zipFile.length() / 1024} KB)", false, false)
+            }.onFailure { err ->
+                onShowBanner(".DEX ZIP Export Failed", err.message ?: "Error", true, false)
+            }
+        }
+    }
+
+    fun exportProjectSourceZip(project: ProjectMetadata) {
+        scope.launch(Dispatchers.IO) {
+            storage.exportCleanSourceZip(project).onSuccess { zipFile ->
+                _state.update { it.copy(buildOutputs = storage.listBuiltApks().map { f -> f.absolutePath }) }
+                onShowBanner("Clean Source ZIP Ready", "${zipFile.name} (${zipFile.length() / 1024} KB)", false, false)
+            }.onFailure { err ->
+                onShowBanner("Source ZIP Failed", err.message ?: "Error", true, false)
+            }
         }
     }
 

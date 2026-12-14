@@ -419,11 +419,12 @@ class ToolchainEnginesTest {
         }
 
         assertValidPngHeader(File(res, "drawable/tk_studio_logo.png"))
+        assertValidPngHeader(File(res, "drawable/tk_studio_logo_fg.png"))
         val bgXml = File(res, "drawable/ic_launcher_background.xml").readText()
-        assertTrue(bgXml.contains("#FFFFFF"))
+        assertTrue(bgXml.contains("#0C1524"))
         val fgXml = File(res, "drawable/ic_launcher_foreground.xml").readText()
-        assertTrue(fgXml.contains("@drawable/tk_studio_logo"))
-        assertTrue(fgXml.contains("108dp"))
+        assertTrue(fgXml.contains("@drawable/tk_studio_logo_fg"))
+        assertTrue(fgXml.contains("86dp"))
         assertTrue(File(res, "drawable/ic_launcher_monochrome.xml").isFile)
 
         listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi").forEach { density ->

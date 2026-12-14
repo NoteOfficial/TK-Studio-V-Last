@@ -401,6 +401,546 @@ internal object LocalizationUiDictionaryPart5 {
             "APK جاهز",
             "APK 已就绪",
             "APK تیار ہے"
-        )
+        ),
+        "Build Diagnostics & Capability Indicator" to UiTrRow(
+            "বিল্ড ডায়াগনস্টিকস ও সক্ষমতা সূচক",
+            "تشخيصات البناء ومؤشر القدرة",
+            "构建诊断与能力指示器",
+            "بلڈ تشخیص اور صلاحیت کا اشاریہ"
+        ),
+        "On-Device Build Ready" to UiTrRow(
+            "ডিভাইসে বিল্ড প্রস্তুত",
+            "جاهز للبناء على الجهاز",
+            "设备本地构建就绪",
+            "ڈیوائس پر بلڈ تیار"
+        ),
+        "Project Syntax / Config Error" to UiTrRow(
+            "প্রজেক্ট সিনট্যাক্স / কনফিগ ত্রুটি",
+            "خطأ في الصيغة أو إعداد المشروع",
+            "项目语法 / 配置错误",
+            "پروجیکٹ نحو / کنفگ خرابی"
+        ),
+        "GitHub Actions CI Required" to UiTrRow(
+            "GitHub Actions CI প্রয়োজন",
+            "يتطلب GitHub Actions CI",
+            "需要 GitHub Actions CI",
+            "GitHub Actions CI درکار ہے"
+        ),
+        "Cause:" to UiTrRow("কারণ:", "السبب:", "原因：", "وجہ:"),
+        "Fix:" to UiTrRow("সমাধান:", "الإصلاح:", "修复：", "حل:"),
+        "Engine Ledger" to UiTrRow("ইঞ্জিন লেজার", "سجل المحركات", "引擎台账", "انجن لیجر"),
+        "Hide Engine Ledger" to UiTrRow("ইঞ্জিন লেজার লুকান", "إخفاء سجل المحركات", "隐藏引擎台账", "انجن لیجر چھپائیں"),
+        "Export Clean Source ZIP" to UiTrRow(
+            "ক্লিন সোর্স ZIP এক্সপোর্ট",
+            "تصدير ZIP مصدري نظيف",
+            "导出纯净源码 ZIP",
+            "کلین سورس ZIP ایکسپورٹ"
+        ),
+        "GitHub Actions Cloud CI" to UiTrRow(
+            "GitHub Actions ক্লাউড CI",
+            "GitHub Actions Cloud CI",
+            "GitHub Actions 云端 CI",
+            "GitHub Actions کلاؤڈ CI"
+        ),
+        "Generates APK + AAB + .DEX ZIP on GitHub" to UiTrRow(
+            "GitHub-এ APK + AAB + .DEX ZIP তৈরি করে",
+            "ينشئ APK + AAB + .DEX ZIP على GitHub",
+            "在 GitHub 上生成 APK + AAB + .DEX ZIP",
+            "GitHub پر APK + AAB + .DEX ZIP بناتا ہے"
+        ),
+        "Setup & Open Git CI" to UiTrRow(
+            "Git CI সেটআপ ও খুলুন",
+            "إعداد وفتح Git CI",
+            "配置并打开 Git CI",
+            "Git CI سیٹ اپ اور کھولیں"
+        ),
+        "Cloud CI Artifacts (.APK / .AAB / .DEX ZIP)" to UiTrRow(
+            "ক্লাউড CI আর্টিফ্যাক্ট (.APK / .AAB / .DEX ZIP)",
+            "مخرجات Cloud CI (.APK / .AAB / .DEX ZIP)",
+            "云端 CI 产物 (.APK / .AAB / .DEX ZIP)",
+            "کلاؤڈ CI آرٹفیکٹس (.APK / .AAB / .DEX ZIP)"
+        ),
+        "Downloading..." to UiTrRow("ডাউনলোড হচ্ছে...", "جارٍ التنزيل...", "正在下载...", "ڈاؤن لوڈ ہو رہا ہے..."),
+        ".DEX ZIP" to UiTrRow(".DEX ZIP", ".DEX ZIP", ".DEX ZIP", ".DEX ZIP"),
+        "No project selected — select or import a workspace to inspect build diagnostics." to UiTrRow(
+            "কোনো প্রজেক্ট নির্বাচিত নেই — বিল্ড ডায়াগনস্টিকস দেখতে একটি ওয়ার্কস্পেস নির্বাচন বা ইম্পোর্ট করুন।",
+            "لم يتم تحديد مشروع — اختر أو استورد مساحة عمل لفحص تشخيصات البناء.",
+            "未选择项目 — 请选择或导入工作区以查看构建诊断。",
+            "کوئی پروجیکٹ منتخب نہیں — بلڈ تشخیص دیکھنے کے لیے ورک اسپیس منتخب یا درآمد کریں۔"
+        ),
+        "Missing Active Project" to UiTrRow("সক্রিয় প্রজেক্ট অনুপস্থিত", "المشروع النشط مفقود", "缺少活动项目", "فعال پروجیکٹ غائب ہے"),
+        "Workspace Directory Missing" to UiTrRow("ওয়ার্কস্পেস ডিরেক্টরি অনুপস্থিত", "مجلد مساحة العمل مفقود", "工作区目录缺失", "ورک اسپیس ڈائریکٹری غائب ہے"),
+        "Empty Project Workspace" to UiTrRow("ফাঁকা প্রজেক্ট ওয়ার্কস্পেস", "مساحة عمل فارغة", "空项目工作区", "خالی پروجیکٹ ورک اسپیس"),
+        "Entry File Not Found" to UiTrRow("এন্ট্রি ফাইল পাওয়া যায়নি", "ملف الدخول غير موجود", "未找到入口文件", "انٹری فائل نہیں ملی"),
+        "Missing AndroidManifest.xml" to UiTrRow("AndroidManifest.xml অনুপস্থিত", "ملف AndroidManifest.xml مفقود", "缺少 AndroidManifest.xml", "AndroidManifest.xml غائب ہے"),
+        "Empty AndroidManifest.xml" to UiTrRow("ফাঁকা AndroidManifest.xml", "ملف AndroidManifest.xml فارغ", "空的 AndroidManifest.xml", "خالی AndroidManifest.xml"),
+        "Missing <manifest> Root Element" to UiTrRow("<manifest> মূল ট্যাগ অনুপস্থিত", "عنصر الجذر <manifest> مفقود", "缺少 <manifest> 根元素", "<manifest> روٹ عنصر غائب ہے"),
+        "Malformed AndroidManifest.xml" to UiTrRow("ত্রুটিপূর্ণ AndroidManifest.xml", "ملف AndroidManifest.xml غير صالح", "AndroidManifest.xml 格式错误", "خراب AndroidManifest.xml"),
+        "Kotlin Syntax Error" to UiTrRow("Kotlin সিনট্যাক্স ত্রুটি", "خطأ صيغة Kotlin", "Kotlin 语法错误", "Kotlin نحو کی خرابی"),
+        "Java Syntax Error" to UiTrRow("Java সিনট্যাক্স ত্রুটি", "خطأ صيغة Java", "Java 语法错误", "Java نحو کی خرابی"),
+        "Upstream Gradle / Desktop Compiler Required for Full APK/AAB" to UiTrRow(
+            "পূর্ণ APK/AAB-এর জন্য আপস্ট্রিম Gradle / ডেস্কটপ কম্পাইলার প্রয়োজন",
+            "يتطلب بناء APK/AAB الكامل Gradle أو مترجم سطح المكتب",
+            "完整 APK/AAB 需要上游 Gradle / 桌面编译器",
+            "مکمل APK/AAB کے لیے اپ اسٹریم Gradle / ڈیسک ٹاپ کمپائلر درکار ہے"
+        ),
+        "Native C/C++ (NDK) Toolchain Required" to UiTrRow(
+            "নেটিভ C/C++ (NDK) টুলচেইন প্রয়োজন",
+            "تتطلب مكتبات C/C++ سلسلة أدوات NDK",
+            "需要原生 C/C++ (NDK) 工具链",
+            "نیٹو C/C++ (NDK) ٹول چین درکار ہے"
+        ),
+        "On-device engines verified; full Gradle/Compose/NDK compilation routes to GitHub Actions CI (.apk + .aab + .dex.zip)." to UiTrRow(
+            "ডিভাইসের ইঞ্জিনসমূহ যাচাইকৃত; পূর্ণ Gradle/Compose/NDK কম্পাইলেশন GitHub Actions CI-তে (.apk + .aab + .dex.zip) পাঠানো হবে।",
+            "تم التحقق من محركات الجهاز؛ يتم توجيه بناء Gradle/Compose/NDK الكامل إلى GitHub Actions CI (.apk + .aab + .dex.zip).",
+            "设备端引擎已验证；完整 Gradle/Compose/NDK 编译将路由至 GitHub Actions CI（.apk + .aab + .dex.zip）。",
+            "ڈیوائس انجن تصدیق شدہ ہیں؛ مکمل Gradle/Compose/NDK کمپائلیشن GitHub Actions CI (.apk + .aab + .dex.zip) پر بھیجی جائے گی۔"
+        ),
+        "All on-device build checks passed — ready to compile & sign .apk / .aab / .dex bundle locally." to UiTrRow(
+            "ডিভাইসের সব বিল্ড পরীক্ষা উত্তীর্ণ হয়েছে — স্থানীয়ভাবে .apk / .aab / .dex বান্ডেল কম্পাইল ও সাইন করতে প্রস্তুত।",
+            "اجتازت جميع فحوصات البناء على الجهاز — جاهز لترجمة وتوقيع حزمة .apk / .aab / .dex محليًا.",
+            "所有设备端构建检查均已通过 — 可在本地编译并签名 .apk / .aab / .dex 包。",
+            "تمام آن ڈیوائس بلڈ چیکس پاس ہو گئے — مقامی طور پر .apk / .aab / .dex بنڈل کمپائل اور سائن کرنے کے لیے تیار۔"
+        ),
+        "AAPT2 Binary AXML & resources.arsc" to UiTrRow(
+            "AAPT2 বাইনারি AXML ও resources.arsc",
+            "مترجم AAPT2 الثنائي AXML و resources.arsc",
+            "AAPT2 二进制 AXML 与 resources.arsc",
+            "AAPT2 بائنری AXML اور resources.arsc"
+        ),
+        "Pure-Kotlin binary XML + string pool compiler" to UiTrRow(
+            "পিওর-Kotlin বাইনারি XML ও স্ট্রিং পুল কম্পাইলার",
+            "مترجم XML ثنائي ومجمع نصوص بلغة Kotlin",
+            "纯 Kotlin 二进制 XML 与字符串池编译器",
+            "خالص Kotlin بائنری XML اور اسٹرنگ پول کمپائلر"
+        ),
+        "DEX 035/039 Packager + WebWrapper" to UiTrRow(
+            "DEX 035/039 প্যাকেজার + WebWrapper",
+            "محزّم DEX 035/039 + WebWrapper",
+            "DEX 035/039 打包器 + WebWrapper",
+            "DEX 035/039 پیکیجر + WebWrapper"
+        ),
+        "Bundles executable WebWrapper & NativeApp DEX bytecode" to UiTrRow(
+            "কার্যকর WebWrapper ও NativeApp DEX বাইটকোড প্যাকেজ করে",
+            "يحزم شيفرة WebWrapper و NativeApp DEX القابلة للتنفيذ",
+            "打包可执行的 WebWrapper 与 NativeApp DEX 字节码",
+            "قابل عمل WebWrapper اور NativeApp DEX بائٹ کوڈ بنڈل کرتا ہے"
+        ),
+        "ZipAlign (4B) + ApkSigner v1/v2" to UiTrRow(
+            "ZipAlign (4B) + ApkSigner v1/v2",
+            "محاذاة ZipAlign (4B) + موقّع ApkSigner v1/v2",
+            "ZipAlign (4B) + ApkSigner v1/v2",
+            "ZipAlign (4B) + ApkSigner v1/v2"
+        ),
+        "RSA SHA-256 + JAR v1 + APK Sig Block v2 cryptographic signing" to UiTrRow(
+            "RSA SHA-256 + JAR v1 + APK Sig Block v2 ক্রিপ্টোগ্রাফিক সাইনিং",
+            "توقيع تشفيري RSA SHA-256 + JAR v1 + APK Sig Block v2",
+            "RSA SHA-256 + JAR v1 + APK Sig Block v2 加密签名",
+            "RSA SHA-256 + JAR v1 + APK Sig Block v2 کرپٹوگرافک سائننگ"
+        ),
+        "AAB Protobuf App Bundle" to UiTrRow(
+            "AAB Protobuf অ্যাপ বান্ডেল",
+            "حزمة تطبيق AAB Protobuf",
+            "AAB Protobuf 应用包",
+            "AAB Protobuf ایپ بنڈل"
+        ),
+        "Generates BundleConfig.pb + proto AndroidManifest.xml + resources.pb" to UiTrRow(
+            "BundleConfig.pb + প্রোটো AndroidManifest.xml + resources.pb তৈরি করে",
+            "ينشئ BundleConfig.pb و AndroidManifest.xml و resources.pb",
+            "生成 BundleConfig.pb + proto AndroidManifest.xml + resources.pb",
+            "BundleConfig.pb + proto AndroidManifest.xml + resources.pb بناتا ہے"
+        ),
+        "Kotlin & Java AST / Syntax Engine" to UiTrRow(
+            "Kotlin ও Java AST / সিনট্যাক্স ইঞ্জিন",
+            "محرك Kotlin و Java AST والصيغة",
+            "Kotlin 与 Java AST / 语法引擎",
+            "Kotlin اور Java AST / نحو انجن"
+        ),
+        "Line-level syntax diagnostics, interactive preview & runtime" to UiTrRow(
+            "লাইন-ভিত্তিক সিনট্যাক্স ডায়াগনস্টিকস, ইন্টার‍্যাক্টিভ প্রিভিউ ও রানটাইম",
+            "تشخيص الصيغة حسب السطر والمعاينة التفاعلية والتشغيل",
+            "行级语法诊断、交互式预览与运行时",
+            "لائن سطح کی نحو تشخیص، انٹرایکٹو پیش نظارہ اور رن ٹائم"
+        ),
+        "Full Gradle/AGP compilation exporting .apk, .aab & .dex.zip" to UiTrRow(
+            "পূর্ণ Gradle/AGP কম্পাইলেশন যা .apk, .aab ও .dex.zip এক্সপোর্ট করে",
+            "ترجمة Gradle/AGP كاملة وتصدير .apk و .aab و .dex.zip",
+            "完整 Gradle/AGP 编译并导出 .apk、.aab 和 .dex.zip",
+            "مکمل Gradle/AGP کمپائلیشن جو .apk، .aab اور .dex.zip ایکسپورٹ کرتی ہے"
+        ),
+        "Add app/src/main/AndroidManifest.xml or apply Safe Manifest Repair." to UiTrRow(
+            "app/src/main/AndroidManifest.xml যোগ করুন অথবা নিরাপদ ম্যানিফেস্ট মেরামত প্রয়োগ করুন।",
+            "أضف app/src/main/AndroidManifest.xml أو طبّق إصلاح المانيفست الآمن.",
+            "添加 app/src/main/AndroidManifest.xml 或应用安全清单修复。",
+            "app/src/main/AndroidManifest.xml شامل کریں یا محفوظ مینی فیسٹ مرمت لاگو کریں۔"
+        ),
+        "Android projects require an AndroidManifest.xml declaring components and permissions." to UiTrRow(
+            "Android প্রজেক্টে কম্পোনেন্ট ও অনুমতি ঘোষণার জন্য AndroidManifest.xml থাকা আবশ্যক।",
+            "تتطلب مشاريع Android ملف AndroidManifest.xml لتعريف المكونات والأذونات.",
+            "Android 项目需要 AndroidManifest.xml 来声明组件和权限。",
+            "Android پروجیکٹس کو اجزاء اور اجازتوں کے اعلان کے لیے AndroidManifest.xml درکار ہے۔"
+        ),
+        "Use GitHub Actions CI in TK Git (builds real .apk, .aab & .dex.zip), OR enable UI-AST Layout Preview for on-device layout APK." to UiTrRow(
+            "TK Git-এ GitHub Actions CI ব্যবহার করুন (যা আসল .apk, .aab ও .dex.zip তৈরি করে), অথবা ডিভাইসে লেআউট APK-এর জন্য UI-AST লেআউট প্রিভিউ চালু করুন।",
+            "استخدم GitHub Actions CI في TK Git (يبني .apk و .aab و .dex.zip حقيقيًا)، أو فعّل معاينة UI-AST لإنشاء APK تخطيطي على الجهاز.",
+            "在 TK Git 中使用 GitHub Actions CI（生成真实的 .apk、.aab 和 .dex.zip），或启用 UI-AST 布局预览在设备端生成布局 APK。",
+            "TK Git میں GitHub Actions CI استعمال کریں (جو حقیقی .apk، .aab اور .dex.zip بناتا ہے)، یا آن ڈیوائس لے آؤٹ APK کے لیے UI-AST لے آؤٹ پیش نظارہ فعال کریں۔"
+        ),
+        "C/C++ shared libraries (.so) require desktop NDK/CMake toolchains absent on Android devices." to UiTrRow(
+            "C/C++ শেয়ার্ড লাইব্রেরি (.so)-এর জন্য ডেস্কটপ NDK/CMake টুলচেইন প্রয়োজন যা Android ডিভাইসে নেই।",
+            "تتطلب مكتبات C/C++ المشتركة (.so) أدوات NDK/CMake غير المتوفرة على أجهزة Android.",
+            "C/C++ 共享库 (.so) 需要桌面端 NDK/CMake 工具链，Android 设备本地不支持。",
+            "C/C++ مشترکہ لائبریریوں (.so) کے لیے ڈیسک ٹاپ NDK/CMake ٹول چین درکار ہے جو Android ڈیوائس پر موجود نہیں۔"
+        ),
+        "Compile native JNI binaries via GitHub Actions CI." to UiTrRow(
+            "GitHub Actions CI-এর মাধ্যমে নেটিভ JNI বাইনারি কম্পাইল করুন।",
+            "قم بترجمة ملفات JNI الأصلية عبر GitHub Actions CI.",
+            "通过 GitHub Actions CI 编译原生 JNI 二进制文件。",
+            "GitHub Actions CI کے ذریعے نیٹو JNI بائنریز کمپائل کریں۔"
+        ),
+        "Inspect the Build Log step timeline or apply Auto-Repair / GitHub Actions CI." to UiTrRow(
+            "বিল্ড লগ স্টেপ টাইমলাইন পরীক্ষা করুন অথবা অটো-রিপেয়ার / GitHub Actions CI প্রয়োগ করুন।",
+            "افحص سجل خطوات البناء أو طبّق الإصلاح التلقائي / GitHub Actions CI.",
+            "检查构建日志步骤时间线，或应用自动修复 / GitHub Actions CI。",
+            "بلڈ لاگ اسٹیپ ٹائم لائن دیکھیں یا آٹو ریپیئر / GitHub Actions CI لاگو کریں۔"
+        ),
+        "Create a project or import a ZIP archive to verify files." to UiTrRow(
+            "ফাইল যাচাই করতে একটি প্রজেক্ট তৈরি করুন অথবা ZIP আর্কাইভ ইম্পোর্ট করুন।",
+            "أنشئ مشروعًا أو استورد أرشيف ZIP للتحقق من الملفات.",
+            "创建项目或导入 ZIP 压缩包以校验文件。",
+            "فائلوں کی تصدیق کے لیے نیا پروجیکٹ بنائیں یا ZIP آرکائیو درآمد کریں۔"
+        ),
+        "Re-import project ZIP or restore from Backup Snapshots." to UiTrRow(
+            "প্রজেক্ট ZIP পুনরায় ইম্পোর্ট করুন অথবা ব্যাকআপ স্ন্যাপশট থেকে রিস্টোর করুন।",
+            "أعد استيراد ZIP المشروع أو استعد من لقطات النسخ الاحتياطي.",
+            "重新导入项目 ZIP 或从备份快照恢复。",
+            "پروجیکٹ ZIP دوبارہ درآمد کریں یا بیک اپ اسنیپ شاٹس سے بحال کریں۔"
+        ),
+        "Add source files in Live Coding or import a full project archive." to UiTrRow(
+            "লাইভ কোডিংয়ে সোর্স ফাইল যোগ করুন অথবা পূর্ণ প্রজেক্ট আর্কাইভ ইম্পোর্ট করুন।",
+            "أضف ملفات مصدرية في البرمجة الحية أو استورد أرشيف مشروع كامل.",
+            "在实时编码中添加源文件或导入完整项目压缩包。",
+            "لائیو کوڈنگ میں سورس فائلیں شامل کریں یا مکمل پروجیکٹ آرکائیو درآمد کریں۔"
+        ),
+        "Update entry file or add index.html / main source file in Explorer." to UiTrRow(
+            "এক্সপ্লোরারে এন্ট্রি ফাইল আপডেট করুন অথবা index.html / মূল সোর্স ফাইল যোগ করুন।",
+            "حدّث ملف الدخول أو أضف index.html أو ملف المصدر الرئيسي في المستكشف.",
+            "更新入口文件或在文件浏览器中添加 index.html / 主源文件。",
+            "ایکسپلورر میں انٹری فائل اپ ڈیٹ کریں یا index.html / مرکزی سورس فائل شامل کریں۔"
+        ),
+        "Populate valid <manifest> and <application> XML elements." to UiTrRow(
+            "বৈধ <manifest> এবং <application> XML উপাদান লিখুন।",
+            "أضف عناصر XML صالحة لـ <manifest> و <application>.",
+            "填写有效的 <manifest> 和 <application> XML 元素。",
+            "درست <manifest> اور <application> XML عناصر درج کریں۔"
+        ),
+        "Wrap <application> inside <manifest xmlns:android=\"...\">." to UiTrRow(
+            "<application>-কে <manifest xmlns:android=\"...\">-এর ভেতরে রাখুন।",
+            "ضع <application> داخل <manifest xmlns:android=\"...\">.",
+            "将 <application> 包裹在 <manifest xmlns:android=\"...\"> 内。",
+            "<application> کو <manifest xmlns:android=\"...\"> کے اندر رکھیں۔"
+        ),
+        "New Project File..." to UiTrRow(
+            "নতুন প্রজেক্ট ফাইল...",
+            "ملف مشروع جديد...",
+            "新建项目文件...",
+            "نئی پروجیکٹ فائل..."
+        ),
+        "Add Gradle & CI Build Files" to UiTrRow(
+            "Gradle ও CI বিল্ড ফাইল যোগ করুন",
+            "إضافة ملفات بناء Gradle و CI",
+            "添加 Gradle 与 CI 构建文件",
+            "Gradle اور CI بلڈ فائلیں شامل کریں"
+        ),
+        "Missing build/CI files:" to UiTrRow(
+            "অনুপস্থিত বিল্ড/CI ফাইল:",
+            "ملفات البناء / CI المفقودة:",
+            "缺少构建/CI 文件：",
+            "غائب بلڈ/CI فائلیں:"
+        ),
+        "Build Files Ready" to UiTrRow(
+            "বিল্ড ফাইল প্রস্তুত",
+            "ملفات البناء جاهزة",
+            "构建文件已就绪",
+            "بلڈ فائلیں تیار ہیں"
+        ),
+        "Live Notifications" to UiTrRow(
+            "লাইভ নোটিফিকেশন",
+            "إشعارات مباشرة",
+            "实时通知",
+            "لائیو اطلاعات"
+        ),
+        "Build Options Ready" to UiTrRow(
+            "বিল্ড অপশন প্রস্তুত",
+            "خيارات البناء جاهزة",
+            "构建选项已就绪",
+            "بلڈ اختیارات تیار ہیں"
+        ),
+        "Gradle/Compose workspace loaded — use GitHub Actions CI or UI-AST Layout Preview." to UiTrRow(
+            "Gradle/Compose ওয়ার্কস্পেস লোড হয়েছে — GitHub Actions CI বা UI-AST লেআউট প্রিভিউ ব্যবহার করুন।",
+            "تم تحميل مساحة عمل Gradle/Compose — استخدم GitHub Actions CI أو معاينة UI-AST.",
+            "Gradle/Compose 工作区已加载 — 请使用 GitHub Actions CI 或 UI-AST 布局预览。",
+            "Gradle/Compose ورک اسپیس لوڈ ہو گئی — GitHub Actions CI یا UI-AST لے آؤٹ پیش نظارہ استعمال کریں۔"
+        ),
+        // APK Tool: AntiSplit Merger, Compressor, Diagnostics & Console
+        "Inspector & Sign" to UiTrRow(
+            "ইন্সপেক্টর ও সাইন",
+            "الفحص والتوقيع",
+            "检查与签名",
+            "انسپکٹر اور سائن"
+        ),
+        "AntiSplit Merger" to UiTrRow(
+            "AntiSplit মার্জার",
+            "دامج AntiSplit",
+            "AntiSplit 合并器",
+            "AntiSplit مرجر"
+        ),
+        "APK Compressor" to UiTrRow(
+            "APK কম্প্রেসর",
+            "ضاغط APK",
+            "APK 压缩器",
+            "APK کمپریسر"
+        ),
+        "AntiSplit M • Compressor • Inspector • Sign • Align" to UiTrRow(
+            "AntiSplit M • কম্প্রেসর • ইন্সপেক্টর • সাইন • অ্যালাইন",
+            "AntiSplit M • الضغط • الفحص • التوقيع • المحاذاة",
+            "AntiSplit M • 压缩 • 检查 • 签名 • 对齐",
+            "AntiSplit M • کمپریسر • انسپکٹر • سائن • الائن"
+        ),
+        "Running native Java APK engine pipeline & verification..." to UiTrRow(
+            "নেটিভ Java APK ইঞ্জিন পাইপলাইন ও যাচাইকরণ চলছে...",
+            "جارٍ تشغيل محرك Java الأصلي والتحقق من حزمة APK...",
+            "正在运行原生 Java APK 引擎流水线与校验...",
+            "نیٹو Java APK انجن پائپ لائن اور تصدیق جاری ہے..."
+        ),
+        "Compress" to UiTrRow("কম্প্রেস", "ضغط", "压缩", "کمپریس"),
+        "Error & Diagnostic Indicator" to UiTrRow(
+            "ত্রুটি ও ডায়াগনস্টিক নির্দেশক",
+            "مؤشر الأخطاء والتشخيص",
+            "错误与诊断指示器",
+            "خرابی اور تشخیصی اشاریہ"
+        ),
+        "Diagnostic Error Indicator" to UiTrRow(
+            "ডায়াগনস্টিক ত্রুটি নির্দেশক",
+            "مؤشر تشخيص الخطأ",
+            "诊断错误指示器",
+            "تشخیصی خرابی کا اشاریہ"
+        ),
+        "Missing / Invalid Item:" to UiTrRow(
+            "অনুপস্থিত / অবৈধ আইটেম:",
+            "العنصر المفقود / غير الصالح:",
+            "缺失 / 无效项：",
+            "غائب / غلط آئٹم:"
+        ),
+        "What went wrong:" to UiTrRow(
+            "কী সমস্যা হয়েছে:",
+            "ما الذي حدث:",
+            "故障原因：",
+            "کیا خرابی ہوئی:"
+        ),
+        "Why it happened:" to UiTrRow(
+            "কেন এমন হয়েছে:",
+            "لماذا حدث ذلك:",
+            "产生原因：",
+            "یہ کیوں ہوا:"
+        ),
+        "Suggested fix:" to UiTrRow(
+            "প্রস্তাবিত সমাধান:",
+            "الإصلاح المقترح:",
+            "建议修复：",
+            "تجویز کردہ حل:"
+        ),
+        "Choose Output Folder" to UiTrRow(
+            "আউটপুট ফোল্ডার বাছুন",
+            "اختر مجلد الحفظ",
+            "选择输出文件夹",
+            "آؤٹ پٹ فولڈر منتخب کریں"
+        ),
+        "Allow Install" to UiTrRow(
+            "ইনস্টল অনুমতি দিন",
+            "السماح بالتثبيت",
+            "允许安装",
+            "انسٹال کی اجازت دیں"
+        ),
+        "Downloads/TK Studio & App Vault" to UiTrRow(
+            "Downloads/TK Studio ও অ্যাপ ভল্ট",
+            "Downloads/TK Studio وخزنة التطبيق",
+            "Downloads/TK Studio 与应用保险库",
+            "Downloads/TK Studio اور ایپ والٹ"
+        ),
+        "Sign Output APK (v1 + v2)" to UiTrRow(
+            "আউটপুট APK সাইন করুন (v1 + v2)",
+            "توقيع ملف APK الناتج (v1 + v2)",
+            "签名输出 APK (v1 + v2)",
+            "آؤٹ پٹ APK سائن کریں (v1 + v2)"
+        ),
+        "ON: ZipAligns and signs output APK ready to install" to UiTrRow(
+            "চালু: আউটপুট APK ZipAlign ও সাইন করে ইনস্টলের জন্য প্রস্তুত করে",
+            "مفعّل: يحاذي ويوقّع ملف APK ليكون جاهزًا للتثبيت",
+            "开启：对输出 APK 进行 ZipAlign 对齐并签名以供安装",
+            "آن: آؤٹ پٹ APK کو ZipAlign اور سائن کر کے انسٹال کے لیے تیار کرتا ہے"
+        ),
+        "OFF: Outputs clean unsigned APK (ideal for patching tools)" to UiTrRow(
+            "বন্ধ: পরিষ্কার আনসাইনড APK আউটপুট দেয় (প্যাচিং টুলের জন্য উপযুক্ত)",
+            "متوقف: يخرج ملف APK نظيفًا غير موقّع (مناسب لأدوات التعديل)",
+            "关闭：输出纯净未签名 APK（适合二改与修补工具）",
+            "آف: صاف غیر دستخط شدہ APK آؤٹ پٹ دیتا ہے (پیچنگ ٹولز کے لیے موزوں)"
+        ),
+        "Output Save Location" to UiTrRow(
+            "আউটপুট সংরক্ষণের স্থান",
+            "موقع حفظ المخرجات",
+            "输出保存位置",
+            "آؤٹ پٹ محفوظ کرنے کی جگہ"
+        ),
+        "Pick Folder" to UiTrRow("ফোল্ডার বাছুন", "اختر مجلدًا", "选择文件夹", "فولڈر منتخب کریں"),
+        "Install Perm Ready" to UiTrRow("ইনস্টল অনুমতি প্রস্তুত", "إذن التثبيت جاهز", "安装权限就绪", "انسٹال اجازت تیار"),
+        "Install Perm Needed" to UiTrRow("ইনস্টল অনুমতি প্রয়োজন", "إذن التثبيت مطلوب", "需要安装权限", "انسٹال اجازت درکار"),
+        "SAF Folder Linked" to UiTrRow("SAF ফোল্ডার যুক্ত", "مجلد SAF مرتبط", "SAF 文件夹已绑定", "SAF فولڈر منسلک"),
+        "MediaStore + Vault" to UiTrRow("MediaStore + ভল্ট", "MediaStore + الخزنة", "MediaStore + 保险库", "MediaStore + والٹ"),
+        "Live Execution Console" to UiTrRow(
+            "লাইভ এক্সিকিউশন কনসোল",
+            "وحدة تنفيذ العمليات المباشرة",
+            "实时执行控制台",
+            "لائیو ایگزیکیوشن کنسول"
+        ),
+        "Ready — run AntiSplit Merge, Compressor, or Inspect to stream real-time engine logs." to UiTrRow(
+            "প্রস্তুত — রিয়েল-টাইম ইঞ্জিন লগ দেখতে AntiSplit মার্জ, কম্প্রেসর বা ইন্সপেক্ট চালান।",
+            "جاهز — شغّل دمج AntiSplit أو الضغط أو الفحص لعرض السجلات المباشرة.",
+            "已就绪 — 运行 AntiSplit 合并、压缩或检查以实时查看引擎日志。",
+            "تیار — رئیل ٹائم انجن لاگز دیکھنے کے لیے AntiSplit مرج، کمپریسر یا انسپیکٹ چلائیں۔"
+        ),
+        "AntiSplit M Split APK Merger" to UiTrRow(
+            "AntiSplit M স্প্লিট APK মার্জার",
+            "دامج حزم APK المقسمة AntiSplit M",
+            "AntiSplit M 拆分 APK 合并器",
+            "AntiSplit M اسپلٹ APK مرجر"
+        ),
+        "Merges .apks, .xapk, .apkm & installed split APKs into one clean standalone .apk" to UiTrRow(
+            ".apks, .xapk, .apkm এবং ইনস্টল করা স্প্লিট APK-কে একটি একক স্বয়ংসম্পূর্ণ .apk-তে মার্জ করে",
+            "يدمج ملفات .apks و .xapk و .apkm والتطبيقات المقسمة في ملف .apk واحد مستقل",
+            "将 .apks、.xapk、.apkm 及已安装的拆分 APK 合并为单个独立 .apk",
+            ".apks، .xapk، .apkm اور انسٹال شدہ اسپلٹ APKs کو ایک صاف علیحدہ .apk میں مرج کرتا ہے"
+        ),
+        "Java Core" to UiTrRow("Java কোর", "نواة Java", "Java 核心", "Java کور"),
+        "Pick Bundle (.apks/.xapk/.apkm)" to UiTrRow(
+            "বান্ডল বাছুন (.apks/.xapk/.apkm)",
+            "اختر حزمة (.apks/.xapk/.apkm)",
+            "选择包 (.apks/.xapk/.apkm)",
+            "بنڈل منتخب کریں (.apks/.xapk/.apkm)"
+        ),
+        "From Installed Apps" to UiTrRow(
+            "ইনস্টলড অ্যাপ থেকে",
+            "من التطبيقات المثبتة",
+            "从已安装应用",
+            "انسٹال شدہ ایپس سے"
+        ),
+        "Select Installed Split App" to UiTrRow(
+            "ইনস্টল করা স্প্লিট অ্যাপ বাছুন",
+            "اختر تطبيقًا مقسمًا مثبتًا",
+            "选择已安装的拆分应用",
+            "انسٹال شدہ اسپلٹ ایپ منتخب کریں"
+        ),
+        "Search app name or package..." to UiTrRow(
+            "অ্যাপের নাম বা প্যাকেজ খুঁজুন...",
+            "ابحث باسم التطبيق أو الحزمة...",
+            "搜索应用名称或包名...",
+            "ایپ کا نام یا پیکیج تلاش کریں..."
+        ),
+        "Splits Only" to UiTrRow("শুধু স্প্লিট", "المقسمة فقط", "仅拆分应用", "صرف اسپلٹس"),
+        "Include System" to UiTrRow("সিস্টেম অ্যাপসহ", "تضمين النظام", "包含系统应用", "سسٹم ایپس سمیت"),
+        "No matching installed packages found. Try turning off 'Splits Only' or include system apps." to UiTrRow(
+            "মিল থাকা কোনো ইনস্টলড প্যাকেজ পাওয়া যায়নি। 'শুধু স্প্লিট' বন্ধ করে বা সিস্টেম অ্যাপ যুক্ত করে দেখুন।",
+            "لم يتم العثور على تطبيقات مطابقة. جرّب إيقاف 'المقسمة فقط' أو تضمين تطبيقات النظام.",
+            "未找到匹配的已安装应用。请尝试关闭“仅拆分应用”或勾选“包含系统应用”。",
+            "کوئی مماثل انسٹال شدہ پیکیج نہیں ملا۔ 'صرف اسپلٹس' بند کر کے یا سسٹم ایپس شامل کر کے دیکھیں۔"
+        ),
+        "Single" to UiTrRow("সিঙ্গেল", "مفرد", "单包", "سنگل"),
+        "Merged APK Ready" to UiTrRow(
+            "মার্জ করা APK প্রস্তুত",
+            "ملف APK المدمج جاهز",
+            "合并后的 APK 已就绪",
+            "مرج شدہ APK تیار ہے"
+        ),
+        "Signed v1+v2" to UiTrRow("সাইনড v1+v2", "موقّع v1+v2", "已签名 v1+v2", "سائنڈ v1+v2"),
+        "split(s)" to UiTrRow("টি স্প্লিট", "حزم مقسمة", "个分包", "اسپلٹ(س)"),
+        "Size:" to UiTrRow("আকার:", "الحجم:", "大小：", "سائز:"),
+        "Manifest fixes:" to UiTrRow("ম্যানিফেস্ট ফিক্স:", "إصلاحات المانيفست:", "清单修复：", "مینی فیسٹ اصلاحات:"),
+        "Saved:" to UiTrRow("সংরক্ষিত:", "محفوظ في:", "已保存：", "محفوظ شدہ:"),
+        "Compress Size" to UiTrRow("সাইজ কমান", "ضغط الحجم", "压缩体积", "سائز کم کریں"),
+        "Maximum Safe APK Size Compressor" to UiTrRow(
+            "সর্বোচ্চ নিরাপদ APK সাইজ কম্প্রেসর",
+            "ضاغط حجم APK الآمن الأقصى",
+            "最高安全级 APK 体积压缩器",
+            "زیادہ سے زیادہ محفوظ APK سائز کمپریسر"
+        ),
+        "Recompresses DEX, assets, XML & strips junk safely while keeping resources.arsc & .so aligned" to UiTrRow(
+            "resources.arsc ও .so অ্যালাইনড রেখে DEX, অ্যাসেট ও XML পুনরায় কম্প্রেস করে এবং অপ্রয়োজনীয় ফাইল সরায়",
+            "يعيد ضغط DEX والأصول و XML ويزيل المخلفات بأمان مع الحفاظ على محاذاة resources.arsc و .so",
+            "在保持 resources.arsc 与 .so 对齐的前提下，高效重压缩 DEX、资源和 XML 并清理冗余文件",
+            "resources.arsc اور .so کو الائن رکھتے ہوئے DEX، اثاثے اور XML دوبارہ کمپریس کرتا ہے اور فالتو فائلیں ہٹاتا ہے"
+        ),
+        "Deflate L9" to UiTrRow("Deflate L9", "Deflate L9", "Deflate L9", "Deflate L9"),
+        "Strip Junk & Temp Metadata" to UiTrRow(
+            "জাঙ্ক ও অস্থায়ী মেটাডেটা সরান",
+            "إزالة المخلفات والبيانات المؤقتة",
+            "清理冗余与临时元数据",
+            "فالتو اور عارضی میٹا ڈیٹا ہٹائیں"
+        ),
+        "Removes __MACOSX, .DS_Store, proguard maps & stale signatures cleanly" to UiTrRow(
+            "__MACOSX, .DS_Store, proguard ম্যাপ ও পুরোনো সিগনেচার নিরাপদে সরিয়ে ফেলে",
+            "يزيل __MACOSX و .DS_Store وخرائط ProGuard والتوقيعات القديمة بأمان",
+            "安全清除 __MACOSX、.DS_Store、混淆映射表与旧版签名",
+            "__MACOSX، .DS_Store، proguard میپس اور پرانے سگنیچرز کو محفوظ طریقے سے ہٹاتا ہے"
+        ),
+        "Pick APK to Compress" to UiTrRow(
+            "কম্প্রেস করতে APK বাছুন",
+            "اختر APK للضغط",
+            "选择要压缩的 APK",
+            "کمپریس کرنے کے لیے APK منتخب کریں"
+        ),
+        "Compress Loaded" to UiTrRow(
+            "লোড করা APK কম্প্রেস",
+            "ضغط المحمّل",
+            "压缩当前 APK",
+            "لوڈ شدہ APK کمپریس کریں"
+        ),
+        "Compression Report" to UiTrRow(
+            "কম্প্রেশন রিপোর্ট",
+            "تقرير الضغط",
+            "压缩报告",
+            "کمپریشن رپورٹ"
+        ),
+        "Original Size:" to UiTrRow("মূল আকার:", "الحجم الأصلي:", "原始大小：", "اصل سائز:"),
+        "Compressed Size:" to UiTrRow("কম্প্রেসড আকার:", "الحجم المضغوط:", "压缩后大小：", "کمپریسڈ سائز:"),
+        "Space Saved:" to UiTrRow("সংরক্ষিত স্থান:", "المساحة الموفّرة:", "节省空间：", "بچائی گئی جگہ:"),
+        "Kept:" to UiTrRow("সংরক্ষিত এন্ট্রি:", "المحتفظ به:", "保留：", "برقرار:"),
+        "Stripped:" to UiTrRow("অপসারিত:", "المحذوف:", "移除：", "ہٹائے گئے:"),
+        "Integrity Verified" to UiTrRow("অখণ্ডতা যাচাইকৃত", "تم التحقق من السلامة", "完整性已验证", "سالمیت تصدیق شدہ"),
+        "Check Failed" to UiTrRow("যাচাই ব্যর্থ", "فشل الفحص", "校验失败", "جانچ ناکام"),
+        "ZipAligned" to UiTrRow("ZipAligned", "محاذى ZipAlign", "已 ZipAlign", "ZipAligned"),
+        // Diagnostic Steps & Engine Stages
+        "Input Validation" to UiTrRow("ইনপুট যাচাই", "التحقق من المدخلات", "输入校验", "ان پٹ تصدیق"),
+        "Archive Unpack" to UiTrRow("আর্কাইভ আনপ্যাক", "فك الأرشيف", "解压包", "آرکائیو ان پیک"),
+        "Base APK Missing" to UiTrRow("Base APK অনুপস্থিত", "Base APK مفقود", "缺少 Base APK", "Base APK غائب"),
+        "Base APK Corrupt" to UiTrRow("Base APK ক্ষতিগ্রস্ত", "Base APK تالف", "Base APK 损坏", "Base APK خراب"),
+        "Base APK Inspection" to UiTrRow("Base APK পরীক্ষা", "فحص Base APK", "检查 Base APK", "Base APK معائنہ"),
+        "Manifest Cleaning" to UiTrRow("ম্যানিফেস্ট ক্লিনিং", "تنظيف المانيفست", "清理清单", "مینی فیسٹ صفائی"),
+        "Archive Write" to UiTrRow("আর্কাইভ রাইট", "كتابة الأرشيف", "写入压缩包", "آرکائیو رائٹ"),
+        "APK Signing" to UiTrRow("APK সাইনিং", "توقيع APK", "APK 签名", "APK سائننگ"),
+        "Manifest Check" to UiTrRow("ম্যানিফেস্ট যাচাই", "فحص المانيفست", "清单检查", "مینی فیسٹ جانچ"),
+        "DEX Compression" to UiTrRow("DEX কম্প্রেশন", "ضغط DEX", "DEX 压缩", "DEX کمپریشن"),
+        "APK Compression" to UiTrRow("APK কম্প্রেশন", "ضغط APK", "APK 压缩", "APK کمپریشن"),
+        "Integrity Check" to UiTrRow("অখণ্ডতা পরীক্ষা", "فحص السلامة", "完整性检查", "سالمیت کی جانچ"),
+        "Split App Merge" to UiTrRow("স্প্লিট অ্যাপ মার্জ", "دمج التطبيق المقسم", "拆分应用合并", "اسپلٹ ایپ مرج"),
+        "Bundle Merge" to UiTrRow("বান্ডল মার্জ", "دمج الحزمة", "包合并", "بنڈل مرج"),
+        "URI Stream Open" to UiTrRow("URI স্ট্রিম খোলা", "فتح تدفق URI", "打开 URI 流", "URI اسٹریم اوپن"),
+        "File Read" to UiTrRow("ফাইল পড়া", "قراءة الملف", "读取文件", "فائل ریڈ"),
+        "Installed App Access" to UiTrRow("ইনস্টলড অ্যাপ অ্যাক্সেস", "الوصول للتطبيق المثبت", "读取已安装应用", "انسٹال شدہ ایپ رسائی"),
+        "Reading Split APKs" to UiTrRow("স্প্লিট APK পড়া হচ্ছে", "قراءة حزم APK المقسمة", "正在读取拆分 APK", "اسپلٹ APKs پڑھی جا رہی ہیں"),
+        "Scanning Archive" to UiTrRow("আর্কাইভ স্ক্যান করা হচ্ছে", "مسح الأرشيف", "正在扫描压缩包", "آرکائیو اسکین ہو رہا ہے"),
+        "Cleaning Manifest" to UiTrRow("ম্যানিফেস্ট পরিষ্কার করা হচ্ছে", "تنظيف المانيفست", "正在清理清单", "مینی فیسٹ صاف ہو رہا ہے"),
+        "Merging Split APKs" to UiTrRow("স্প্লিট APK মার্জ হচ্ছে", "دمج حزم APK المقسمة", "正在合并拆分 APK", "اسپلٹ APKs مرج ہو رہی ہیں"),
+        "Compressing Entries" to UiTrRow("এন্ট্রি কম্প্রেস হচ্ছে", "ضغط العناصر", "正在压缩条目", "اندراجات کمپریس ہو رہے ہیں"),
+        "Verifying Output" to UiTrRow("আউটপুট যাচাই হচ্ছে", "التحقق من المخرج", "正在校验输出", "آؤٹ پٹ کی تصدیق ہو رہی ہے")
     )
 }

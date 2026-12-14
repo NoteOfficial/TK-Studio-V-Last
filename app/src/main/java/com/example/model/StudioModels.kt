@@ -142,6 +142,74 @@ data class ApkComparisonResult(
     val signatureMatch: Boolean
 )
 
+enum class ApkToolSubSection(val label: String) {
+    INSPECTOR("Inspector & Sign"),
+    ANTISPLIT("AntiSplit Merger"),
+    COMPRESSOR("APK Compressor")
+}
+
+data class InstalledAppEntry(
+    val packageName: String,
+    val appName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val baseApkPath: String,
+    val splitApkPaths: List<String>,
+    val totalSizeBytes: Long,
+    val isSplitApp: Boolean,
+    val isSystemApp: Boolean
+)
+
+data class AntiSplitMergeReport(
+    val outputFilePath: String,
+    val fileName: String,
+    val packageName: String,
+    val appLabel: String,
+    val mergedSplitCount: Int,
+    val mergedSplitNames: List<String>,
+    val mergedAbis: List<String>,
+    val dexCount: Int,
+    val totalEntries: Int,
+    val cleanedManifestAttrs: Int,
+    val signed: Boolean,
+    val zipAligned: Boolean,
+    val outputSizeBytes: Long,
+    val savedToPublicLabel: String? = null
+)
+
+data class ApkCompressReport(
+    val inputFileName: String,
+    val outputFilePath: String,
+    val outputFileName: String,
+    val originalBytes: Long,
+    val compressedBytes: Long,
+    val savedBytes: Long,
+    val savedPercent: Double,
+    val entriesKept: Int,
+    val entriesStripped: Int,
+    val signed: Boolean,
+    val zipAligned: Boolean,
+    val integrityVerified: Boolean,
+    val savedToPublicLabel: String? = null
+)
+
+data class ApkToolLogLine(
+    val timestamp: Long,
+    val level: String,
+    val message: String
+)
+
+data class ApkToolDiagnostic(
+    val isError: Boolean,
+    val title: String,
+    val failedStep: String,
+    val missingOrInvalidItem: String,
+    val whatWentWrong: String,
+    val whyItHappened: String,
+    val suggestedFix: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 enum class BuildMode(val label: String, val description: String) {
     AUTO("Auto Build", "Analyzes project and proposes verified config diff before building"),
     MANUAL("Manual Build", "Full control over app ID, SDK targets, permissions, and signing"),

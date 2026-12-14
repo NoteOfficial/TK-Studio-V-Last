@@ -7,26 +7,35 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.AabPackagerEngine
 import com.example.data.ApkSignerEngine
 import com.example.data.ApkToolRepository
+import com.example.data.BuildBoundaryKind
+import com.example.data.BuildDiagnosticsEngine
 import com.example.data.BuildPipelineEngine
 import com.example.data.GitHubApiDiagnostics
 import com.example.data.KotlinSourceAnalyzerEngine
 import com.example.data.KotlinUiAstCompilerEngine
 import com.example.data.LiveCodingLanguage
+import com.example.data.LocalizationEngine
 import com.example.data.MultiLanguageLiveRuntime
 import com.example.data.SigningRepository
 import com.example.data.TestQaEngine
 import com.example.data.ToolchainRepository
 import com.example.data.WebToApkWrapperEngine
+import com.example.data.WorkflowBuilderEngine
 import com.example.data.db.StudioDatabase
 import com.example.data.tkgit.TkGitBuildConfig
 import com.example.data.tkgit.TkGitBuildEngine
 import com.example.data.tkgit.TkGitBuildMode
+import com.example.data.tkgit.TkGitBuildScaffolderEngine
+import com.example.data.tkgit.TkGitBuildTypeKind
 import com.example.data.tkgit.TkGitErrorAndRepairEngine
 import com.example.data.tkgit.TkGitKeystoreAndVerifierEngine
+import com.example.data.tkgit.TkGitOfflineReadiness
+import com.example.data.tkgit.TkGitProjectDetector
 import com.example.data.tkgit.TkGitStageState
 import com.example.data.tkgit.TkGitStorageManager
 import com.example.data.tkgit.TkGitToolchainAndDependencyEngine
 import com.example.data.tkgit.TkGitVariant
+import com.example.data.ProjectWorkspaceRepository
 import com.example.model.AppSettingsState
 import com.example.model.BuildConfigSpec
 import com.example.model.BuildMode
@@ -1261,6 +1270,313 @@ class UpgradeFeaturesTest {
         } finally {
             File(nextProj.directoryPath).deleteRecursively()
             File(ktProj.directoryPath).deleteRecursively()
+        }
+    }
+
+    @Test
+    fun nestedGradleDetectorBuildDiagnosticsJavaRuntimeAndUiPreviewWorkTogether() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val scratch = createTempDirectory("tk_upgrade_v2").toFile()
+        try {
+            // 1. Nested archive layout (`wrapper/nested_root/app/...`) must detect Gradle + Version Catalog + deps cleanly
+            val outerDir = File(scratch, "TK_Studio_Nested")
+            val nestedRoot = File(outerDir, "wrapper/nested_root").apply { mkdirs() }
+            File(nestedRoot, "settings.gradle.kts").writeText("include(\":app\")")
+            File(nestedRoot, "gradle/wrapper").mkdirs()
+            File(nestedRoot, "gradle/wrapper/gradle-wrapper.properties").writeText(
+                "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-bin.zip"
+            )
+            File(nestedRoot, "gradle/libs.versions.toml").writeText(
+                """
+                [versions]
+                agp = "9.1.1"
+                kotlin = "2.2.10"
+                [libraries]
+                androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3", version = "1.4.0" }
+                [plugins]
+                android-application = { id = "com.android.application", version.ref = "agp" }
+                """.trimIndent()
+            )
+            File(nestedRoot, "app/src/main/java/com/nested").mkdirs()
+            File(nestedRoot, "app/src/main/AndroidManifest.xml").writeText("<manifest package=\"com.tkofficial.nested\"/>")
+            File(nestedRoot, "app/build.gradle.kts").writeText(
+                """
+                plugins { alias(libs.plugins.android.application) }
+                android { namespace = "com.tkofficial.nested"; compileSdk = 36 }
+                dependencies { implementation(libs.androidx.compose.material3) }
+                """.trimIndent()
+            )
+            File(nestedRoot, "app/src/main/java/com/nested/App.kt").writeText(
+                "package com.nested\nimport androidx.compose.material3.Text\nfun App() { Text(\"Hi\") }"
+            )
+
+            val analysis = TkGitProjectDetector.analyzeProjectDirectory("p_nested", "NestedStudio", outerDir)
+            assertFalse("Nested Gradle project must not fall back to No Gradle Scripts", analysis.gradleDslLabel.contains("No Gradle", true))
+            assertTrue("Expected version catalog to be detected recursively", analysis.hasVersionCatalog)
+            assertTrue("Expected :app module to be discovered recursively", analysis.modules.any { it.gradlePath == ":app" })
+            assertTrue("Expected catalog dependency to be resolved", analysis.modules.sumOf { it.declaredDependencies.size } > 0)
+            assertEquals("9.3.1", analysis.gradleWrapperVersion)
+            assertEquals(TkGitBuildTypeKind.KOTLIN_ANDROID, analysis.buildTypeKind)
+
+            // 2. BuildDiagnosticsEngine distinguishes syntax/config errors (with file:line) vs sandbox CI boundary vs on-device ready
+            val brokenJavaDir = File(scratch, "broken_java").apply { mkdirs() }
+            File(brokenJavaDir, "MainActivity.java").writeText(
+                """
+                public class MainActivity {
+                    public static void main(String[] args) {
+                        int x = 10
+                        System.out.println(x);
+                    }
+                }
+                """.trimIndent()
+            )
+            val brokenMeta = ProjectMetadata(
+                id = "p_broken_java",
+                name = "BrokenJava",
+                directoryPath = brokenJavaDir.absolutePath,
+                type = ProjectType.JAVA_ANDROID,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 128L,
+                fileCount = 1,
+                entryFile = "MainActivity.java",
+                packageId = "com.tkofficial.brokenjava"
+            )
+            val syntaxReport = BuildDiagnosticsEngine.inspectProject(brokenMeta)
+            assertEquals(BuildBoundaryKind.PROJECT_SYNTAX_OR_CONFIG, syntaxReport.boundaryKind)
+            assertTrue(syntaxReport.items.any { it.location.startsWith("MainActivity.java:3") })
+            assertTrue(syntaxReport.verifiedEngines.size >= 6)
+
+            val webOkDir = File(scratch, "web_ok").apply { mkdirs() }
+            File(webOkDir, "index.html").writeText("<html><body><h1>Ready</h1></body></html>")
+            val webMeta = brokenMeta.copy(
+                id = "p_web_ok",
+                name = "WebReady",
+                directoryPath = webOkDir.absolutePath,
+                type = ProjectType.WEB_TO_APK,
+                entryFile = "index.html"
+            )
+            val readyReport = BuildDiagnosticsEngine.inspectProject(webMeta)
+            assertEquals(BuildBoundaryKind.ON_DEVICE_READY, readyReport.boundaryKind)
+
+            val ciMeta = brokenMeta.copy(
+                id = "p_ci_req",
+                name = "NestedStudio",
+                directoryPath = outerDir.absolutePath,
+                type = ProjectType.ANDROID_KOTLIN,
+                entryFile = "app/src/main/java/com/nested/App.kt"
+            )
+            val ciReport = BuildDiagnosticsEngine.inspectProject(ciMeta, tkGitAnalysis = analysis)
+            assertEquals(BuildBoundaryKind.ANDROID_SANDBOX_CI_REQUIRED, ciReport.boundaryKind)
+
+            // 3. MultiLanguageLiveRuntime executes structured Java (if/else, for, while, helper method, ++, +=, StringBuilder, Math)
+            val javaCode = """
+                package com.tkofficial.javaplus;
+                public class EngineDemo {
+                    static int triple(int n) {
+                        return n * 3;
+                    }
+                    public static void main(String[] args) {
+                        int sum = 0;
+                        for (int i = 1; i <= 3; i++) {
+                            if (i == 2) {
+                                sum += triple(i);
+                            } else {
+                                sum += i;
+                            }
+                        }
+                        int k = 0;
+                        while (k < 2) {
+                            k++;
+                        }
+                        StringBuilder sb = new StringBuilder();
+                        sb.append("sum=").append(sum).append(",max=").append(Math.max(sum, k));
+                        System.out.println(sb.toString());
+                    }
+                }
+            """.trimIndent()
+            val javaRes = MultiLanguageLiveRuntime.executeJava(javaCode, appName = "EngineDemo")
+            assertTrue("Expected structured Java execution success: ${javaRes.diagnostics}", javaRes.success)
+            assertTrue("Expected sum=10,max=10 in ${javaRes.outputLines}", javaRes.outputLines.any { it.contains("sum=10,max=10") })
+
+            // 4. KotlinUiAstCompilerEngine extracts interactive Java Android widgets accurately
+            val javaUiDir = File(scratch, "java_ui_widgets").apply { mkdirs() }
+            File(javaUiDir, "app/src/main/java/com/jui").mkdirs()
+            File(javaUiDir, "app/src/main/java/com/jui/MainActivity.java").writeText(
+                """
+                package com.jui;
+                import android.widget.TextView;
+                import android.widget.EditText;
+                import android.widget.Button;
+                import android.widget.Switch;
+                import android.widget.Toast;
+                public class MainActivity {
+                    void setup() {
+                        TextView titleView = new TextView(this);
+                        titleView.setText("Device Scanner");
+                        EditText hostInput = new EditText(this);
+                        hostInput.setHint("Enter host address");
+                        Switch autoSwitch = new Switch(this);
+                        autoSwitch.setText("Auto Sync");
+                        Button scanBtn = new Button(this);
+                        scanBtn.setText("Run Scan");
+                        scanBtn.setOnClickListener(v -> Toast.makeText(this, "Scan triggered", 0).show());
+                    }
+                }
+                """.trimIndent()
+            )
+            val javaUiMeta = ProjectMetadata(
+                id = "p_jui",
+                name = "JavaUi",
+                directoryPath = javaUiDir.absolutePath,
+                type = ProjectType.JAVA_ANDROID,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 512L,
+                fileCount = 1,
+                entryFile = "app/src/main/java/com/jui/MainActivity.java",
+                packageId = "com.jui"
+            )
+            val javaUiPlan = KotlinUiAstCompilerEngine.compileProject(
+                javaUiDir,
+                javaUiMeta,
+                BuildConfigSpec(appName = "JavaUi", packageId = "com.jui")
+            )
+            assertTrue("Expected Java heading node", javaUiPlan.nodes.any { it.kind == "heading" && it.text.contains("Device Scanner") })
+            assertTrue("Expected Java input node", javaUiPlan.nodes.any { it.kind == "input" && it.text.contains("Enter host address") })
+            assertTrue("Expected Java switch node", javaUiPlan.nodes.any { it.kind == "switch" && it.text.contains("Auto Sync") })
+            assertTrue("Expected Java button node", javaUiPlan.nodes.any { it.kind == "button" && it.text.contains("Run Scan") })
+
+            // 5. WorkflowBuilderEngine generates .apk + .aab + .dex.zip steps & TkGitStorageManager exports valid clean source/dex ZIPs
+            val ciYaml = WorkflowBuilderEngine.generateYaml(WorkflowBuilderEngine.WorkflowTemplate.ANDROID_GRADLE)
+            assertTrue(ciYaml.contains("assembleDebug bundleDebug"))
+            assertTrue(ciYaml.contains("tk-debug-dex-bundle.zip"))
+            assertTrue(ciYaml.contains("app-debug-aab"))
+
+            val storage = TkGitStorageManager(ctx).also { it.ensureHierarchyInitialized() }
+            File(nestedRoot, "build").mkdirs()
+            File(nestedRoot, "build/ignored.tmp").writeText("skip")
+            val srcZip = storage.exportCleanSourceZip(ciMeta).getOrThrow()
+            assertTrue(srcZip.exists() && srcZip.length() > 0L)
+            ZipFile(srcZip).use { zf ->
+                val entries = zf.entries().asSequence().map { it.name }.toList()
+                assertTrue(entries.any { it.endsWith("App.kt") })
+                assertFalse("Clean source ZIP must exclude build/ directory", entries.any { it.contains("/build/") || it.startsWith("build/") })
+            }
+
+            // Export .dex + manifest bundle ZIP from a real generated APK
+            val signingRepo = SigningRepository(ctx)
+            val apkRepo = ApkToolRepository(ctx)
+            val buildEngine = TkGitBuildEngine(
+                context = ctx,
+                storage = storage,
+                toolchainEngine = TkGitToolchainAndDependencyEngine(ctx, storage),
+                keystoreVerifier = TkGitKeystoreAndVerifierEngine(ctx, storage, signingRepo, apkRepo),
+                errorRepairEngine = TkGitErrorAndRepairEngine(storage),
+                signingRepo = signingRepo
+            )
+            val builtRes = runBlocking {
+                buildEngine.executeBuild(
+                    project = webMeta,
+                    config = TkGitBuildConfig(mode = TkGitBuildMode.AUTOMATIC, variant = TkGitVariant.DEBUG),
+                    selectedKeystore = null,
+                    keystorePassword = ""
+                ) { _, _, _, _, _ -> }
+            }
+            assertTrue(builtRes.success)
+            val dexZip = storage.exportDexInspectBundleZip(File(builtRes.outputApkPath!!), webMeta.id, builtRes.apkVerification).getOrThrow()
+            assertTrue(dexZip.exists() && dexZip.length() > 0L)
+            ZipFile(dexZip).use { zf ->
+                assertNotNull(zf.getEntry("classes.dex"))
+                assertNotNull(zf.getEntry("AndroidManifest.xml"))
+                assertNotNull(zf.getEntry("DEX_VERIFY_REPORT.txt"))
+            }
+
+            // 6. All 5 languages remain 100% translated (0 blank entries) and translate new diagnostic strings
+            val audit = LocalizationEngine.auditCompleteness()
+            assertTrue(audit.values.all { it.missingOrBlankKeys.isEmpty() && it.coveragePercent == 100 })
+            assertTrue(LocalizationEngine.translateUi("Build Diagnostics & Capability Indicator", "bn") != "Build Diagnostics & Capability Indicator")
+            assertTrue(LocalizationEngine.translateUi("Export Clean Source ZIP", "ar") != "Export Clean Source ZIP")
+        } finally {
+            scratch.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun kotlinStarterQuickBuildLabelsAndTkGitScaffolderWorkEndToEnd() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val repo = ProjectWorkspaceRepository(ctx)
+        val created = runBlocking { repo.createProject("TK Android Kotlin", ProjectType.ANDROID_KOTLIN) }
+        try {
+            assertEquals("com.tkofficial.tkandroidkotlin", created.packageId)
+            val projDir = File(created.directoryPath)
+
+            // 1. UI-AST extracts distinct Quick Note input & Live Notifications switch without duplicating Quick Note
+            val ast = KotlinUiAstCompilerEngine.compileProject(
+                projDir,
+                created,
+                BuildConfigSpec(appName = created.name, packageId = created.packageId)
+            )
+            assertTrue(ast.nodes.any { it.kind == "input" && it.text == "Quick Note" })
+            assertTrue(
+                "Expected distinct Live Notifications switch, got: ${ast.nodes.filter { it.kind == "switch" }}",
+                ast.nodes.any { it.kind == "switch" && it.text == "Live Notifications" }
+            )
+            assertFalse(ast.nodes.any { it.kind == "switch" && it.text == "Quick Note" })
+
+            // 2. Fresh Studio UI-AST Kotlin starter passes Quick Build (AUTO mode), TK Git readiness, and Diagnostics cleanly
+            val toolchain = runBlocking { ToolchainRepository(ctx).inspectToolchain() }
+            val pipeline = BuildPipelineEngine(ctx)
+            val signingRepo = SigningRepository(ctx)
+            val quickBuild = runBlocking {
+                pipeline.executeBuildWithConfig(
+                    project = created,
+                    mode = BuildMode.AUTO,
+                    profile = BuildProfile.DEBUG,
+                    config = BuildConfigSpec(appName = created.name, packageId = created.packageId),
+                    toolchainItems = toolchain,
+                    signingKey = null,
+                    signingPassword = "",
+                    signingRepo = signingRepo,
+                    onStageUpdate = { _, _, _ -> },
+                    onStepUpdate = {}
+                )
+            }
+            assertTrue("Fresh Kotlin starter should Quick Build cleanly: ${quickBuild.logLines.takeLast(5)}", quickBuild.success)
+            assertEquals("SIGNED_APK", quickBuild.artifactKind)
+
+            val storage = TkGitStorageManager(ctx).also { it.ensureHierarchyInitialized() }
+            val preAnalysis = TkGitProjectDetector.analyzeProjectDirectory(created.id, created.name, projDir)
+            assertFalse(preAnalysis.requiresUpstreamGradleDaemon)
+            val preAudit = TkGitToolchainAndDependencyEngine(ctx, storage).auditProjectToolchainAndDependencies(preAnalysis)
+            assertEquals(TkGitOfflineReadiness.READY_FOR_OFFLINE_BUILD, preAudit.readiness)
+            val preDiag = BuildDiagnosticsEngine.inspectProject(created, toolchain, tkGitAnalysis = preAnalysis)
+            assertEquals(BuildBoundaryKind.ON_DEVICE_READY, preDiag.boundaryKind)
+
+            // 3. TkGitBuildScaffolderEngine detects missing Gradle/CI files and scaffolds real build configuration
+            val missingBefore = TkGitBuildScaffolderEngine.inspectMissingBuildFiles(projDir, created.type)
+            assertTrue(missingBefore.contains("app/build.gradle.kts"))
+            assertTrue(missingBefore.contains("gradle/libs.versions.toml"))
+            assertTrue(missingBefore.contains(".github/workflows/tk_android_ci.yml"))
+
+            val scaffoldRes = TkGitBuildScaffolderEngine.scaffoldProjectBuildFiles(projDir, created)
+            assertTrue("Expected created build files: $scaffoldRes", scaffoldRes.createdFiles.contains("app/build.gradle.kts"))
+            assertTrue(TkGitBuildScaffolderEngine.inspectMissingBuildFiles(projDir, created.type).isEmpty())
+
+            val postAnalysis = TkGitProjectDetector.analyzeProjectDirectory(created.id, created.name, projDir)
+            assertEquals("Kotlin DSL (.kts)", postAnalysis.gradleDslLabel)
+            assertTrue(postAnalysis.hasVersionCatalog)
+            assertEquals("8.7.3", postAnalysis.agpVersion)
+            assertEquals("2.0.21", postAnalysis.kotlinPluginVersion)
+            assertEquals("8.9", postAnalysis.gradleWrapperVersion)
+            assertTrue(postAnalysis.modules.any { it.gradlePath == ":app" && it.declaredDependencies.isNotEmpty() })
+
+            val postDiag = BuildDiagnosticsEngine.inspectProject(created, toolchain, tkGitAnalysis = postAnalysis)
+            val ciItem = postDiag.items.firstOrNull { it.boundary == BuildBoundaryKind.ANDROID_SANDBOX_CI_REQUIRED }
+            assertNotNull(ciItem)
+            assertFalse("Diagnostics must not display .kt path under frameworks: ${ciItem?.reason}", ciItem?.reason?.contains("MainActivity.kt") == true)
+        } finally {
+            File(created.directoryPath).deleteRecursively()
         }
     }
 }

@@ -30,12 +30,21 @@ object TkGitProjectDetector {
             .filter { it.isFile }
             .toList()
 
-        val settingsKts = File(projectDir, "settings.gradle.kts").takeIf { it.exists() }
-        val settingsGroovy = File(projectDir, "settings.gradle").takeIf { it.exists() }
-        val wrapperProps = File(projectDir, "gradle/wrapper/gradle-wrapper.properties").takeIf { it.exists() }
-        val versionCatalog = File(projectDir, "gradle/libs.versions.toml").takeIf { it.exists() }
-        val rootBuildKts = File(projectDir, "build.gradle.kts").takeIf { it.exists() }
-        val rootBuildGroovy = File(projectDir, "build.gradle").takeIf { it.exists() }
+        fun depthFromRoot(file: File): Int =
+            runCatching { file.relativeTo(projectDir).path.replace('\\', '/').count { it == '/' } }.getOrDefault(99)
+
+        val settingsKts = allFiles.filter { it.name == "settings.gradle.kts" }.minByOrNull { depthFromRoot(it) }
+        val settingsGroovy = allFiles.filter { it.name == "settings.gradle" }.minByOrNull { depthFromRoot(it) }
+        val gradleRootDir = settingsKts?.parentFile ?: settingsGroovy?.parentFile ?: projectDir
+
+        val wrapperProps = File(gradleRootDir, "gradle/wrapper/gradle-wrapper.properties").takeIf { it.exists() }
+            ?: allFiles.filter { it.name == "gradle-wrapper.properties" }.minByOrNull { depthFromRoot(it) }
+        val versionCatalog = File(gradleRootDir, "gradle/libs.versions.toml").takeIf { it.exists() }
+            ?: allFiles.filter { it.name == "libs.versions.toml" }.minByOrNull { depthFromRoot(it) }
+        val rootBuildKts = File(gradleRootDir, "build.gradle.kts").takeIf { it.exists() }
+            ?: allFiles.filter { it.name == "build.gradle.kts" && it.parentFile?.canonicalPath == gradleRootDir.canonicalPath }.firstOrNull()
+        val rootBuildGroovy = File(gradleRootDir, "build.gradle").takeIf { it.exists() }
+            ?: allFiles.filter { it.name == "build.gradle" && it.parentFile?.canonicalPath == gradleRootDir.canonicalPath }.firstOrNull()
 
         val catalogMap = versionCatalog?.let { parseVersionCatalog(it.readText()) } ?: CatalogParsed()
         val gradleWrapperVer = wrapperProps?.let { parseGradleWrapperVersion(it.readText()) }
@@ -49,26 +58,31 @@ object TkGitProjectDetector {
         val settingsText = (settingsKts ?: settingsGroovy)?.readText().orEmpty()
         val declaredIncludes = parseIncludedModules(settingsText)
 
-        // Locate all Gradle module directories or single app/workspace
+        // Locate all Gradle module directories relative to gradleRootDir AND recursively from allFiles
         val discoveredModuleDirs = linkedSetOf<Pair<String, File>>()
         declaredIncludes.forEach { modPath ->
             val rel = modPath.trimStart(':').replace(':', File.separatorChar)
-            val dir = File(projectDir, rel)
+            val dir = File(gradleRootDir, rel)
             if (dir.exists() && dir.isDirectory) {
                 discoveredModuleDirs.add(modPath to dir)
             }
         }
-        // Also auto-discover subdirectories having build.gradle(.kts) if not explicitly listed
-        projectDir.listFiles()?.filter { it.isDirectory && it.name !in ignoredDirs }?.forEach { sub ->
-            if (File(sub, "build.gradle.kts").exists() || File(sub, "build.gradle").exists()) {
-                val modPath = ":${sub.name}"
-                if (discoveredModuleDirs.none { it.second.canonicalPath == sub.canonicalPath }) {
-                    discoveredModuleDirs.add(modPath to sub)
+        // Auto-discover any module directory containing build.gradle(.kts) other than the top-level settings root
+        allFiles.asSequence()
+            .filter { it.name == "build.gradle.kts" || it.name == "build.gradle" }
+            .mapNotNull { it.parentFile }
+            .distinctBy { it.canonicalPath }
+            .forEach { modDir ->
+                val isRootBuildWithSettings = (settingsKts != null || settingsGroovy != null) &&
+                    modDir.canonicalPath == gradleRootDir.canonicalPath
+                if (!isRootBuildWithSettings && discoveredModuleDirs.none { it.second.canonicalPath == modDir.canonicalPath }) {
+                    val relPath = runCatching { modDir.relativeTo(gradleRootDir).path.replace('\\', '/') }.getOrDefault(modDir.name)
+                    val modPath = if (relPath.isBlank() || relPath == ".") ":app" else ":" + relPath.replace('/', ':')
+                    discoveredModuleDirs.add(modPath to modDir)
                 }
             }
-        }
-        if (discoveredModuleDirs.isEmpty() && (File(projectDir, "build.gradle.kts").exists() || File(projectDir, "build.gradle").exists())) {
-            discoveredModuleDirs.add(":app" to projectDir)
+        if (discoveredModuleDirs.isEmpty() && (rootBuildKts != null || rootBuildGroovy != null)) {
+            discoveredModuleDirs.add(":app" to gradleRootDir)
         }
 
         val modules = mutableListOf<TkGitModuleInfo>()
@@ -112,9 +126,9 @@ object TkGitProjectDetector {
             usesKts && usesGroovy -> "Mixed Kotlin DSL + Groovy"
             usesKts -> "Kotlin DSL (.kts)"
             usesGroovy -> "Groovy (.gradle)"
-            File(projectDir, "next.config.js").exists() || File(projectDir, "next.config.mjs").exists() || File(projectDir, "next.config.ts").exists() -> "Next.js Web"
-            File(projectDir, "vite.config.ts").exists() || File(projectDir, "vite.config.js").exists() -> "Vite Web"
-            File(projectDir, "package.json").exists() -> "Web / Node Workspace"
+            allFiles.any { it.name == "next.config.js" || it.name == "next.config.mjs" || it.name == "next.config.ts" } -> "Next.js Web"
+            allFiles.any { it.name == "vite.config.ts" || it.name == "vite.config.js" } -> "Vite Web"
+            allFiles.any { it.name == "package.json" } -> "Web / Node Workspace"
             else -> "No Gradle Scripts"
         }
 
@@ -129,11 +143,13 @@ object TkGitProjectDetector {
             else -> TkGitBuildTypeKind.BLANK_OR_CUSTOM
         }
 
-        val allExternalDeps = modules.flatMap { it.declaredDependencies }.distinct()
+        val allExternalDeps = (modules.flatMap { it.declaredDependencies } + catalogMap.libraries.values).distinct()
         val hasExternalDeps = allExternalDeps.isNotEmpty()
         val hasCatalogEntries = catalogMap.libraries.isNotEmpty() || catalogMap.plugins.isNotEmpty()
-        val externalImportPrefixes = listOf(
-            "import androidx.compose.",
+        val hasGradleScriptsAnywhere = settingsKts != null || settingsGroovy != null ||
+            rootBuildKts != null || rootBuildGroovy != null || modules.isNotEmpty() ||
+            versionCatalog != null || allFiles.any { it.name == "build.gradle.kts" || it.name == "build.gradle" }
+        val nonUiExternalPrefixes = listOf(
             "import androidx.room.",
             "import androidx.lifecycle.",
             "import androidx.navigation.",
@@ -147,9 +163,11 @@ object TkGitProjectDetector {
             "import io.ktor.",
             "import kotlinx.serialization."
         )
+        val externalImportPrefixes = listOf("import androidx.compose.") + nonUiExternalPrefixes
         val externalImports = linkedSetOf<String>()
-        allFiles.asSequence()
-            .filter { it.extension.equals("kt", true) || it.extension.equals("java", true) }
+        var hasNonUiExternalImport = false
+        val codeFiles = allFiles.filter { it.extension.equals("kt", true) || it.extension.equals("java", true) }
+        codeFiles
             .take(120)
             .forEach { srcFile ->
                 runCatching {
@@ -159,13 +177,24 @@ object TkGitProjectDetector {
                             val matched = externalImportPrefixes.firstOrNull { trimmed.startsWith(it) }
                             if (matched != null) {
                                 externalImports.add(matched.removePrefix("import ").trimEnd('.'))
+                                if (nonUiExternalPrefixes.any { trimmed.startsWith(it) }) {
+                                    hasNonUiExternalImport = true
+                                }
                             }
                         }
                     }
                 }
             }
+        val jarOrAarPresent = allFiles.any { it.extension.lowercase() in setOf("jar", "aar") }
+        val isLightweightStudioUiAst = !hasGradleScriptsAnywhere &&
+            !hasCatalogEntries &&
+            !hasNdk &&
+            !jarOrAarPresent &&
+            !hasNonUiExternalImport &&
+            codeFiles.size <= 16
+        val effectiveExternalFrameworkImports = if (isLightweightStudioUiAst) emptyList() else externalImports.toList()
         val requiresUpstreamGradle = hasExternalDeps || modules.size > 1 || hasNdk ||
-            hasCatalogEntries || externalImports.isNotEmpty() ||
+            hasCatalogEntries || effectiveExternalFrameworkImports.isNotEmpty() ||
             modules.any { mod -> mod.declaredPlugins.any { p -> p.contains("compose") || p.contains("ksp") || p.contains("kapt") || p.contains("hilt") || p.contains("android") } }
 
         val uiAstSupported = !hasNdk && (totalKt > 0 || totalJava > 0 || totalXml > 0)
@@ -177,7 +206,7 @@ object TkGitProjectDetector {
             projectRootPath = projectDir.absolutePath,
             buildTypeKind = buildTypeKind,
             gradleDslLabel = gradleDslLabel,
-            hasGradleWrapper = File(projectDir, "gradlew").exists() || wrapperProps != null,
+            hasGradleWrapper = File(gradleRootDir, "gradlew").exists() || wrapperProps != null,
             gradleWrapperVersion = gradleWrapperVer,
             hasVersionCatalog = versionCatalog != null,
             agpVersion = agpVer,
@@ -201,7 +230,7 @@ object TkGitProjectDetector {
             requiresUpstreamGradleDaemon = requiresUpstreamGradle,
             securityWarnings = securityWarnings,
             analyzedAt = System.currentTimeMillis(),
-            externalFrameworkImports = externalImports.toList()
+            externalFrameworkImports = effectiveExternalFrameworkImports
         )
     }
 

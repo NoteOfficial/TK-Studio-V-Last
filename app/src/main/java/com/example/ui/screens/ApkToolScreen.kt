@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Download
@@ -51,6 +54,8 @@ import com.example.data.ApkToolRepository
 import com.example.data.LocalStrings
 import com.example.data.tr
 import com.example.model.ApkInspectionReport
+import com.example.model.ApkToolSubSection
+import com.example.model.InstalledAppEntry
 import com.example.model.SigningKeyInfo
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
@@ -63,6 +68,11 @@ import com.example.ui.components.StudioSecondaryButton
 import com.example.ui.components.TaskLoadingCard
 import com.example.ui.components.VerificationCheckCanvas
 import com.example.ui.components.formatBytes
+import com.example.ui.screens.apktool.AntiSplitMergerPanel
+import com.example.ui.screens.apktool.ApkCompressorPanel
+import com.example.ui.screens.apktool.ApkToolDiagnosticIndicatorCard
+import com.example.ui.screens.apktool.ApkToolExecutionConsoleCard
+import com.example.ui.screens.apktool.ApkToolOutputAndSigningCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StudioTheme
 import com.example.viewmodel.StudioUiState
@@ -81,6 +91,18 @@ fun ApkToolScreen(
     onDownloadApkToDownloads: (File, () -> Unit) -> Unit,
     onNavigateSigningWizard: () -> Unit,
     onNavigateBuildCenter: () -> Unit,
+    onSelectSection: (ApkToolSubSection) -> Unit = {},
+    onToggleSignOutput: (Boolean) -> Unit = {},
+    onToggleStripJunk: (Boolean) -> Unit = {},
+    onMergeSplitArchiveUri: (Uri, SigningKeyInfo?, String) -> Unit = { _, _, _ -> },
+    onLoadInstalledApps: (Boolean, Boolean) -> Unit = { _, _ -> },
+    onMergeInstalledApp: (InstalledAppEntry, SigningKeyInfo?, String) -> Unit = { _, _, _ -> },
+    onCompressApkUri: (Uri, SigningKeyInfo?, String) -> Unit = { _, _, _ -> },
+    onCompressApkFile: (File, SigningKeyInfo?, String) -> Unit = { _, _, _ -> },
+    onClearExecutionLogs: () -> Unit = {},
+    onDismissDiagnostic: () -> Unit = {},
+    onFolderPermissionGranted: (Uri?) -> Unit = {},
+    onRefreshPermissions: () -> Unit = {},
     onInstallApk: ((File) -> Unit)? = null,
     onShowMessage: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -100,6 +122,13 @@ fun ApkToolScreen(
     val secondaryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onInspectApkUri(uri, true)
     }
+    val diagFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) onFolderPermissionGranted(uri)
+    }
+    val diagUnknownSourcesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        onRefreshPermissions()
+    }
+
     var pendingSaveFile by remember { mutableStateOf<File?>(null) }
     val saveApkLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
@@ -125,125 +154,71 @@ fun ApkToolScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(str.navApkTool, style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text(tr("Inspector • Verify • Compare • Extract • Hash"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("AntiSplit M • Compressor • Inspector • Sign • Align"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
+                if (state.apkToolSection == ApkToolSubSection.INSPECTOR) {
+                    SoftChip(
+                        label = if (compareMode) "Compare On" else "Compare",
+                        selected = compareMode,
+                        icon = Icons.AutoMirrored.Rounded.CompareArrows,
+                        onClick = { compareMode = !compareMode }
+                    )
+                }
+            }
+        }
+
+        // Section Switcher Pills: Inspector & Sign | AntiSplit Merger | APK Compressor
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 SoftChip(
-                    label = if (compareMode) "Compare On" else "Compare",
-                    selected = compareMode,
-                    icon = Icons.AutoMirrored.Rounded.CompareArrows,
-                    onClick = { compareMode = !compareMode }
+                    label = ApkToolSubSection.INSPECTOR.label,
+                    selected = state.apkToolSection == ApkToolSubSection.INSPECTOR,
+                    icon = Icons.Rounded.VerifiedUser,
+                    onClick = { onSelectSection(ApkToolSubSection.INSPECTOR) },
+                    modifier = Modifier.testTag("apk_section_inspector")
+                )
+                SoftChip(
+                    label = ApkToolSubSection.ANTISPLIT.label,
+                    selected = state.apkToolSection == ApkToolSubSection.ANTISPLIT,
+                    icon = Icons.AutoMirrored.Rounded.MergeType,
+                    onClick = { onSelectSection(ApkToolSubSection.ANTISPLIT) },
+                    modifier = Modifier.testTag("apk_section_antisplit")
+                )
+                SoftChip(
+                    label = ApkToolSubSection.COMPRESSOR.label,
+                    selected = state.apkToolSection == ApkToolSubSection.COMPRESSOR,
+                    icon = Icons.Rounded.Compress,
+                    onClick = { onSelectSection(ApkToolSubSection.COMPRESSOR) },
+                    modifier = Modifier.testTag("apk_section_compressor")
                 )
             }
         }
 
-        // Hub Action Bar
-        item {
-            GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StudioPrimaryButton(
-                        text = "Inspect This App",
-                        icon = Icons.Rounded.Android,
-                        onClick = onInspectSelfApk,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("apk_inspect_self_button")
-                    )
-                    StudioSecondaryButton(
-                        text = "Pick APK",
-                        icon = Icons.Rounded.FolderOpen,
-                        onClick = { primaryPicker.launch(arrayOf("application/vnd.android.package-archive", "application/zip", "*/*")) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("apk_pick_file_button")
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SoftChip(label = str.buildCenter, selected = false, onClick = onNavigateBuildCenter)
-                    SoftChip(label = str.signingKeys, selected = false, icon = Icons.Rounded.VerifiedUser, onClick = onNavigateSigningWizard)
-                    if (report != null) {
-                        SoftChip(
-                            label = "ZipAlign",
-                            selected = false,
-                            icon = Icons.Rounded.Compress,
-                            onClick = onAlignPrimaryApk,
-                            modifier = Modifier.testTag("apk_zipalign_button")
-                        )
-                        SoftChip(
-                            label = "Sign APK",
-                            selected = false,
-                            icon = Icons.Rounded.Key,
-                            onClick = {
-                                selectedVaultKey = state.signingKeys.firstOrNull()
-                                keyPassword = ""
-                                showSignDialog = true
-                            },
-                            modifier = Modifier.testTag("apk_sign_button")
-                        )
-                        SoftChip(label = "Extract", selected = false, icon = Icons.Rounded.Unarchive, onClick = onExtractPrimaryApk)
-                        SoftChip(
-                            label = "Download APK",
-                            selected = true,
-                            icon = Icons.Rounded.Download,
-                            onClick = {
-                                val src = File(report.filePath)
-                                onDownloadApkToDownloads(src) {
-                                    pendingSaveFile = src
-                                    saveApkLauncher.launch(src.name)
+        // Diagnostic Error Indicator (always surfaced cleanly when an error occurs)
+        if (state.apkDiagnostic != null) {
+            item {
+                ApkToolDiagnosticIndicatorCard(
+                    diagnostic = state.apkDiagnostic,
+                    onDismiss = onDismissDiagnostic,
+                    onGrantFolder = { diagFolderLauncher.launch(null) },
+                    onAllowInstallPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            runCatching {
+                                val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                                    data = Uri.parse("package:${context.packageName}")
                                 }
-                            },
-                            modifier = Modifier.testTag("apk_download_button")
-                        )
-                        SoftChip(
-                            label = "Save As...",
-                            selected = false,
-                            icon = Icons.Rounded.Download,
-                            onClick = {
-                                val src = File(report.filePath)
-                                pendingSaveFile = src
-                                saveApkLauncher.launch(src.name)
+                                diagUnknownSourcesLauncher.launch(intent)
                             }
-                        )
-                        SoftChip(
-                            label = "Share",
-                            selected = false,
-                            icon = Icons.Rounded.Share,
-                            onClick = {
-                                runCatching {
-                                    val intent = apkRepo.createShareApkIntent(File(report.filePath))
-                                    context.startActivity(Intent.createChooser(intent, "Share APK"))
-                                }.onFailure { onShowMessage("Share unavailable: ${it.message}", true) }
-                            }
-                        )
-                        if (report.isValidApk) {
-                            SoftChip(
-                                label = "Install Handoff",
-                                selected = false,
-                                icon = Icons.Rounded.InstallMobile,
-                                onClick = {
-                                    val targetFile = File(report.filePath)
-                                    if (onInstallApk != null) {
-                                        onInstallApk(targetFile)
-                                    } else {
-                                        apkRepo.launchApkInstaller(context, targetFile).onFailure {
-                                            onShowMessage("System installer unavailable: ${it.message}", true)
-                                        }
-                                    }
-                                }
-                            )
                         }
                     }
-                }
+                )
             }
         }
 
@@ -251,134 +226,325 @@ fun ApkToolScreen(
             item {
                 TaskLoadingCard(
                     stageLabel = state.apkTaskLabel,
-                    detailText = "Streaming archive entries and computing cryptographic digests...",
+                    detailText = "Running native Java APK engine pipeline & verification...",
                     progressFraction = state.apkTaskProgress
                 )
             }
         }
 
-        if (state.apkError != null) {
+        // Shared Output Folder, Signing Toggle (ON/OFF), & Device Permission Card in AntiSplit & Compressor modes
+        if (state.apkToolSection != ApkToolSubSection.INSPECTOR) {
             item {
-                ErrorStateView(
-                    title = "APK Inspection Failed",
-                    reason = state.apkError,
-                    onRetry = onInspectSelfApk
+                ApkToolOutputAndSigningCard(
+                    state = state,
+                    selectedSigningKey = selectedVaultKey,
+                    signingPassword = keyPassword,
+                    onSelectSigningKey = { selectedVaultKey = it },
+                    onSigningPasswordChange = { keyPassword = it },
+                    onToggleSignOutput = onToggleSignOutput,
+                    onFolderGranted = onFolderPermissionGranted,
+                    onRefreshPermissions = onRefreshPermissions
                 )
             }
         }
 
-        // Compare Mode Section
-        if (compareMode) {
-            item {
-                GlassCard(glowAccent = p.violet, contentPadding = PaddingValues(14.dp)) {
-                    Text(tr("Compare Two APKs"), style = MaterialTheme.typography.titleMedium, color = p.text)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        StudioSecondaryButton(
-                            text = report?.fileName?.take(14) ?: "Select Left APK",
-                            onClick = { primaryPicker.launch(arrayOf("*/*")) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        StudioSecondaryButton(
-                            text = state.secondaryApkReport?.fileName?.take(14) ?: "Select Right APK",
-                            onClick = { secondaryPicker.launch(arrayOf("*/*")) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    state.apkComparison?.let { cmp ->
-                        Spacer(Modifier.height(10.dp))
-                        val sign = if (cmp.sizeDeltaBytes >= 0) "+" else ""
-                        Text(
-                            tr("Size Delta: $sign${formatBytes(cmp.sizeDeltaBytes)} • SHA Match: ${cmp.sha256Match} • Sig Match: ${cmp.signatureMatch}"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = p.cyan
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            tr("Added: ${cmp.addedFiles.size} • Removed: ${cmp.removedFiles.size} • Modified: ${cmp.modifiedFiles.size}"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = p.text
-                        )
-                        if (cmp.addedPermissions.isNotEmpty() || cmp.removedPermissions.isNotEmpty()) {
-                            Text(
-                                "+${tr("Perms")}: ${cmp.addedPermissions.size} | -${tr("Perms")}: ${cmp.removedPermissions.size}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = p.warning
+        when (state.apkToolSection) {
+            ApkToolSubSection.ANTISPLIT -> {
+                item {
+                    AntiSplitMergerPanel(
+                        state = state,
+                        apkRepo = apkRepo,
+                        onPickSplitArchiveUri = { uri -> onMergeSplitArchiveUri(uri, selectedVaultKey, keyPassword) },
+                        onLoadInstalledApps = onLoadInstalledApps,
+                        onMergeInstalledApp = { app -> onMergeInstalledApp(app, selectedVaultKey, keyPassword) },
+                        onCompressMergedApk = { mergedFile ->
+                            onSelectSection(ApkToolSubSection.COMPRESSOR)
+                            onCompressApkFile(mergedFile, selectedVaultKey, keyPassword)
+                        },
+                        onDownloadApk = onDownloadApkToDownloads,
+                        onSaveApkAs = { file ->
+                            pendingSaveFile = file
+                            saveApkLauncher.launch(file.name)
+                        },
+                        onInstallApk = onInstallApk,
+                        onShowMessage = onShowMessage
+                    )
+                }
+            }
+
+            ApkToolSubSection.COMPRESSOR -> {
+                item {
+                    ApkCompressorPanel(
+                        state = state,
+                        apkRepo = apkRepo,
+                        onPickApkToCompressUri = { uri -> onCompressApkUri(uri, selectedVaultKey, keyPassword) },
+                        onCompressLoadedApk = { file -> onCompressApkFile(file, selectedVaultKey, keyPassword) },
+                        onToggleStripJunk = onToggleStripJunk,
+                        onDownloadApk = onDownloadApkToDownloads,
+                        onSaveApkAs = { file ->
+                            pendingSaveFile = file
+                            saveApkLauncher.launch(file.name)
+                        },
+                        onInstallApk = onInstallApk,
+                        onShowMessage = onShowMessage
+                    )
+                }
+            }
+
+            ApkToolSubSection.INSPECTOR -> {
+                // Hub Action Bar
+                item {
+                    GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StudioPrimaryButton(
+                                text = "Inspect This App",
+                                icon = Icons.Rounded.Android,
+                                onClick = onInspectSelfApk,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("apk_inspect_self_button")
+                            )
+                            StudioSecondaryButton(
+                                text = "Pick APK",
+                                icon = Icons.Rounded.FolderOpen,
+                                onClick = { primaryPicker.launch(arrayOf("application/vnd.android.package-archive", "application/zip", "*/*")) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("apk_pick_file_button")
                             )
                         }
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SoftChip(label = str.buildCenter, selected = false, onClick = onNavigateBuildCenter)
+                            SoftChip(label = str.signingKeys, selected = false, icon = Icons.Rounded.VerifiedUser, onClick = onNavigateSigningWizard)
+                            if (report != null) {
+                                SoftChip(
+                                    label = "ZipAlign",
+                                    selected = false,
+                                    icon = Icons.Rounded.Compress,
+                                    onClick = onAlignPrimaryApk,
+                                    modifier = Modifier.testTag("apk_zipalign_button")
+                                )
+                                SoftChip(
+                                    label = "Compress",
+                                    selected = false,
+                                    icon = Icons.Rounded.Compress,
+                                    onClick = {
+                                        onSelectSection(ApkToolSubSection.COMPRESSOR)
+                                        onCompressApkFile(File(report.filePath), selectedVaultKey, keyPassword)
+                                    },
+                                    modifier = Modifier.testTag("apk_quick_compress_button")
+                                )
+                                SoftChip(
+                                    label = "Sign APK",
+                                    selected = false,
+                                    icon = Icons.Rounded.Key,
+                                    onClick = {
+                                        selectedVaultKey = state.signingKeys.firstOrNull()
+                                        keyPassword = ""
+                                        showSignDialog = true
+                                    },
+                                    modifier = Modifier.testTag("apk_sign_button")
+                                )
+                                SoftChip(label = "Extract", selected = false, icon = Icons.Rounded.Unarchive, onClick = onExtractPrimaryApk)
+                                SoftChip(
+                                    label = "Download APK",
+                                    selected = true,
+                                    icon = Icons.Rounded.Download,
+                                    onClick = {
+                                        val src = File(report.filePath)
+                                        onDownloadApkToDownloads(src) {
+                                            pendingSaveFile = src
+                                            saveApkLauncher.launch(src.name)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("apk_download_button")
+                                )
+                                SoftChip(
+                                    label = "Save As...",
+                                    selected = false,
+                                    icon = Icons.Rounded.Download,
+                                    onClick = {
+                                        val src = File(report.filePath)
+                                        pendingSaveFile = src
+                                        saveApkLauncher.launch(src.name)
+                                    }
+                                )
+                                SoftChip(
+                                    label = "Share",
+                                    selected = false,
+                                    icon = Icons.Rounded.Share,
+                                    onClick = {
+                                        runCatching {
+                                            val intent = apkRepo.createShareApkIntent(File(report.filePath))
+                                            context.startActivity(Intent.createChooser(intent, "Share APK"))
+                                        }.onFailure { onShowMessage("Share unavailable: ${it.message}", true) }
+                                    }
+                                )
+                                if (report.isValidApk) {
+                                    SoftChip(
+                                        label = "Install Handoff",
+                                        selected = false,
+                                        icon = Icons.Rounded.InstallMobile,
+                                        onClick = {
+                                            val targetFile = File(report.filePath)
+                                            if (onInstallApk != null) {
+                                                onInstallApk(targetFile)
+                                            } else {
+                                                apkRepo.launchApkInstaller(context, targetFile).onFailure {
+                                                    onShowMessage("System installer unavailable: ${it.message}", true)
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        if (report == null) {
-            item {
-                EmptyStateView(
-                    title = "No APK Loaded",
-                    description = "Tap 'Inspect This App' or pick an .apk archive.",
-                    actionLabel = "Inspect This App",
-                    onAction = onInspectSelfApk
-                )
-            }
-        } else {
-            // 5 Inspector Tabs
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    tabs.forEachIndexed { idx, label ->
-                        SoftChip(
-                            label = label,
-                            selected = inspectorTab == idx,
-                            onClick = { inspectorTab = idx },
-                            modifier = Modifier.testTag("apk_tab_${label.lowercase()}")
+                if (state.apkError != null && state.apkDiagnostic == null) {
+                    item {
+                        ErrorStateView(
+                            title = "APK Inspection Failed",
+                            reason = state.apkError,
+                            onRetry = onInspectSelfApk
                         )
                     }
                 }
-            }
 
-            when (inspectorTab) {
-                0 -> item { ApkOverviewTab(report) }
-                1 -> {
-                    if (report.permissions.isEmpty()) {
-                        item {
-                            GlassCard {
-                                Text(tr("No requested permissions found in AndroidManifest.xml."), color = p.textSecondary)
+                // Compare Mode Section
+                if (compareMode) {
+                    item {
+                        GlassCard(glowAccent = p.violet, contentPadding = PaddingValues(14.dp)) {
+                            Text(tr("Compare Two APKs"), style = MaterialTheme.typography.titleMedium, color = p.text)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                StudioSecondaryButton(
+                                    text = report?.fileName?.take(14) ?: "Select Left APK",
+                                    onClick = { primaryPicker.launch(arrayOf("*/*")) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StudioSecondaryButton(
+                                    text = state.secondaryApkReport?.fileName?.take(14) ?: "Select Right APK",
+                                    onClick = { secondaryPicker.launch(arrayOf("*/*")) },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
-                        }
-                    } else {
-                        items(report.permissions) { perm ->
-                            GlassCard(contentPadding = PaddingValues(12.dp)) {
-                                Text(perm, style = MaterialTheme.typography.bodyMedium, fontFamily = JetBrainsMonoFontFamily, color = p.text)
+                            state.apkComparison?.let { cmp ->
+                                Spacer(Modifier.height(10.dp))
+                                val sign = if (cmp.sizeDeltaBytes >= 0) "+" else ""
+                                Text(
+                                    tr("Size Delta: $sign${formatBytes(cmp.sizeDeltaBytes)} • SHA Match: ${cmp.sha256Match} • Sig Match: ${cmp.signatureMatch}"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = p.cyan
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    tr("Added: ${cmp.addedFiles.size} • Removed: ${cmp.removedFiles.size} • Modified: ${cmp.modifiedFiles.size}"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = p.text
+                                )
+                                if (cmp.addedPermissions.isNotEmpty() || cmp.removedPermissions.isNotEmpty()) {
+                                    Text(
+                                        "+${tr("Perms")}: ${cmp.addedPermissions.size} | -${tr("Perms")}: ${cmp.removedPermissions.size}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = p.warning
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                2 -> item { ApkComponentsTab(report) }
-                3 -> {
-                    items(report.entries.take(120), key = { it.path }) { entry ->
-                        GlassCard(contentPadding = PaddingValues(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(entry.path, style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFontFamily, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${entry.method} • ${formatBytes(entry.uncompressedSize)}", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
-                                }
-                                StatusPill(
-                                    text = if (entry.isAligned) "Aligned" else "Unaligned",
-                                    color = if (entry.isAligned) p.success else p.warning
+
+                if (report == null) {
+                    item {
+                        EmptyStateView(
+                            title = "No APK Loaded",
+                            description = "Tap 'Inspect This App' or pick an .apk archive.",
+                            actionLabel = "Inspect This App",
+                            onAction = onInspectSelfApk
+                        )
+                    }
+                } else {
+                    // 5 Inspector Tabs
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            tabs.forEachIndexed { idx, label ->
+                                SoftChip(
+                                    label = label,
+                                    selected = inspectorTab == idx,
+                                    onClick = { inspectorTab = idx },
+                                    modifier = Modifier.testTag("apk_tab_${label.lowercase()}")
                                 )
                             }
                         }
                     }
+
+                    when (inspectorTab) {
+                        0 -> item { ApkOverviewTab(report) }
+                        1 -> {
+                            if (report.permissions.isEmpty()) {
+                                item {
+                                    GlassCard {
+                                        Text(tr("No requested permissions found in AndroidManifest.xml."), color = p.textSecondary)
+                                    }
+                                }
+                            } else {
+                                items(report.permissions) { perm ->
+                                    GlassCard(contentPadding = PaddingValues(12.dp)) {
+                                        Text(perm, style = MaterialTheme.typography.bodyMedium, fontFamily = JetBrainsMonoFontFamily, color = p.text)
+                                    }
+                                }
+                            }
+                        }
+                        2 -> item { ApkComponentsTab(report) }
+                        3 -> {
+                            items(report.entries.take(120), key = { it.path }) { entry ->
+                                GlassCard(contentPadding = PaddingValues(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(entry.path, style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFontFamily, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${entry.method} • ${formatBytes(entry.uncompressedSize)}", style = MaterialTheme.typography.labelSmall, color = p.textSecondary)
+                                        }
+                                        StatusPill(
+                                            text = if (entry.isAligned) "Aligned" else "Unaligned",
+                                            color = if (entry.isAligned) p.success else p.warning
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        4 -> item { ApkSignatureTab(report) }
+                    }
                 }
-                4 -> item { ApkSignatureTab(report) }
+            }
+        }
+
+        // Live Execution Console shown whenever logs exist or inside AntiSplit/Compressor
+        if (state.apkExecutionLogs.isNotEmpty() || state.apkToolSection != ApkToolSubSection.INSPECTOR) {
+            item {
+                ApkToolExecutionConsoleCard(
+                    logs = state.apkExecutionLogs,
+                    onClear = onClearExecutionLogs
+                )
             }
         }
     }

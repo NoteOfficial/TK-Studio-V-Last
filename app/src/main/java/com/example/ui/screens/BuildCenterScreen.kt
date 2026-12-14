@@ -63,6 +63,7 @@ import com.example.model.BuildProfile
 import com.example.model.BuildRecord
 import com.example.model.BuildReportFormat
 import com.example.model.ProjectType
+import com.example.ui.components.BuildDiagnosticsCard
 import com.example.ui.components.CircuitBuildLoader
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GlassCard
@@ -583,6 +584,16 @@ fun BuildCenterScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Unified Build Diagnostics & Capability Indicator
+        state.buildDiagnosticsReport?.let { diagRep ->
+            item {
+                BuildDiagnosticsCard(
+                    report = diagRep,
+                    testTagName = "build_center_diagnostics_card"
+                )
             }
         }
 

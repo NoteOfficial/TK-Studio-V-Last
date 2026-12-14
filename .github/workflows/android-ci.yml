@@ -73,21 +73,26 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Debug APK
+      - name: Build Debug APK & App Bundle (AAB)
         run: >
-          gradle :app:assembleDebug
+          gradle :app:assembleDebug :app:bundleDebug
           "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           -Dorg.gradle.workers.max=2
           --no-configuration-cache
           --stacktrace
 
-      - name: Verify Debug APK Binary
+      - name: Verify Debug APK, AAB & .DEX Binary Bundle
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APK_FILE=$(ls -1 app/build/outputs/apk/debug/*.apk | head -n 1)
+          AAB_FILE=$(ls -1 app/build/outputs/bundle/debug/*.aab | head -n 1)
           test -f "$APK_FILE"
-          ls -lh "$APK_FILE"
-          sha256sum "$APK_FILE"
+          test -f "$AAB_FILE"
+          ls -lh "$APK_FILE" "$AAB_FILE"
+          sha256sum "$APK_FILE" "$AAB_FILE"
+          mkdir -p dex-bundle
+          unzip -o "$APK_FILE" "classes*.dex" "AndroidManifest.xml" "resources.arsc" -d dex-bundle/
+          (cd dex-bundle && sha256sum * > SHA256SUMS.txt && zip -r tk-studio-dex-bundle.zip .)
           if [ -x "$SDK_DIR/build-tools/36.0.0/apksigner" ]; then
             "$SDK_DIR/build-tools/36.0.0/apksigner" verify --verbose "$APK_FILE"
           fi
@@ -100,6 +105,22 @@ jobs:
         with:
           name: tk-studio-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload Debug AAB Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: tk-studio-debug-aab
+          path: app/build/outputs/bundle/debug/*.aab
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload Debug .DEX Bundle ZIP
+        uses: actions/upload-artifact@v6
+        with:
+          name: tk-studio-debug-dex-zip
+          path: dex-bundle/tk-studio-dex-bundle.zip
           retention-days: 14
           if-no-files-found: error
 

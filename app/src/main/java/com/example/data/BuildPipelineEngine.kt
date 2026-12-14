@@ -676,13 +676,14 @@ class BuildPipelineEngine(private val context: Context) {
         profile: BuildProfile,
         onStageUpdate: (BuildStage, Float?, String) -> Unit
     ): BuildRecord {
+        val fallbackPkg = "com.tkofficial." + project.name.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" }
         return executeBuildWithConfig(
             project = project,
             mode = BuildMode.AUTO,
             profile = profile,
             config = BuildConfigSpec(
                 appName = project.name,
-                packageId = project.packageId.ifBlank { "com.tkofficial.app" }
+                packageId = project.packageId.ifBlank { fallbackPkg }
             ),
             toolchainItems = emptyList(),
             signingKey = null,
@@ -829,9 +830,15 @@ class BuildPipelineEngine(private val context: Context) {
                     "Profile=${profile.label}, Mode=${mode.label}, Execution=$modeLabel" to Unit
                 }
 
+                val isWebApkBuild = project.type == ProjectType.WEB_APP ||
+                    project.type == ProjectType.WEB_TO_APK ||
+                    project.type == ProjectType.NEXT_JS ||
+                    project.type == ProjectType.PYTHON ||
+                    (project.type != ProjectType.ANDROID_KOTLIN && project.type != ProjectType.JAVA_ANDROID && hasHtmlEntry(dir, project.entryFile))
+
                 // Step 6: Toolchain & Native Compatibility Verification
                 val nativeReport = runStep(6, "Toolchain & Compatibility Audit", BuildStage.SCANNING, 0.34f) {
-                    val report = if (project.type == ProjectType.ANDROID_KOTLIN || project.type == ProjectType.JAVA_ANDROID || profile == BuildProfile.NATIVE) {
+                    val report = if (!isWebApkBuild && (project.type == ProjectType.ANDROID_KOTLIN || project.type == ProjectType.JAVA_ANDROID || profile == BuildProfile.NATIVE)) {
                         NativeCompatibilityAnalyzer.analyze(dir, project, toolchainItems)
                     } else null
 
@@ -889,12 +896,6 @@ class BuildPipelineEngine(private val context: Context) {
                     }
                     msg to eval
                 }
-
-                val isWebApkBuild = project.type == ProjectType.WEB_APP ||
-                    project.type == ProjectType.WEB_TO_APK ||
-                    project.type == ProjectType.NEXT_JS ||
-                    project.type == ProjectType.PYTHON ||
-                    (project.type != ProjectType.ANDROID_KOTLIN && project.type != ProjectType.JAVA_ANDROID && hasHtmlEntry(dir, project.entryFile))
 
                 // Step 8: AndroidManifest Validation
                 runStep(8, "Manifest Merge & Schema Validation", BuildStage.VALIDATING, 0.46f) {

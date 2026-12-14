@@ -74,6 +74,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ApkToolRepository
+import com.example.data.GitHubRepository
 import com.example.data.LocalStrings
 import com.example.data.tr
 import com.example.data.db.TkGitBuildHistoryEntity
@@ -85,7 +86,9 @@ import com.example.data.tkgit.TkGitRepairProposal
 import com.example.data.tkgit.TkGitStageState
 import com.example.data.tkgit.TkGitUiState
 import com.example.data.tkgit.TkGitVariant
+import com.example.model.CiArtifactInfo
 import com.example.model.ProjectMetadata
+import com.example.ui.components.BuildDiagnosticsCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftChip
 import com.example.ui.components.SoftControl
@@ -148,6 +151,13 @@ fun TkGitDashboardScreen(
     onOpenExplorer: (ProjectMetadata) -> Unit,
     onInstallApk: ((File) -> Unit)? = null,
     onBuildViaGitCi: ((ProjectMetadata) -> Unit)? = null,
+    githubRepoSlug: String = "",
+    githubOverview: GitHubRepository.RepoOverview? = null,
+    isLoadingGitCi: Boolean = false,
+    isDownloadingArtifact: Boolean = false,
+    onTriggerCiWorkflow: ((Long) -> Unit)? = null,
+    onRefreshCiOverview: (() -> Unit)? = null,
+    onDownloadCiArtifact: ((CiArtifactInfo) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -171,6 +181,13 @@ fun TkGitDashboardScreen(
     }
     val saveAabLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val f = pendingSaveApk
+        if (uri != null && f != null) onSaveApkToUri(f, uri)
+        pendingSaveApk = null
+    }
+    val saveZipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         val f = pendingSaveApk
         if (uri != null && f != null) onSaveApkToUri(f, uri)
@@ -339,6 +356,45 @@ fun TkGitDashboardScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+                            if (selectedProject != null) {
+                                Spacer(Modifier.height(8.dp))
+                                StudioSecondaryButton(
+                                    text = "Export Clean Source ZIP",
+                                    icon = Icons.Rounded.Save,
+                                    onClick = { controller.exportProjectSourceZip(selectedProject) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tk_git_export_source_zip_button")
+                                )
+                                if (tkGitState.missingBuildFiles.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = "${tr("Missing build/CI files:")} ${tkGitState.missingBuildFiles.take(4).joinToString(", ")}" +
+                                            if (tkGitState.missingBuildFiles.size > 4) " (+${tkGitState.missingBuildFiles.size - 4})" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = p.warning
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    StudioSecondaryButton(
+                                        text = "Add Gradle & CI Build Files",
+                                        icon = Icons.Rounded.Build,
+                                        onClick = { controller.scaffoldGradleAndCiFiles(selectedProject) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("tk_git_scaffold_build_files_button")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Unified Build Diagnostics & Capability Indicator
+                    tkGitState.diagnosticsReport?.let { diagRep ->
+                        item {
+                            BuildDiagnosticsCard(
+                                report = diagRep,
+                                testTagName = "tk_git_diagnostics_card"
+                            )
                         }
                     }
 
@@ -401,6 +457,117 @@ fun TkGitDashboardScreen(
                                             .fillMaxWidth()
                                             .testTag("tk_git_enable_ui_ast_button")
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    // Embedded GitHub Actions Cloud CI Runner (APK + AAB + .DEX ZIP)
+                    item {
+                        GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = p.cyan)
+                                    Column {
+                                        Text(tr("GitHub Actions Cloud CI"), style = MaterialTheme.typography.titleSmall, color = p.text)
+                                        Text(
+                                            text = if (githubRepoSlug.isNotBlank()) githubRepoSlug else tr("Generates APK + AAB + .DEX ZIP on GitHub"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = p.textSecondary
+                                        )
+                                    }
+                                }
+                                if (onRefreshCiOverview != null) {
+                                    StudioIconButton(
+                                        icon = Icons.Rounded.Refresh,
+                                        contentDescription = "Refresh CI",
+                                        onClick = onRefreshCiOverview
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (selectedProject != null && onBuildViaGitCi != null) {
+                                    SoftChip(
+                                        label = "Setup & Open Git CI",
+                                        selected = true,
+                                        icon = Icons.Rounded.CloudUpload,
+                                        onClick = { onBuildViaGitCi(selectedProject) }
+                                    )
+                                }
+                                val dispatchWf = githubOverview?.workflows?.firstOrNull {
+                                    it.path.contains("android", true) || it.name.contains("android", true)
+                                } ?: githubOverview?.workflows?.firstOrNull()
+                                if (dispatchWf != null && onTriggerCiWorkflow != null) {
+                                    SoftChip(
+                                        label = "Run ${dispatchWf.name}",
+                                        selected = false,
+                                        icon = Icons.Rounded.PlayArrow,
+                                        onClick = { onTriggerCiWorkflow(dispatchWf.id) }
+                                    )
+                                }
+                            }
+                            if (isLoadingGitCi) {
+                                Spacer(Modifier.height(8.dp))
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            githubOverview?.runs?.take(2)?.forEach { run ->
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "#${run.runNumber} ${run.name}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = p.text,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    StatusPill(
+                                        text = run.conclusion ?: run.status,
+                                        color = when (run.conclusion) {
+                                            "success" -> p.success
+                                            "failure" -> p.error
+                                            else -> p.cyan
+                                        }
+                                    )
+                                }
+                            }
+                            val cloudArtifacts = githubOverview?.artifacts.orEmpty()
+                            if (cloudArtifacts.isNotEmpty() && onDownloadCiArtifact != null) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(tr("Cloud CI Artifacts (.APK / .AAB / .DEX ZIP)"), style = MaterialTheme.typography.labelMedium, color = p.cyan)
+                                Spacer(Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    cloudArtifacts.take(6).forEach { art ->
+                                        SoftChip(
+                                            label = if (isDownloadingArtifact) "Downloading..." else art.name,
+                                            selected = false,
+                                            icon = Icons.Rounded.Download,
+                                            onClick = { onDownloadCiArtifact(art) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -776,6 +943,7 @@ fun TkGitDashboardScreen(
                                                     Text(formatBytes(file.length()), style = MaterialTheme.typography.labelSmall, color = p.cyan)
                                                 }
                                                 val isOutApk = file.extension.equals("apk", ignoreCase = true)
+                                                val isOutZip = file.extension.equals("zip", ignoreCase = true)
                                                 Spacer(Modifier.height(6.dp))
                                                 Row(
                                                     modifier = Modifier
@@ -790,10 +958,10 @@ fun TkGitDashboardScreen(
                                                         onClick = {
                                                             onDownloadApk(file) {
                                                                 pendingSaveApk = file
-                                                                if (isOutApk) {
-                                                                    saveApkLauncher.launch(file.name)
-                                                                } else {
-                                                                    saveAabLauncher.launch(file.name)
+                                                                when {
+                                                                    isOutApk -> saveApkLauncher.launch(file.name)
+                                                                    isOutZip -> saveZipLauncher.launch(file.name)
+                                                                    else -> saveAabLauncher.launch(file.name)
                                                                 }
                                                             }
                                                         }
@@ -810,6 +978,14 @@ fun TkGitDashboardScreen(
                                                                     apkRepo.launchApkInstaller(context, file)
                                                                 }
                                                             }
+                                                        )
+                                                    }
+                                                    if ((isOutApk || file.extension.equals("aab", true)) && selectedProject != null) {
+                                                        SoftChip(
+                                                            label = ".DEX ZIP",
+                                                            selected = false,
+                                                            icon = Icons.Rounded.Save,
+                                                            onClick = { controller.exportDexBundleZip(selectedProject.id, file) }
                                                         )
                                                     }
                                                     SoftChip(

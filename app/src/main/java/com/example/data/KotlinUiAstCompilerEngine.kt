@@ -586,7 +586,12 @@ object KotlinUiAstCompilerEngine {
                 ?.substringAfterLast('.')
                 ?.takeIf { it.lowercase() !in setOf("checked", "selected", "enabled", "value", "it", "state") }
                 ?.let { humanizeIdentifier(it) }
-            val rawNearby = textCallRegex.find(contextWindow)?.groupValues?.get(1)
+            val rawNearby = textCallRegex.findAll(contextWindow)
+                .map { it.groupValues[1] }
+                .firstOrNull { candidateRaw ->
+                    val sanitized = sanitizeUiText(resolveStringRef(candidateRaw, strings))
+                    sanitized != null && sanitized !in consumedLabels
+                }
             val nearbyText = rawNearby?.let { sanitizeUiText(resolveStringRef(it, strings)) }
             val resolved = nearbyText ?: varLabel
             if (!resolved.isNullOrBlank() && seenSwitches.add(resolved)) {
@@ -597,11 +602,86 @@ object KotlinUiAstCompilerEngine {
                         text = resolved,
                         sourceRelPath = relPath,
                         lineNumber = lineNumberAt(source, match.range.first),
-                        rawLiteral = if (nearbyText != null) rawNearby else ""
+                        rawLiteral = if (nearbyText != null && rawNearby != null) rawNearby else ""
                     )
                 )
             }
         }
+
+        // 5b. Java/Kotlin Android View widgets (TextView, EditText, Button, Switch, CheckBox)
+        val javaWidgetTypes = linkedMapOf<String, String>()
+        Regex("""\b(TextView|EditText|TextInputEditText|Button|MaterialButton|Switch|SwitchCompat|CheckBox)\s+([A-Za-z_][A-Za-z0-9_]*)\b""")
+            .findAll(source)
+            .forEach { m ->
+                javaWidgetTypes[m.groupValues[2]] = m.groupValues[1].lowercase()
+            }
+        Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*new\s+(TextView|EditText|TextInputEditText|Button|MaterialButton|Switch|SwitchCompat|CheckBox)\s*\(""")
+            .findAll(source)
+            .forEach { m ->
+                javaWidgetTypes[m.groupValues[1]] = m.groupValues[2].lowercase()
+            }
+        Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\.(setText|setHint)\s*\(\s*["']([^"'\n]+)["']\s*\)""")
+            .findAll(source)
+            .forEach { m ->
+                val varName = m.groupValues[1]
+                val setter = m.groupValues[2]
+                val rawLit = m.groupValues[3]
+                val txt = sanitizeUiText(resolveStringRef(rawLit, strings)) ?: return@forEach
+                val wType = javaWidgetTypes[varName]
+                val ln = lineNumberAt(source, m.range.first)
+                if (wType != null && consumedLabels.add(txt)) {
+                    when {
+                        wType.contains("button") && buttonLabelsSeen.add(txt) -> {
+                            val clickToast = Regex("""$varName\.setOnClickListener[\s\S]{0,260}?Toast\.makeText\([^,]+,\s*["']([^"'\n]+)["']""")
+                                .find(source)?.groupValues?.get(1)
+                                ?: toastMsgs.firstOrNull().orEmpty()
+                            buttons.add(
+                                NativeUiNode(
+                                    kind = "button",
+                                    text = txt,
+                                    detail = sanitizeUiText(clickToast).orEmpty(),
+                                    sourceRelPath = relPath,
+                                    lineNumber = ln,
+                                    rawLiteral = rawLit
+                                )
+                            )
+                        }
+                        wType.contains("edit") || setter == "setHint" -> {
+                            inputs.add(
+                                NativeUiNode(
+                                    kind = "input",
+                                    text = txt,
+                                    sourceRelPath = relPath,
+                                    lineNumber = ln,
+                                    rawLiteral = rawLit
+                                )
+                            )
+                        }
+                        wType.contains("switch") || wType.contains("checkbox") -> {
+                            switches.add(
+                                NativeUiNode(
+                                    kind = "switch",
+                                    text = txt,
+                                    sourceRelPath = relPath,
+                                    lineNumber = ln,
+                                    rawLiteral = rawLit
+                                )
+                            )
+                        }
+                        else -> {
+                            val kind = if (headings.isEmpty() || varName.contains("head", true) || varName.contains("title", true)) "heading" else "text"
+                            val node = NativeUiNode(
+                                kind = kind,
+                                text = txt,
+                                sourceRelPath = relPath,
+                                lineNumber = ln,
+                                rawLiteral = rawLit
+                            )
+                            if (kind == "heading") headings.add(node) else texts.add(node)
+                        }
+                    }
+                }
+            }
 
         // 6. Standalone Text(...) & setText(...) nodes
         textCallRegex.findAll(source).forEach { m ->
