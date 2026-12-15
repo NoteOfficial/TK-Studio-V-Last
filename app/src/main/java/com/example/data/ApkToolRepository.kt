@@ -218,8 +218,7 @@ class ApkToolRepository(private val context: Context) {
                         }
                         if (e.name.startsWith("classes") && e.name.endsWith(".dex")) {
                             dexCount++
-                            val dexBytes = zip.getInputStream(e).use { it.readBytes() }
-                            val dexInfo = DexToolkitEngine.inspectDexBytes(dexBytes)
+                            val dexInfo = zip.getInputStream(e).use { DexToolkitEngine.inspectDexStream(it) }
                             totalDexMethods += dexInfo.methodCount
                             if (dexInfo.isValid) {
                                 dexNotes.add("${e.name}: DEX ${dexInfo.dexVersion} (${dexInfo.classCount} classes, ${dexInfo.methodCount} methods)")

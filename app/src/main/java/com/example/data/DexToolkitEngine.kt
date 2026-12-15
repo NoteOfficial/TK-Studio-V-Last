@@ -32,29 +32,48 @@ object DexToolkitEngine {
     private const val DEX_HEADER_SIZE = 112
     private const val ENDIAN_CONSTANT = 0x12345678
 
-    fun inspectDexBytes(bytes: ByteArray): DexInspectionResult {
-        if (bytes.size < DEX_HEADER_SIZE) {
-            return DexInspectionResult(false, "invalid", bytes.size, false, false, 0, 0, 0, 0, 0, 0, false, "Truncated DEX header (<112 bytes)")
+    fun inspectDexBytes(bytes: ByteArray): DexInspectionResult =
+        inspectDexStream(java.io.ByteArrayInputStream(bytes))
+
+    fun inspectDexStream(input: java.io.InputStream): DexInspectionResult {
+        val header = ByteArray(DEX_HEADER_SIZE)
+        var headerRead = 0
+        while (headerRead < DEX_HEADER_SIZE) {
+            val n = input.read(header, headerRead, DEX_HEADER_SIZE - headerRead)
+            if (n <= 0) break
+            headerRead += n
         }
-        val magicPrefix = String(bytes, 0, 4, StandardCharsets.US_ASCII)
-        val verStr = String(bytes, 4, 3, StandardCharsets.US_ASCII)
-        if (magicPrefix != "dex\n" || bytes[7] != 0.toByte()) {
-            return DexInspectionResult(false, verStr, bytes.size, false, false, 0, 0, 0, 0, 0, 0, false, "Invalid DEX magic bytes")
+        if (headerRead < DEX_HEADER_SIZE) {
+            return DexInspectionResult(false, "invalid", headerRead, false, false, 0, 0, 0, 0, 0, 0, false, "Truncated DEX header (<112 bytes)")
+        }
+        val magicPrefix = String(header, 0, 4, StandardCharsets.US_ASCII)
+        val verStr = String(header, 4, 3, StandardCharsets.US_ASCII)
+        if (magicPrefix != "dex\n" || header[7] != 0.toByte()) {
+            return DexInspectionResult(false, verStr, headerRead, false, false, 0, 0, 0, 0, 0, 0, false, "Invalid DEX magic bytes")
         }
 
-        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
         val headerChecksum = bb.getInt(8).toLong() and 0xFFFFFFFFL
-        val storedSha1 = bytes.copyOfRange(12, 32)
+        val storedSha1 = header.copyOfRange(12, 32)
         val declaredFileSize = bb.getInt(32)
         val headerSize = bb.getInt(36)
         val endianTag = bb.getInt(40)
 
-        val actualChecksum = Adler32().apply { update(bytes, 12, bytes.size - 12) }.value
-        val actualSha1 = MessageDigest.getInstance("SHA-1").apply { update(bytes, 32, bytes.size - 32) }.digest()
+        val adler = Adler32().apply { update(header, 12, DEX_HEADER_SIZE - 12) }
+        val sha1 = MessageDigest.getInstance("SHA-1").apply { update(header, 32, DEX_HEADER_SIZE - 32) }
+        val buf = ByteArray(65536)
+        var totalSize = DEX_HEADER_SIZE
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            adler.update(buf, 0, read)
+            sha1.update(buf, 0, read)
+            totalSize += read
+        }
 
-        val checksumOk = headerChecksum == actualChecksum
-        val sha1Ok = storedSha1.contentEquals(actualSha1)
-        val sizeOk = declaredFileSize == bytes.size && headerSize == DEX_HEADER_SIZE && endianTag == ENDIAN_CONSTANT
+        val checksumOk = headerChecksum == adler.value
+        val sha1Ok = storedSha1.contentEquals(sha1.digest())
+        val sizeOk = declaredFileSize == totalSize && headerSize == DEX_HEADER_SIZE && endianTag == ENDIAN_CONSTANT
 
         val strCount = bb.getInt(56)
         val typeCount = bb.getInt(64)
@@ -67,7 +86,7 @@ object DexToolkitEngine {
         return DexInspectionResult(
             isValid = valid,
             dexVersion = verStr,
-            fileSize = bytes.size,
+            fileSize = totalSize,
             checksumValid = checksumOk,
             sha1Valid = sha1Ok,
             stringCount = strCount,

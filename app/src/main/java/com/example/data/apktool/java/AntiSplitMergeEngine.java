@@ -16,13 +16,10 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -37,9 +34,11 @@ import java.util.zip.ZipOutputStream;
  * Pure-Java AntiSplit M-style Split APK Merger Engine.
  * Supports .apks, .xapk (including manifest.json + split entries), .apkm (including info.json),
  * and direct installed-app base+split APK file lists.
+ * Uses constant-memory streaming I/O so large 100MB-500MB+ bundles merge without OutOfMemoryError.
  */
 public final class AntiSplitMergeEngine {
 
+    private static final int STREAM_BUFFER_SIZE = 65536;
     private static final Pattern DEX_PATTERN = Pattern.compile("^classes(\\d*)\\.dex$");
     private static final Set<String> STORED_EXTENSIONS = new HashSet<String>();
 
@@ -115,18 +114,6 @@ public final class AntiSplitMergeEngine {
         public boolean isSigned() { return signed; }
         public boolean isZipAligned() { return zipAligned; }
         public long getOutputSizeBytes() { return outputSizeBytes; }
-    }
-
-    private static final class EntryPayload {
-        final String name;
-        final byte[] bytes;
-        final boolean forceStored;
-
-        EntryPayload(String name, byte[] bytes, boolean forceStored) {
-            this.name = name;
-            this.bytes = bytes;
-            this.forceStored = forceStored;
-        }
     }
 
     public static MergeResult mergeBundleArchive(
@@ -207,7 +194,7 @@ public final class AntiSplitMergeEngine {
                     File parent = target.getParentFile();
                     if (parent != null) parent.mkdirs();
 
-                    try (InputStream is = new BufferedInputStream(zip.getInputStream(entry));
+                    try (InputStream is = new BufferedInputStream(zip.getInputStream(entry), STREAM_BUFFER_SIZE);
                          FileOutputStream fos = new FileOutputStream(target)) {
                         copyStream(is, fos);
                     }
@@ -360,39 +347,33 @@ public final class AntiSplitMergeEngine {
         log(callback, "MERGE", "Base APK: " + baseApk.getName() + " (" + validSplits.size() + " split module(s) queued)");
         progress(callback, "Reading Base APK", 0.35f);
 
-        Map<String, EntryPayload> mergedEntries = new LinkedHashMap<String, EntryPayload>();
+        Set<String> writtenNames = new HashSet<String>();
         Set<String> dexHashes = new HashSet<String>();
         Set<String> abis = new LinkedHashSet<String>();
         List<String> mergedSplitNames = new ArrayList<String>();
         int nextDexIndex = 1;
-        byte[] rawBaseManifest = null;
         int cleanedAttrCount = 0;
+        byte[] copyBuf = new byte[STREAM_BUFFER_SIZE];
+
+        File parentOut = outputApkFile.getParentFile();
+        if (parentOut != null) parentOut.mkdirs();
+        File rawMergedTemp = new File(parentOut, ".tmp_merged_" + System.currentTimeMillis() + ".apk");
+        File alignedTemp = new File(parentOut, ".tmp_aligned_" + System.currentTimeMillis() + ".apk");
 
         try {
-            // 1. Read base APK first
+            byte[] rawBaseManifest;
             try (ZipFile baseZip = new ZipFile(baseApk)) {
-                Enumeration<? extends ZipEntry> en = baseZip.entries();
-                while (en.hasMoreElements()) {
-                    ZipEntry ze = en.nextElement();
-                    if (ze.isDirectory()) continue;
-                    String name = ze.getName();
-                    if (isUnsafePath(name) || isSignatureMetaInf(name)) continue;
-
-                    byte[] data = readEntryBytes(baseZip, ze);
-                    if ("AndroidManifest.xml".equals(name)) {
-                        rawBaseManifest = data;
-                        continue;
-                    }
-                    Matcher dm = DEX_PATTERN.matcher(name);
-                    if (dm.matches()) {
-                        int idx = dm.group(1).isEmpty() ? 1 : Integer.parseInt(dm.group(1));
-                        nextDexIndex = Math.max(nextDexIndex, idx + 1);
-                        dexHashes.add(sha256Hex(data));
-                    }
-                    collectAbiIfPresent(name, abis);
-                    boolean store = shouldStoreUncompressed(name, ze.getMethod());
-                    mergedEntries.put(name, new EntryPayload(name, data, store));
+                ZipEntry manifestEntry = baseZip.getEntry("AndroidManifest.xml");
+                if (manifestEntry == null) {
+                    throw new ApkToolDiagnosticException(
+                            "Manifest Verification",
+                            baseApk.getName() + " -> AndroidManifest.xml",
+                            "Base APK does not contain AndroidManifest.xml.",
+                            "Without binary AndroidManifest.xml at root, Android cannot install or parse the merged APK.",
+                            "Choose a valid Android split package containing a compiled base.apk."
+                    );
                 }
+                rawBaseManifest = readEntryBytes(baseZip, manifestEntry);
             } catch (ZipException ze) {
                 throw new ApkToolDiagnosticException(
                         "Base APK Read",
@@ -404,18 +385,8 @@ public final class AntiSplitMergeEngine {
                 );
             }
 
-            if (rawBaseManifest == null) {
-                throw new ApkToolDiagnosticException(
-                        "Manifest Verification",
-                        baseApk.getName() + " -> AndroidManifest.xml",
-                        "Base APK does not contain AndroidManifest.xml.",
-                        "Without binary AndroidManifest.xml at root, Android cannot install or parse the merged APK.",
-                        "Choose a valid Android split package containing a compiled base.apk."
-                );
-            }
-
-            // 2. Clean binary AndroidManifest.xml
-            progress(callback, "Cleaning Binary Manifest", 0.48f);
+            // 1. Clean binary AndroidManifest.xml
+            progress(callback, "Cleaning Binary Manifest", 0.44f);
             BinaryXmlSplitCleaner.CleanResult cleanRes = BinaryXmlSplitCleaner.cleanManifest(rawBaseManifest);
             cleanedAttrCount = cleanRes.getRemovedAttributes() + cleanRes.getStrippedMetaTags();
             for (String note : cleanRes.getNotes()) {
@@ -426,132 +397,158 @@ public final class AntiSplitMergeEngine {
             }
             byte[] cleanedManifest = cleanRes.getCleanedBytes();
 
-            // 3. Merge each split APK cleanly
-            int splitIdx = 0;
-            for (File splitFile : validSplits) {
-                splitIdx++;
-                mergedSplitNames.add(splitFile.getName());
-                log(callback, "MERGE", "Merging split (" + splitIdx + "/" + validSplits.size() + "): " + splitFile.getName());
-                try (ZipFile splitZip = new ZipFile(splitFile)) {
-                    Enumeration<? extends ZipEntry> en = splitZip.entries();
+            // 2. Stream base APK + all split APKs directly into rawMergedTemp without holding payloads in RAM
+            try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(rawMergedTemp), STREAM_BUFFER_SIZE))) {
+                zos.setLevel(Deflater.DEFAULT_COMPRESSION);
+
+                ZipEntry manifestOut = new ZipEntry("AndroidManifest.xml");
+                manifestOut.setMethod(ZipEntry.DEFLATED);
+                zos.putNextEntry(manifestOut);
+                zos.write(cleanedManifest);
+                zos.closeEntry();
+                writtenNames.add("AndroidManifest.xml");
+
+                try (ZipFile baseZip = new ZipFile(baseApk)) {
+                    Enumeration<? extends ZipEntry> en = baseZip.entries();
                     while (en.hasMoreElements()) {
                         ZipEntry ze = en.nextElement();
                         if (ze.isDirectory()) continue;
                         String name = ze.getName();
-                        if (isUnsafePath(name) || isSignatureMetaInf(name)) continue;
-                        // Never overwrite base AndroidManifest.xml or resources.arsc unless base had none
-                        if ("AndroidManifest.xml".equals(name)) continue;
-                        if ("resources.arsc".equals(name) && mergedEntries.containsKey("resources.arsc")) continue;
+                        if (isUnsafePath(name) || isSignatureMetaInf(name) || "AndroidManifest.xml".equals(name)) continue;
 
-                        byte[] data = readEntryBytes(splitZip, ze);
                         Matcher dm = DEX_PATTERN.matcher(name);
                         if (dm.matches()) {
-                            String dHash = sha256Hex(data);
-                            if (dexHashes.contains(dHash)) {
-                                continue;
-                            }
-                            dexHashes.add(dHash);
-                            String dexTargetName = (nextDexIndex == 1) ? "classes.dex" : ("classes" + nextDexIndex + ".dex");
-                            nextDexIndex++;
-                            mergedEntries.put(dexTargetName, new EntryPayload(dexTargetName, data, false));
-                            log(callback, "MERGE", "Added feature DEX as " + dexTargetName + " from " + splitFile.getName());
+                            int idx = dm.group(1).isEmpty() ? 1 : Integer.parseInt(dm.group(1));
+                            nextDexIndex = Math.max(nextDexIndex, idx + 1);
+                            dexHashes.add(sha256HexFromZip(baseZip, ze, copyBuf));
+                            streamZipEntry(baseZip, ze, name, false, zos, copyBuf);
+                            writtenNames.add(name);
                             continue;
                         }
+                        if (writtenNames.contains(name)) continue;
 
                         collectAbiIfPresent(name, abis);
-                        if (!mergedEntries.containsKey(name)) {
-                            boolean store = shouldStoreUncompressed(name, ze.getMethod());
-                            mergedEntries.put(name, new EntryPayload(name, data, store));
-                        }
+                        boolean store = shouldStoreUncompressed(name, ze.getMethod());
+                        streamZipEntry(baseZip, ze, name, store, zos, copyBuf);
+                        writtenNames.add(name);
                     }
                 } catch (ZipException ze) {
                     throw new ApkToolDiagnosticException(
-                            "Split Module Merge",
-                            splitFile.getName(),
-                            "Corrupted split APK '" + splitFile.getName() + "'.",
-                            "Split entry failed ZIP decompression: " + ze.getMessage(),
-                            "Re-acquire an intact copy of '" + splitFile.getName() + "'.",
+                            "Base APK Read",
+                            baseApk.getName(),
+                            "Failed to read base APK archive (" + baseApk.getName() + ").",
+                            "Base APK appears corrupted or unreadable: " + ze.getMessage(),
+                            "Re-export or select an intact split bundle.",
                             ze
                     );
                 }
-                progress(callback, "Merging Split Modules", 0.48f + 0.27f * ((float) splitIdx / Math.max(1, validSplits.size())));
-            }
 
-            // 4. Write combined APK archive
-            progress(callback, "Packaging Merged APK", 0.78f);
-            File parentOut = outputApkFile.getParentFile();
-            if (parentOut != null) parentOut.mkdirs();
+                // 3. Stream each split APK into rawMergedTemp
+                int splitIdx = 0;
+                for (File splitFile : validSplits) {
+                    splitIdx++;
+                    mergedSplitNames.add(splitFile.getName());
+                    log(callback, "MERGE", "Merging split (" + splitIdx + "/" + validSplits.size() + "): " + splitFile.getName());
+                    try (ZipFile splitZip = new ZipFile(splitFile)) {
+                        Enumeration<? extends ZipEntry> en = splitZip.entries();
+                        while (en.hasMoreElements()) {
+                            ZipEntry ze = en.nextElement();
+                            if (ze.isDirectory()) continue;
+                            String name = ze.getName();
+                            if (isUnsafePath(name) || isSignatureMetaInf(name)) continue;
+                            if ("AndroidManifest.xml".equals(name)) continue;
+                            if ("resources.arsc".equals(name) && writtenNames.contains("resources.arsc")) continue;
 
-            File rawMergedTemp = new File(parentOut, ".tmp_merged_" + System.currentTimeMillis() + ".apk");
-            File alignedTemp = new File(parentOut, ".tmp_aligned_" + System.currentTimeMillis() + ".apk");
+                            Matcher dm = DEX_PATTERN.matcher(name);
+                            if (dm.matches()) {
+                                String dHash = sha256HexFromZip(splitZip, ze, copyBuf);
+                                if (dexHashes.contains(dHash)) {
+                                    continue;
+                                }
+                                dexHashes.add(dHash);
+                                String dexTargetName = (nextDexIndex == 1) ? "classes.dex" : ("classes" + nextDexIndex + ".dex");
+                                nextDexIndex++;
+                                streamZipEntry(splitZip, ze, dexTargetName, false, zos, copyBuf);
+                                writtenNames.add(dexTargetName);
+                                log(callback, "MERGE", "Added feature DEX as " + dexTargetName + " from " + splitFile.getName());
+                                continue;
+                            }
 
-            try {
-                try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(rawMergedTemp)))) {
-                    zos.setLevel(Deflater.DEFAULT_COMPRESSION);
-                    writeZipPayload(zos, new EntryPayload("AndroidManifest.xml", cleanedManifest, false));
-                    for (EntryPayload payload : mergedEntries.values()) {
-                        writeZipPayload(zos, payload);
-                    }
-                }
-
-                // 5. Align STORED entries (resources.arsc = 4B, .so = 4KB)
-                progress(callback, "Aligning Merged APK (4B / 4KB)", 0.86f);
-                boolean alignedOk = false;
-                if (alignBridge != null) {
-                    alignBridge.alignApk(rawMergedTemp, alignedTemp);
-                    alignedOk = alignedTemp.isFile() && alignedTemp.length() > 0L;
-                    log(callback, "INFO", "ZipAlign completed: 4-byte / 4KB-page alignment verified");
-                } else {
-                    copyFile(rawMergedTemp, alignedTemp);
-                }
-
-                // 6. Sign or leave clean unsigned
-                if (signOutput) {
-                    progress(callback, "Signing Merged APK (v1 + v2)", 0.94f);
-                    if (signerBridge == null) {
+                            collectAbiIfPresent(name, abis);
+                            if (!writtenNames.contains(name)) {
+                                boolean store = shouldStoreUncompressed(name, ze.getMethod());
+                                streamZipEntry(splitZip, ze, name, store, zos, copyBuf);
+                                writtenNames.add(name);
+                            }
+                        }
+                    } catch (ZipException ze) {
                         throw new ApkToolDiagnosticException(
-                                "APK Signing",
-                                "ApkSignerBridge",
-                                "Signing is enabled, but APK signer service is unavailable.",
-                                "No cryptographic signer was attached to the merge pipeline.",
-                                "Toggle Sign Output OFF for unsigned output or select a valid signing key."
+                                "Split Module Merge",
+                                splitFile.getName(),
+                                "Corrupted split APK '" + splitFile.getName() + "'.",
+                                "Split entry failed ZIP decompression: " + ze.getMessage(),
+                                "Re-acquire an intact copy of '" + splitFile.getName() + "'.",
+                                ze
                         );
                     }
-                    File signed = signerBridge.signApk(alignedTemp, outputApkFile);
-                    if (signed != null && !signed.getCanonicalPath().equals(outputApkFile.getCanonicalPath())) {
-                        copyFile(signed, outputApkFile);
-                    }
-                    log(callback, "SIGN", "Signed merged APK (v1 JAR + APK Sig Block v2): " + outputApkFile.getName());
-                } else {
-                    copyFile(alignedTemp, outputApkFile);
-                    log(callback, "INFO", "Sign Output OFF — produced clean unsigned APK (META-INF stripped)");
+                    progress(callback, "Merging Split Modules", 0.48f + 0.27f * ((float) splitIdx / Math.max(1, validSplits.size())));
                 }
-
-                int dexCount = Math.max(0, nextDexIndex - 1);
-                String resolvedPkg = (packageHint != null && !packageHint.isEmpty()) ? packageHint : "Merged Android App";
-                String resolvedLabel = (appLabelHint != null && !appLabelHint.isEmpty()) ? appLabelHint : resolvedPkg;
-
-                progress(callback, "Merge Complete", 1.0f);
-                log(callback, "INFO", "AntiSplit merge complete -> " + outputApkFile.getAbsolutePath() + " (" + outputApkFile.length() + " B)");
-
-                return new MergeResult(
-                        outputApkFile,
-                        resolvedPkg,
-                        resolvedLabel,
-                        validSplits.size(),
-                        mergedSplitNames,
-                        new ArrayList<String>(abis),
-                        dexCount,
-                        mergedEntries.size() + 1,
-                        cleanedAttrCount,
-                        signOutput,
-                        alignedOk,
-                        outputApkFile.length()
-                );
-            } finally {
-                if (rawMergedTemp.exists()) rawMergedTemp.delete();
-                if (alignedTemp.exists()) alignedTemp.delete();
             }
+
+            // 4. Align STORED entries (resources.arsc = 4B, .so = 4KB)
+            progress(callback, "Aligning Merged APK (4B / 4KB)", 0.82f);
+            boolean alignedOk = false;
+            if (alignBridge != null) {
+                alignBridge.alignApk(rawMergedTemp, alignedTemp);
+                alignedOk = alignedTemp.isFile() && alignedTemp.length() > 0L;
+                log(callback, "INFO", "ZipAlign completed: 4-byte / 4KB-page alignment verified");
+            } else {
+                copyFile(rawMergedTemp, alignedTemp);
+            }
+
+            // 5. Sign or leave clean unsigned
+            if (signOutput) {
+                progress(callback, "Signing Merged APK (v1 + v2)", 0.92f);
+                if (signerBridge == null) {
+                    throw new ApkToolDiagnosticException(
+                            "APK Signing",
+                            "ApkSignerBridge",
+                            "Signing is enabled, but APK signer service is unavailable.",
+                            "No cryptographic signer was attached to the merge pipeline.",
+                            "Toggle Sign Output OFF for unsigned output or select a valid signing key."
+                    );
+                }
+                File signed = signerBridge.signApk(alignedTemp, outputApkFile);
+                if (signed != null && !signed.getCanonicalPath().equals(outputApkFile.getCanonicalPath())) {
+                    copyFile(signed, outputApkFile);
+                }
+                log(callback, "SIGN", "Signed merged APK (v1 JAR + APK Sig Block v2): " + outputApkFile.getName());
+            } else {
+                copyFile(alignedTemp, outputApkFile);
+                log(callback, "INFO", "Sign Output OFF — produced clean unsigned APK (META-INF stripped)");
+            }
+
+            int dexCount = Math.max(0, nextDexIndex - 1);
+            String resolvedPkg = (packageHint != null && !packageHint.isEmpty()) ? packageHint : "Merged Android App";
+            String resolvedLabel = (appLabelHint != null && !appLabelHint.isEmpty()) ? appLabelHint : resolvedPkg;
+
+            progress(callback, "Merge Complete", 1.0f);
+            log(callback, "INFO", "AntiSplit merge complete -> " + outputApkFile.getAbsolutePath() + " (" + outputApkFile.length() + " B)");
+
+            return new MergeResult(
+                    outputApkFile,
+                    resolvedPkg,
+                    resolvedLabel,
+                    validSplits.size(),
+                    mergedSplitNames,
+                    new ArrayList<String>(abis),
+                    dexCount,
+                    writtenNames.size(),
+                    cleanedAttrCount,
+                    signOutput,
+                    alignedOk,
+                    outputApkFile.length()
+            );
         } catch (ApkToolDiagnosticException dex) {
             throw dex;
         } catch (Exception ex) {
@@ -563,11 +560,13 @@ public final class AntiSplitMergeEngine {
                     "Inspect the Live Execution Console for the exact failing split entry and retry.",
                     ex
             );
+        } finally {
+            if (rawMergedTemp.exists()) rawMergedTemp.delete();
+            if (alignedTemp.exists()) alignedTemp.delete();
         }
     }
 
     private static File locateBaseApk(List<File> apkFiles, String baseHintFile) {
-        // Priority 1: explicit base path from XAPK manifest.json split_apks (id == "base")
         if (baseHintFile != null && !baseHintFile.isEmpty()) {
             String normalizedHint = baseHintFile.replace('\\', '/').toLowerCase(Locale.US);
             String hintBaseName = new File(baseHintFile).getName().toLowerCase(Locale.US);
@@ -579,14 +578,12 @@ public final class AntiSplitMergeEngine {
                 }
             }
         }
-        // Priority 2: explicit base.apk / base-master.apk / master.apk filename
         for (File f : apkFiles) {
             String n = f.getName().toLowerCase(Locale.US);
             if ("base.apk".equals(n) || "base-master.apk".equals(n) || "master.apk".equals(n)) {
                 if (hasRootManifest(f)) return f;
             }
         }
-        // Priority 3: any APK whose name doesn't start with config. or split_config. and has AndroidManifest.xml
         for (File f : apkFiles) {
             String n = f.getName().toLowerCase(Locale.US);
             if (!n.startsWith("config.") && !n.startsWith("split_config.") && !n.contains(".config.") && hasRootManifest(f)) {
@@ -643,21 +640,67 @@ public final class AntiSplitMergeEngine {
         }
     }
 
-    private static void writeZipPayload(ZipOutputStream zos, EntryPayload payload) throws IOException {
-        ZipEntry out = new ZipEntry(payload.name);
-        if (payload.forceStored) {
+    private static void streamZipEntry(
+            ZipFile zip,
+            ZipEntry srcEntry,
+            String targetName,
+            boolean storeUncompressed,
+            ZipOutputStream zos,
+            byte[] buf
+    ) throws IOException {
+        ZipEntry out = new ZipEntry(targetName);
+        if (srcEntry.getTime() > 0L) {
+            out.setTime(srcEntry.getTime());
+        }
+        if (storeUncompressed) {
+            long size = srcEntry.getSize();
+            long crc = srcEntry.getCrc();
+            if (size < 0L || crc < 0L) {
+                CRC32 crcCalc = new CRC32();
+                long total = 0L;
+                try (InputStream is = zip.getInputStream(srcEntry)) {
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        crcCalc.update(buf, 0, n);
+                        total += n;
+                    }
+                }
+                size = total;
+                crc = crcCalc.getValue();
+            }
             out.setMethod(ZipEntry.STORED);
-            out.setSize(payload.bytes.length);
-            out.setCompressedSize(payload.bytes.length);
-            CRC32 crc = new CRC32();
-            crc.update(payload.bytes);
-            out.setCrc(crc.getValue());
+            out.setSize(size);
+            out.setCompressedSize(size);
+            out.setCrc(crc);
         } else {
             out.setMethod(ZipEntry.DEFLATED);
         }
+
         zos.putNextEntry(out);
-        zos.write(payload.bytes);
+        try (InputStream is = zip.getInputStream(srcEntry)) {
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                zos.write(buf, 0, n);
+            }
+        }
         zos.closeEntry();
+    }
+
+    private static String sha256HexFromZip(ZipFile zip, ZipEntry ze, byte[] buf) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        try (InputStream is = zip.getInputStream(ze)) {
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                md.update(buf, 0, n);
+            }
+        }
+        byte[] digest = md.digest();
+        StringBuilder sb = new StringBuilder(digest.length * 2);
+        for (byte b : digest) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
     }
 
     private static byte[] readEntryBytes(ZipFile zip, ZipEntry ze) throws IOException {
@@ -672,18 +715,8 @@ public final class AntiSplitMergeEngine {
         return baos.toByteArray();
     }
 
-    private static String sha256Hex(byte[] bytes) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-        StringBuilder sb = new StringBuilder(digest.length * 2);
-        for (byte b : digest) {
-            sb.append(Character.forDigit((b >> 4) & 0xF, 16));
-            sb.append(Character.forDigit(b & 0xF, 16));
-        }
-        return sb.toString();
-    }
-
     private static void copyStream(InputStream in, FileOutputStream out) throws IOException {
-        byte[] buf = new byte[16384];
+        byte[] buf = new byte[STREAM_BUFFER_SIZE];
         int n;
         while ((n = in.read(buf)) != -1) {
             out.write(buf, 0, n);
@@ -695,7 +728,7 @@ public final class AntiSplitMergeEngine {
         if (p != null) p.mkdirs();
         try (FileInputStream in = new FileInputStream(src);
              FileOutputStream out = new FileOutputStream(dst)) {
-            byte[] buf = new byte[32768];
+            byte[] buf = new byte[STREAM_BUFFER_SIZE];
             int n;
             while ((n = in.read(buf)) != -1) {
                 out.write(buf, 0, n);

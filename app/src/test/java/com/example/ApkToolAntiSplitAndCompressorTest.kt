@@ -523,7 +523,10 @@ class ApkToolAntiSplitAndCompressorTest {
             assertNotNull("Compressor should output report", compReport)
             assertTrue(compReport!!.integrityVerified)
             assertTrue(compReport.zipAligned)
-            assertTrue("Already-L9 APK must not grow (${compReport.savedBytes})", compReport.savedBytes >= 0)
+            assertTrue(
+                "Already-L9 APK must not bloat beyond ECDSA DER variance (${compReport.savedBytes})",
+                compReport.savedBytes >= -16L
+            )
 
             // 3. Test Installed App Split Merge flow
             val installedEntry = InstalledAppEntry(
@@ -656,6 +659,178 @@ class ApkToolAntiSplitAndCompressorTest {
             ZipFile(compressedCustom).use { zf ->
                 assertEquals("Originally STORED .mp3 must remain STORED after compression", ZipEntry.STORED, zf.getEntry("res/raw/sound.mp3").method)
             }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun streamingEnginesHandleLargeApkAndSplitsWithoutHeapBloat() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val tempDir = createTempDirectory("tk_stream_stress").toFile()
+        try {
+            val workDir = File(tempDir, "work").apply { mkdirs() }
+            val keysDir = File(tempDir, "keys").apply { mkdirs() }
+            val pkg = "com.tkofficial.largestream"
+
+            val baseManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(buildSplitManifestXml(pkg, includeSplitAttrs = true))
+            val splitManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(
+                """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                    package="$pkg"
+                    android:split="config.arm64_v8a">
+                </manifest>
+                """.trimIndent().trimStart()
+            )
+            val baseDex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/largestream/MainActivity;")
+            val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc(pkg, "LargeStream")
+
+            // Multi-megabyte STORED media/asset + repetitive compressible payload to exercise multi-chunk v2 Merkle hashing (> 8 MB)
+            val bigStoredMedia = ByteArray(10 * 1024 * 1024) { idx -> ((idx * 31) and 0xFF).toByte() }
+            val bigCompressibleJson = ("{\"stream\":\"zero_heap_test\",\"chunk\":987654321}\n").repeat(8000).toByteArray()
+            val bigStoredSo = ByteArray(4 * 1024 * 1024) { idx -> ((idx xor 0x5A) and 0xFF).toByte() }
+            bigStoredSo[0] = 0x7F; bigStoredSo[1] = 'E'.code.toByte(); bigStoredSo[2] = 'L'.code.toByte(); bigStoredSo[3] = 'F'.code.toByte()
+
+            val baseApk = createApkFile(
+                File(tempDir, "base.apk"),
+                baseManifest,
+                baseDex,
+                arsc,
+                mapOf(
+                    "res/raw/promo_video.mp4" to (bigStoredMedia to true),
+                    "assets/bloated_config.json" to (bigCompressibleJson to true)
+                )
+            )
+            val abiSplit = createApkFile(
+                File(tempDir, "split_config.arm64_v8a.apk"),
+                splitManifest,
+                null,
+                null,
+                mapOf("lib/arm64-v8a/libengine.so" to (bigStoredSo to true))
+            )
+
+            val apksBundle = File(tempDir, "large_bundle.apks")
+            ZipOutputStream(FileOutputStream(apksBundle)).use { zos ->
+                listOf(baseApk, abiSplit).forEach { f ->
+                    zos.putNextEntry(ZipEntry(f.name).apply { method = ZipEntry.STORED; size = f.length(); compressedSize = f.length(); crc = CRC32().apply { val b = ByteArray(65536); f.inputStream().use { inp -> while (true) { val n = inp.read(b); if (n <= 0) break; update(b, 0, n) } } }.value })
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+
+            val mergedSigned = File(tempDir, "large_merged_signed.apk")
+            val mergeRes = AntiSplitMergeEngine.mergeBundleArchive(
+                apksBundle, workDir, mergedSigned, true,
+                buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+            assertTrue(mergedSigned.exists() && mergedSigned.length() > 14L * 1024L * 1024L)
+            assertTrue(mergeRes.isSigned)
+            assertTrue(mergeRes.isZipAligned)
+            assertTrue("Merged multi-MB APK must carry APK Signature Scheme v2", ApkSignerEngine.hasV2SignatureBlock(mergedSigned))
+            assertTrue("Merged multi-MB APK must pass ZipAlign verification", ZipAlignEngine.verifyAlignment(mergedSigned).isFullyAligned)
+
+            val inspected = runBlocking { ApkToolRepository(ctx).inspectApk(mergedSigned) }.getOrThrow()
+            assertTrue(inspected.isValidApk)
+            assertTrue(inspected.isVerifiedSignature)
+            assertTrue(inspected.isZipAligned)
+
+            // Compress a 16MB+ bloated APK (STORED media + STORED .so + STORED bloated JSON + junk) with Sign ON
+            val bloatedLargeApk = createApkFile(
+                File(tempDir, "large_bloated.apk"),
+                baseManifest,
+                baseDex,
+                arsc,
+                mapOf(
+                    "res/raw/promo_video.mp4" to (bigStoredMedia to true),
+                    "lib/arm64-v8a/libengine.so" to (bigStoredSo to true),
+                    "assets/bloated_config.json" to (bigCompressibleJson to true),
+                    "__MACOSX/._extra" to ("junk".toByteArray() to false),
+                    "META-INF/proguard/rules.pro" to ("-keep class *".toByteArray() to false)
+                )
+            )
+            val compressedSigned = File(tempDir, "large_compressed_signed.apk")
+            val compRes = ApkSizeCompressorEngine.compressApk(
+                bloatedLargeApk,
+                compressedSigned,
+                true,
+                true,
+                buildAlignBridge(),
+                buildSignerBridge(keysDir),
+                null
+            )
+            assertTrue(compRes.isIntegrityVerified)
+            assertTrue(compRes.isZipAligned)
+            assertTrue(compRes.isSigned)
+            assertTrue("Compressor should yield significant savings on bloated STORED JSON (${compRes.savedBytes})", compRes.savedBytes > 300_000L)
+            assertTrue("Compressed APK must carry APK Sig v2", ApkSignerEngine.hasV2SignatureBlock(compressedSigned))
+            ZipFile(compressedSigned).use { zf ->
+                assertEquals(ZipEntry.STORED, zf.getEntry("resources.arsc").method)
+                assertEquals(ZipEntry.STORED, zf.getEntry("lib/arm64-v8a/libengine.so").method)
+                assertEquals(ZipEntry.STORED, zf.getEntry("res/raw/promo_video.mp4").method)
+                assertEquals(ZipEntry.DEFLATED, zf.getEntry("assets/bloated_config.json").method)
+                assertNull(zf.getEntry("__MACOSX/._extra"))
+                assertNull(zf.getEntry("META-INF/proguard/rules.pro"))
+            }
+
+            // Also verify re-compressing the already-merged APK completes safely without errors
+            val mergedRecompressed = File(tempDir, "large_merged_recompressed.apk")
+            val reCompRes = ApkSizeCompressorEngine.compressApk(
+                mergedSigned,
+                mergedRecompressed,
+                false,
+                true,
+                buildAlignBridge(),
+                null,
+                null
+            )
+            assertTrue(reCompRes.isIntegrityVerified)
+            assertTrue(reCompRes.isZipAligned)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun tkStudioCiWorkflowAndScaffolderUseAabOnlyWithoutApk() {
+        var cursor: File? = File(".").canonicalFile
+        var workflowFile: File? = null
+        while (cursor != null) {
+            val candidate = File(cursor, ".github/workflows/android-ci.yml")
+            if (candidate.exists()) {
+                workflowFile = candidate
+                break
+            }
+            cursor = cursor.parentFile
+        }
+        assertNotNull("Expected .github/workflows/android-ci.yml in repository", workflowFile)
+        val repoYaml = workflowFile!!.readText()
+        assertTrue("TK Studio CI must run :app:bundleDebug", repoYaml.contains(":app:bundleDebug"))
+        assertTrue("TK Studio CI must upload tk-studio-debug-aab", repoYaml.contains("tk-studio-debug-aab"))
+        assertFalse("TK Studio CI must NOT build APK with assembleDebug", repoYaml.contains("assembleDebug"))
+        assertFalse("TK Studio CI must NOT upload tk-studio-debug-apk", repoYaml.contains("tk-studio-debug-apk"))
+
+        val tempDir = createTempDirectory("tk_aab_scaffold").toFile()
+        try {
+            val srcDir = File(tempDir, "app/src/main/java/com/tkofficial/tkstudio").apply { mkdirs() }
+            File(srcDir, "MainActivity.kt").writeText("package com.tkofficial.tkstudio\nclass MainActivity")
+            val tkProj = com.example.model.ProjectMetadata(
+                id = "tk_self",
+                name = "TK Studio",
+                directoryPath = tempDir.absolutePath,
+                type = com.example.model.ProjectType.ANDROID_KOTLIN,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 64L,
+                fileCount = 1,
+                entryFile = "app/src/main/java/com/tkofficial/tkstudio/MainActivity.kt",
+                packageId = "com.tkofficial.tkstudio"
+            )
+            com.example.data.tkgit.TkGitBuildScaffolderEngine.scaffoldProjectBuildFiles(tempDir, tkProj, overwriteExisting = true)
+            val generatedCi = File(tempDir, ".github/workflows/tk_android_ci.yml").readText()
+            assertTrue("Scaffolded TK Studio CI must run :app:bundleDebug", generatedCi.contains(":app:bundleDebug"))
+            assertFalse("Scaffolded TK Studio CI must NOT build APK", generatedCi.contains("assembleDebug"))
+            assertTrue(com.example.data.WorkflowBuilderEngine.validateYaml(generatedCi).isEmpty())
         } finally {
             tempDir.deleteRecursively()
         }

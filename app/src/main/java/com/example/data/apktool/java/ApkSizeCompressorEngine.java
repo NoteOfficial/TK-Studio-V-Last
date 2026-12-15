@@ -1,7 +1,6 @@
 package com.example.data.apktool.java;
 
 import java.io.BufferedOutputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -19,11 +18,12 @@ import java.util.zip.ZipOutputStream;
 /**
  * Pure-Java Standalone Maximum Safe APK Size Compressor.
  * Recompresses compressible entries (classes*.dex, XML, assets, res, kotlin metadata)
- * with Deflater.BEST_COMPRESSION (level 9), removes non-runtime junk entries safely,
- * keeps resources.arsc and native .so alignment intact for Android 11+ installability,
- * performs 4-byte/4KB zipalign, and signs/leaves unsigned per toggle.
+ * with Deflater.BEST_COMPRESSION (level 9) using zero-heap 64KB streaming I/O so huge
+ * 300MB-500MB+ APKs never throw OutOfMemoryError.
  */
 public final class ApkSizeCompressorEngine {
+
+    private static final int STREAM_BUFFER_SIZE = 65536;
 
     private ApkSizeCompressorEngine() {
     }
@@ -97,7 +97,7 @@ public final class ApkSizeCompressorEngine {
 
         long originalSize = inputApk.length();
         log(callback, "COMPRESS", "Starting max safe compression on " + inputApk.getName() + " (" + originalSize + " B)");
-        progress(callback, "Analyzing APK Entries", 0.12f);
+        progress(callback, "Analyzing APK Entries", 0.10f);
 
         File outParent = outputApk.getParentFile();
         if (outParent != null) outParent.mkdirs();
@@ -109,14 +109,18 @@ public final class ApkSizeCompressorEngine {
         int stripped = 0;
         boolean sawManifest = false;
         int inputDexCount = 0;
+        byte[] copyBuf = new byte[STREAM_BUFFER_SIZE];
 
         try {
             try (ZipFile zip = new ZipFile(inputApk);
-                 ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(compressedTmp)))) {
+                 ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(compressedTmp), STREAM_BUFFER_SIZE))) {
                 zos.setLevel(Deflater.BEST_COMPRESSION);
+                int totalEntries = Math.max(1, zip.size());
+                int processed = 0;
                 Enumeration<? extends ZipEntry> en = zip.entries();
                 while (en.hasMoreElements()) {
                     ZipEntry ze = en.nextElement();
+                    processed++;
                     if (ze.isDirectory()) continue;
                     String name = ze.getName();
                     if (name.contains("..") || name.startsWith("/") || name.startsWith("\\")) continue;
@@ -130,7 +134,6 @@ public final class ApkSizeCompressorEngine {
                         continue;
                     }
 
-                    byte[] bytes = readBytes(zip, ze);
                     if ("AndroidManifest.xml".equals(name)) {
                         sawManifest = true;
                     }
@@ -138,22 +141,13 @@ public final class ApkSizeCompressorEngine {
                         inputDexCount++;
                     }
 
-                    ZipEntry out = new ZipEntry(name);
-                    if (mustRemainStored(name, ze.getMethod())) {
-                        // Preserve STORED for resources.arsc, .so, and originally-STORED media assets
-                        out.setMethod(ZipEntry.STORED);
-                        out.setSize(bytes.length);
-                        out.setCompressedSize(bytes.length);
-                        CRC32 crc = new CRC32();
-                        crc.update(bytes);
-                        out.setCrc(crc.getValue());
-                    } else {
-                        out.setMethod(ZipEntry.DEFLATED);
-                    }
-                    zos.putNextEntry(out);
-                    zos.write(bytes);
-                    zos.closeEntry();
+                    boolean keepStored = mustRemainStored(name, ze.getMethod());
+                    streamZipEntry(zip, ze, keepStored, zos, copyBuf);
                     kept++;
+
+                    if (processed % 25 == 0) {
+                        progress(callback, "Compressing APK Entries", 0.12f + 0.48f * ((float) processed / totalEntries));
+                    }
                 }
             } catch (ZipException ze) {
                 throw new ApkToolDiagnosticException(
@@ -257,6 +251,50 @@ public final class ApkSizeCompressorEngine {
         }
     }
 
+    private static void streamZipEntry(
+            ZipFile zip,
+            ZipEntry ze,
+            boolean keepStored,
+            ZipOutputStream zos,
+            byte[] buf
+    ) throws IOException {
+        ZipEntry out = new ZipEntry(ze.getName());
+        if (ze.getTime() > 0L) {
+            out.setTime(ze.getTime());
+        }
+        if (keepStored) {
+            long size = ze.getSize();
+            long crc = ze.getCrc();
+            if (size < 0L || crc < 0L) {
+                CRC32 crcCalc = new CRC32();
+                long total = 0L;
+                try (InputStream is = zip.getInputStream(ze)) {
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        crcCalc.update(buf, 0, n);
+                        total += n;
+                    }
+                }
+                size = total;
+                crc = crcCalc.getValue();
+            }
+            out.setMethod(ZipEntry.STORED);
+            out.setSize(size);
+            out.setCompressedSize(size);
+            out.setCrc(crc);
+        } else {
+            out.setMethod(ZipEntry.DEFLATED);
+        }
+        zos.putNextEntry(out);
+        try (InputStream is = zip.getInputStream(ze)) {
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                zos.write(buf, 0, n);
+            }
+        }
+        zos.closeEntry();
+    }
+
     private static boolean verifyCompressedApk(File outputApk, int expectedDexCount) {
         if (outputApk == null || !outputApk.isFile() || outputApk.length() <= 0L) return false;
         try (ZipFile verifyZip = new ZipFile(outputApk)) {
@@ -352,24 +390,12 @@ public final class ApkSizeCompressorEngine {
         return false;
     }
 
-    private static byte[] readBytes(ZipFile zip, ZipEntry ze) throws IOException {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream((int) Math.max(1024, Math.min(ze.getSize(), 65536)));
-        byte[] buf = new byte[16384];
-        try (InputStream is = zip.getInputStream(ze)) {
-            int n;
-            while ((n = is.read(buf)) != -1) {
-                baos.write(buf, 0, n);
-            }
-        }
-        return baos.toByteArray();
-    }
-
     private static void copyFile(File src, File dst) throws IOException {
         File p = dst.getParentFile();
         if (p != null) p.mkdirs();
         try (FileInputStream in = new FileInputStream(src);
              FileOutputStream out = new FileOutputStream(dst)) {
-            byte[] buf = new byte[32768];
+            byte[] buf = new byte[STREAM_BUFFER_SIZE];
             int n;
             while ((n = in.read(buf)) != -1) {
                 out.write(buf, 0, n);

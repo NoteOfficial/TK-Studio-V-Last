@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  build-apk:
-    name: Build & Verify Debug APK
+  build-aab:
+    name: Build & Verify App Bundle (AAB)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -73,54 +73,30 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Debug APK & App Bundle (AAB)
+      - name: Build Android App Bundle (AAB Only)
         run: >
-          gradle :app:assembleDebug :app:bundleDebug
+          gradle :app:bundleDebug
           "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           -Dorg.gradle.workers.max=2
+          --no-daemon
           --no-configuration-cache
           --stacktrace
 
-      - name: Verify Debug APK, AAB & .DEX Binary Bundle
+      - name: Verify Signed Android App Bundle (AAB)
         run: |
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APK_FILE=$(ls -1 app/build/outputs/apk/debug/*.apk | head -n 1)
           AAB_FILE=$(ls -1 app/build/outputs/bundle/debug/*.aab | head -n 1)
-          test -f "$APK_FILE"
           test -f "$AAB_FILE"
-          ls -lh "$APK_FILE" "$AAB_FILE"
-          sha256sum "$APK_FILE" "$AAB_FILE"
-          mkdir -p dex-bundle
-          unzip -o "$APK_FILE" "classes*.dex" "AndroidManifest.xml" "resources.arsc" -d dex-bundle/
-          (cd dex-bundle && sha256sum * > SHA256SUMS.txt && zip -r tk-studio-dex-bundle.zip .)
-          if [ -x "$SDK_DIR/build-tools/36.0.0/apksigner" ]; then
-            "$SDK_DIR/build-tools/36.0.0/apksigner" verify --verbose "$APK_FILE"
-          fi
-          if [ -x "$SDK_DIR/build-tools/36.0.0/zipalign" ]; then
-            "$SDK_DIR/build-tools/36.0.0/zipalign" -c -v 4 "$APK_FILE" | tail -n 5
-          fi
+          ls -lh "$AAB_FILE"
+          sha256sum "$AAB_FILE"
+          unzip -tq "$AAB_FILE"
+          unzip -l "$AAB_FILE" | grep -E "BundleConfig\.pb|base/manifest/AndroidManifest\.xml|base/resources\.pb|base/dex/classes.*\.dex"
+          jarsigner -verify "$AAB_FILE"
 
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: tk-studio-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          retention-days: 14
-          if-no-files-found: error
-
-      - name: Upload Debug AAB Artifact
+      - name: Upload TK Studio App Bundle (AAB)
         uses: actions/upload-artifact@v6
         with:
           name: tk-studio-debug-aab
           path: app/build/outputs/bundle/debug/*.aab
-          retention-days: 14
-          if-no-files-found: error
-
-      - name: Upload Debug .DEX Bundle ZIP
-        uses: actions/upload-artifact@v6
-        with:
-          name: tk-studio-debug-dex-zip
-          path: dex-bundle/tk-studio-dex-bundle.zip
           retention-days: 14
           if-no-files-found: error
 
@@ -195,10 +171,16 @@ jobs:
       - name: Run JVM Unit & Robolectric Tests
         run: >
           gradle :app:testDebugUnitTest
-          "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          "-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
           -Dorg.gradle.workers.max=2
+          --no-daemon
           --no-configuration-cache
           --stacktrace
+
+      - name: Summarize Failed Tests (if any)
+        if: failure()
+        run: |
+          grep -rnE 'failures="[1-9]|errors="[1-9]|<failure |<error ' app/build/test-results/testDebugUnitTest/ || true
 
       - name: Upload Unit Test Reports
         if: always()

@@ -40,7 +40,8 @@ object WorkflowBuilderEngine {
         enableTagRelease: Boolean = false,
         includeTests: Boolean = true,
         includeSigningSecretsOnRelease: Boolean = false,
-        javaVersion: String = "17"
+        javaVersion: String = "17",
+        aabOnly: Boolean = false
     ): String {
         val cleanBranch = branch.trim().ifBlank { "main" }
         val cleanJava = javaVersion.trim().ifBlank { "17" }
@@ -63,7 +64,7 @@ object WorkflowBuilderEngine {
 
         return when (template) {
             WorkflowTemplate.ANDROID_GRADLE -> buildString {
-                appendLine("name: Android Gradle CI")
+                appendLine(if (aabOnly) "name: TK Studio Android CI" else "name: Android Gradle CI")
                 appendLine()
                 appendLine(triggerBlock)
                 appendLine()
@@ -84,29 +85,39 @@ object WorkflowBuilderEngine {
                     appendLine("      - name: Run JVM Unit Tests")
                     appendLine("        run: ./gradlew testDebugUnitTest")
                 }
-                appendLine("      - name: Assemble Debug APK & App Bundle (AAB)")
-                appendLine("        run: ./gradlew assembleDebug bundleDebug")
-                appendLine("      - name: Package Verified .DEX + Manifest Inspect ZIP")
-                appendLine("        run: |")
-                appendLine("          mkdir -p dex-bundle")
-                appendLine("          APK_FILE=\$(ls -1 app/build/outputs/apk/debug/*.apk | head -n 1)")
-                appendLine("          unzip -o \"\$APK_FILE\" \"classes*.dex\" \"AndroidManifest.xml\" \"resources.arsc\" -d dex-bundle/")
-                appendLine("          (cd dex-bundle && sha256sum * > SHA256SUMS.txt && zip -r tk-debug-dex-bundle.zip .)")
-                appendLine("      - name: Upload Debug APK Artifact")
-                appendLine("        uses: actions/upload-artifact@v4")
-                appendLine("        with:")
-                appendLine("          name: app-debug-apk")
-                appendLine("          path: app/build/outputs/apk/debug/*.apk")
-                appendLine("      - name: Upload Debug AAB Artifact")
-                appendLine("        uses: actions/upload-artifact@v4")
-                appendLine("        with:")
-                appendLine("          name: app-debug-aab")
-                appendLine("          path: app/build/outputs/bundle/debug/*.aab")
-                appendLine("      - name: Upload Verified .DEX Bundle ZIP")
-                appendLine("        uses: actions/upload-artifact@v4")
-                appendLine("        with:")
-                appendLine("          name: app-debug-dex-zip")
-                appendLine("          path: dex-bundle/tk-debug-dex-bundle.zip")
+                if (aabOnly) {
+                    appendLine("      - name: Build Android App Bundle (AAB Only)")
+                    appendLine("        run: ./gradlew :app:bundleDebug --stacktrace")
+                    appendLine("      - name: Upload Debug AAB Artifact")
+                    appendLine("        uses: actions/upload-artifact@v4")
+                    appendLine("        with:")
+                    appendLine("          name: tk-studio-debug-aab")
+                    appendLine("          path: app/build/outputs/bundle/debug/*.aab")
+                } else {
+                    appendLine("      - name: Assemble Debug APK & App Bundle (AAB)")
+                    appendLine("        run: ./gradlew assembleDebug bundleDebug")
+                    appendLine("      - name: Package Verified .DEX + Manifest Inspect ZIP")
+                    appendLine("        run: |")
+                    appendLine("          mkdir -p dex-bundle")
+                    appendLine("          APK_FILE=\$(ls -1 app/build/outputs/apk/debug/*.apk | head -n 1)")
+                    appendLine("          unzip -o \"\$APK_FILE\" \"classes*.dex\" \"AndroidManifest.xml\" \"resources.arsc\" -d dex-bundle/")
+                    appendLine("          (cd dex-bundle && sha256sum * > SHA256SUMS.txt && zip -r tk-debug-dex-bundle.zip .)")
+                    appendLine("      - name: Upload Debug APK Artifact")
+                    appendLine("        uses: actions/upload-artifact@v4")
+                    appendLine("        with:")
+                    appendLine("          name: app-debug-apk")
+                    appendLine("          path: app/build/outputs/apk/debug/*.apk")
+                    appendLine("      - name: Upload Debug AAB Artifact")
+                    appendLine("        uses: actions/upload-artifact@v4")
+                    appendLine("        with:")
+                    appendLine("          name: app-debug-aab")
+                    appendLine("          path: app/build/outputs/bundle/debug/*.aab")
+                    appendLine("      - name: Upload Verified .DEX Bundle ZIP")
+                    appendLine("        uses: actions/upload-artifact@v4")
+                    appendLine("        with:")
+                    appendLine("          name: app-debug-dex-zip")
+                    appendLine("          path: dex-bundle/tk-debug-dex-bundle.zip")
+                }
             }.trimEnd()
 
             WorkflowTemplate.KOTLIN_TEST_CI -> buildString {

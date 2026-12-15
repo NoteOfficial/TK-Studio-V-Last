@@ -204,11 +204,15 @@ object TkGitBuildScaffolderEngine {
             }
         }
 
+        val isTkStudioSelf = pkgId == "com.tkofficial.tkstudio" ||
+            project.name.replace("_", " ").contains("tk studio", ignoreCase = true)
+
         writeManagedFile(
             relPath = ".github/workflows/tk_android_ci.yml",
             content = buildGitHubActionsCiYaml(
                 projectName = safeRootName,
-                isWebProject = isWebOrScript
+                isWebProject = isWebOrScript,
+                aabOnly = isTkStudioSelf
             )
         )
 
@@ -414,13 +418,73 @@ object TkGitBuildScaffolderEngine {
         </manifest>
     """.trimIndent() + "\n"
 
-    private fun buildGitHubActionsCiYaml(projectName: String, isWebProject: Boolean): String = """
+    private fun buildGitHubActionsCiYaml(
+        projectName: String,
+        isWebProject: Boolean,
+        aabOnly: Boolean = false
+    ): String = if (aabOnly) {
+        """
         name: TK Studio Android CI
 
         on:
           workflow_dispatch:
           push:
             branches: [ main, master ]
+
+        permissions:
+          contents: read
+
+        jobs:
+          build-aab:
+            runs-on: ubuntu-latest
+            steps:
+              - name: Checkout repository
+                uses: actions/checkout@v4
+
+              - name: Set up JDK 21
+                uses: actions/setup-java@v4
+                with:
+                  distribution: 'temurin'
+                  java-version: '21'
+                  cache: 'gradle'
+
+              - name: Ensure Gradle Wrapper Executable
+                if: hashFiles('gradlew') != ''
+                run: chmod +x gradlew
+
+              - name: Build Android App Bundle (AAB Only)
+                run: |
+                  if [ -f "./gradlew" ]; then
+                    ./gradlew :app:bundleDebug --stacktrace
+                  else
+                    gradle :app:bundleDebug --stacktrace
+                  fi
+
+              - name: Verify Signed App Bundle (AAB)
+                run: |
+                  AAB_PATH=${'$'}(find app/build/outputs/bundle -name "*.aab" | head -n 1)
+                  test -f "${'$'}AAB_PATH"
+                  unzip -tq "${'$'}AAB_PATH"
+                  jarsigner -verify "${'$'}AAB_PATH"
+
+              - name: Upload TK Studio App Bundle (AAB)
+                uses: actions/upload-artifact@v4
+                with:
+                  name: ${projectName}-debug-aab
+                  path: app/build/outputs/bundle/**/*.aab
+                  if-no-files-found: error
+        """.trimIndent() + "\n"
+    } else {
+        """
+        name: TK Studio Android CI
+
+        on:
+          workflow_dispatch:
+          push:
+            branches: [ main, master ]
+
+        permissions:
+          contents: read
 
         jobs:
           build:
@@ -466,7 +530,8 @@ object TkGitBuildScaffolderEngine {
                     app/build/outputs/apk/**/*.apk
                     app/build/outputs/bundle/**/*.aab
                     *dex_bundle.zip
-    """.trimIndent() + "\n"
+        """.trimIndent() + "\n"
+    }
 
     private fun sanitizePackageId(raw: String, fallbackProjectName: String): String {
         val candidate = raw.trim().lowercase()

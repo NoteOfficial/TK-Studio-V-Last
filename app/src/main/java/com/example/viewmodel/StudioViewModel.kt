@@ -2696,8 +2696,17 @@ run_module()
         val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
         viewModelScope.launch {
             val branch = settings.value.githubBranch.ifBlank { "main" }
+            val isTkStudioSelf = proj.packageId == "com.tkofficial.tkstudio" ||
+                proj.name.replace("_", " ").contains("tk studio", ignoreCase = true)
             val yaml = withContext(Dispatchers.IO) {
-                WorkflowBuilderEngine.generateYaml(WorkflowBuilderEngine.WorkflowTemplate.ANDROID_GRADLE, branch)
+                WorkflowBuilderEngine.buildWorkflowYaml(
+                    template = WorkflowBuilderEngine.WorkflowTemplate.ANDROID_GRADLE,
+                    branch = branch,
+                    enablePushTrigger = isTkStudioSelf,
+                    enablePullRequest = true,
+                    javaVersion = if (isTkStudioSelf) "21" else "17",
+                    aabOnly = isTkStudioSelf
+                )
             }
             WorkflowBuilderEngine.writeWorkflowSafely(
                 File(proj.directoryPath),
@@ -2720,6 +2729,7 @@ run_module()
         var misses = 0
         val newEntries = mutableListOf<IncrementalCacheEntity>()
         val now = System.currentTimeMillis()
+        val buf = ByteArray(65536)
         root.walkTopDown()
             .filter { file ->
                 if (!file.isFile) return@filter false
@@ -2728,7 +2738,15 @@ run_module()
             }
             .forEach { file ->
                 val rel = file.relativeTo(root).path.replace(File.separatorChar, '/')
-                val sha = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+                val md = MessageDigest.getInstance("SHA-256")
+                file.inputStream().use { input ->
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r <= 0) break
+                        md.update(buf, 0, r)
+                    }
+                }
+                val sha = md.digest().joinToString("") { "%02x".format(it) }
                 val prev = prevMap[rel]
                 if (prev != null && prev.sha256 == sha) hits++ else misses++
                 newEntries.add(

@@ -345,7 +345,8 @@ class ApkToolAdvancedBridge(
                     alignedInput,
                     signedOutput,
                     signingKey,
-                    password
+                    password,
+                    alignFirst = false
                 ).getOrElse { err ->
                     throw ApkToolDiagnosticException(
                         "APK Signing",

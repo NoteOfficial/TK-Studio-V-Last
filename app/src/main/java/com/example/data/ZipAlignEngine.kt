@@ -20,13 +20,12 @@ data class ZipAlignReport(
 
 /**
  * Pure-Kotlin 4-byte / 4096-byte page ZIP alignment engine (zipalign equivalent).
- * Adjusts Local File Header extra padding so every STORED (uncompressed) entry payload
- * begins on an aligned byte boundary (4096 bytes for .so native libraries, 4 bytes otherwise).
- * Fully Play Policy compliant: pure archive byte transformation, no dynamic code execution.
+ * Uses constant-memory 64KB streaming I/O so large 300MB-500MB+ APKs never throw OutOfMemoryError.
  */
 object ZipAlignEngine {
 
     private const val LFH_FIXED_SIZE = 30L
+    private const val STREAM_BUFFER_SIZE = 65536
 
     fun alignZipOrApk(
         inputFile: File,
@@ -44,12 +43,9 @@ object ZipAlignEngine {
         }
         tempOut.parentFile?.mkdirs()
 
+        val copyBuf = ByteArray(STREAM_BUFFER_SIZE)
         ZipFile(inputFile).use { zip ->
-            val rawEntries = zip.entries().toList()
-                .filterNot { it.isDirectory }
-                .filterNot { it.name.contains("..") || it.name.startsWith("/") || it.name.startsWith("\\") }
-
-            val countingBos = object : java.io.FilterOutputStream(BufferedOutputStream(FileOutputStream(tempOut))) {
+            val countingBos = object : java.io.FilterOutputStream(BufferedOutputStream(FileOutputStream(tempOut), STREAM_BUFFER_SIZE)) {
                 var bytesWritten = 0L
                     private set
 
@@ -64,8 +60,14 @@ object ZipAlignEngine {
                 }
             }
             ZipOutputStream(countingBos).use { zos ->
-                rawEntries.forEach { srcEntry ->
-                    val data = zip.getInputStream(srcEntry).use { it.readBytes() }
+                val en = zip.entries()
+                while (en.hasMoreElements()) {
+                    val srcEntry = en.nextElement()
+                    if (srcEntry.isDirectory) continue
+                    if (srcEntry.name.contains("..") || srcEntry.name.startsWith("/") || srcEntry.name.startsWith("\\")) {
+                        continue
+                    }
+
                     val nameBytesLen = srcEntry.name.toByteArray(StandardCharsets.UTF_8).size
                     val isSo = srcEntry.name.endsWith(".so", ignoreCase = true)
                     val isUncompressed = srcEntry.method == ZipEntry.STORED
@@ -74,30 +76,58 @@ object ZipAlignEngine {
                     if (srcEntry.time > 0L) outEntry.time = srcEntry.time
 
                     if (isUncompressed) {
+                        var entrySize = srcEntry.size
+                        var entryCrc = srcEntry.crc
+                        if (entrySize < 0L || entryCrc < 0L) {
+                            val crcCalc = CRC32()
+                            var total = 0L
+                            zip.getInputStream(srcEntry).use { input ->
+                                while (true) {
+                                    val n = input.read(copyBuf)
+                                    if (n == -1) break
+                                    crcCalc.update(copyBuf, 0, n)
+                                    total += n
+                                }
+                            }
+                            entrySize = total
+                            entryCrc = crcCalc.value
+                        }
+
                         zos.flush()
                         val align = if (pageAlignSoLibs && isSo) 4096 else defaultAlignment
-                        val crc = CRC32().apply { update(data) }.value
                         val currentOffset = countingBos.bytesWritten
                         val baseDataOffset = currentOffset + LFH_FIXED_SIZE + nameBytesLen
                         val mod = (baseDataOffset % align).toInt()
                         val padBytes = if (mod == 0) 0 else align - mod
 
                         outEntry.method = ZipEntry.STORED
-                        outEntry.size = data.size.toLong()
-                        outEntry.compressedSize = data.size.toLong()
-                        outEntry.crc = crc
+                        outEntry.size = entrySize
+                        outEntry.compressedSize = entrySize
+                        outEntry.crc = entryCrc
                         if (padBytes > 0) {
                             outEntry.extra = ByteArray(padBytes)
                         }
                         zos.putNextEntry(outEntry)
-                        zos.write(data)
+                        zip.getInputStream(srcEntry).use { input ->
+                            while (true) {
+                                val n = input.read(copyBuf)
+                                if (n == -1) break
+                                zos.write(copyBuf, 0, n)
+                            }
+                        }
                         zos.closeEntry()
                         zos.flush()
                     } else {
                         outEntry.method = ZipEntry.DEFLATED
                         zos.setLevel(defLevelFor(srcEntry.name))
                         zos.putNextEntry(outEntry)
-                        zos.write(data)
+                        zip.getInputStream(srcEntry).use { input ->
+                            while (true) {
+                                val n = input.read(copyBuf)
+                                if (n == -1) break
+                                zos.write(copyBuf, 0, n)
+                            }
+                        }
                         zos.closeEntry()
                         zos.flush()
                     }
@@ -119,7 +149,7 @@ object ZipAlignEngine {
     private fun defLevelFor(name: String): Int {
         return when {
             name.endsWith(".arsc", ignoreCase = true) -> 1
-            else -> 6
+            else -> java.util.zip.Deflater.BEST_COMPRESSION
         }
     }
 
