@@ -212,7 +212,7 @@ object TkGitBuildScaffolderEngine {
             content = buildGitHubActionsCiYaml(
                 projectName = safeRootName,
                 isWebProject = isWebOrScript,
-                aabOnly = isTkStudioSelf
+                includeDualApkAndAab = isTkStudioSelf
             )
         )
 
@@ -421,8 +421,8 @@ object TkGitBuildScaffolderEngine {
     private fun buildGitHubActionsCiYaml(
         projectName: String,
         isWebProject: Boolean,
-        aabOnly: Boolean = false
-    ): String = if (aabOnly) {
+        includeDualApkAndAab: Boolean = false
+    ): String = if (includeDualApkAndAab) {
         """
         name: TK Studio Android CI
 
@@ -435,7 +435,7 @@ object TkGitBuildScaffolderEngine {
           contents: read
 
         jobs:
-          build-aab:
+          build-aab-and-apk:
             runs-on: ubuntu-latest
             steps:
               - name: Checkout repository
@@ -452,26 +452,36 @@ object TkGitBuildScaffolderEngine {
                 if: hashFiles('gradlew') != ''
                 run: chmod +x gradlew
 
-              - name: Build Android App Bundle (AAB Only)
+              - name: Build Android App Bundle (AAB) & Debug APK
                 run: |
                   if [ -f "./gradlew" ]; then
-                    ./gradlew :app:bundleDebug --stacktrace
+                    ./gradlew :app:bundleDebug :app:assembleDebug --stacktrace
                   else
-                    gradle :app:bundleDebug --stacktrace
+                    gradle :app:bundleDebug :app:assembleDebug --stacktrace
                   fi
 
-              - name: Verify Signed App Bundle (AAB)
+              - name: Verify Signed App Bundle (AAB) & APK
                 run: |
                   AAB_PATH=${'$'}(find app/build/outputs/bundle -name "*.aab" | head -n 1)
                   test -f "${'$'}AAB_PATH"
                   unzip -tq "${'$'}AAB_PATH"
                   jarsigner -verify "${'$'}AAB_PATH"
+                  APK_PATH=${'$'}(find app/build/outputs/apk -name "*.apk" | head -n 1)
+                  test -f "${'$'}APK_PATH"
+                  unzip -tq "${'$'}APK_PATH"
 
               - name: Upload TK Studio App Bundle (AAB)
                 uses: actions/upload-artifact@v4
                 with:
                   name: ${projectName}-debug-aab
                   path: app/build/outputs/bundle/**/*.aab
+                  if-no-files-found: error
+
+              - name: Upload TK Studio Debug APK
+                uses: actions/upload-artifact@v4
+                with:
+                  name: ${projectName}-debug-apk
+                  path: app/build/outputs/apk/**/*.apk
                   if-no-files-found: error
         """.trimIndent() + "\n"
     } else {

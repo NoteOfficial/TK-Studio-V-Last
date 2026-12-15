@@ -54,6 +54,19 @@ object BuildVerificationUtils {
     fun sha256Bytes(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
+    fun sha256File(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(65536)
+        FileInputStream(file).use { fis ->
+            var r = fis.read(buf)
+            while (r != -1) {
+                md.update(buf, 0, r)
+                r = fis.read(buf)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
     fun computeConfigFingerprint(config: BuildConfigSpec, profile: BuildProfile, toolchainVersionSig: String): String {
         val raw = listOf(
             config.appName,
@@ -320,7 +333,7 @@ object BuildVerificationUtils {
             .sortedBy { it.relativeTo(sourceDir).path }
             .forEach { file ->
                 val rel = file.relativeTo(sourceDir).path.replace(File.separatorChar, '/')
-                currentHashes[rel] = sha256Bytes(file.readBytes())
+                currentHashes[rel] = BuildVerificationUtils.sha256File(file)
             }
 
         val configChanged = previousConfigHash != null && previousConfigHash != currentConfigHash
@@ -1235,7 +1248,7 @@ class BuildPipelineEngine(private val context: Context) {
                             filteredAssets.forEachIndexed { idx, entry ->
                                 coroutineContext.ensureActive()
                                 val rel = entry.assetRelPath
-                                val digest = BuildVerificationUtils.sha256Bytes(entry.sourceFile.readBytes())
+                                val digest = BuildVerificationUtils.sha256File(entry.sourceFile)
                                 digests.add("$digest  assets/$rel")
                                 zos.putNextEntry(ZipEntry("assets/$rel").apply { method = ZipEntry.DEFLATED })
                                 FileInputStream(entry.sourceFile).use { fis -> fis.copyTo(zos) }

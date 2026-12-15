@@ -28,8 +28,11 @@ import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +52,7 @@ import com.example.data.ApkToolRepository
 import com.example.data.TechnicalLtrText
 import com.example.data.tr
 import com.example.model.AntiSplitMergeReport
+import com.example.model.AppSettingsState
 import com.example.model.InstalledAppEntry
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftChip
@@ -66,6 +70,7 @@ import java.io.File
 @Composable
 fun AntiSplitMergerPanel(
     state: StudioUiState,
+    settings: AppSettingsState,
     apkRepo: ApkToolRepository,
     onPickSplitArchiveUri: (Uri) -> Unit,
     onLoadInstalledApps: (Boolean, Boolean) -> Unit,
@@ -74,12 +79,18 @@ fun AntiSplitMergerPanel(
     onDownloadApk: (File, () -> Unit) -> Unit,
     onSaveApkAs: (File) -> Unit,
     onInstallApk: ((File) -> Unit)?,
+    onUpdateSettings: ((AppSettingsState) -> AppSettingsState) -> Unit,
+    onToggleSignOutput: (Boolean) -> Unit,
+    onToggleSplitModule: (String) -> Unit,
+    onConfirmSplitMerge: () -> Unit,
+    onDismissSplitPicker: () -> Unit,
     onShowMessage: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
     val context = LocalContext.current
     var showAppsPicker by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     var splitOnlyFilter by remember { mutableStateOf(true) }
     var includeSystemApps by remember { mutableStateOf(false) }
     var appSearchQuery by remember { mutableStateOf("") }
@@ -108,7 +119,26 @@ fun AntiSplitMergerPanel(
                         color = p.textSecondary
                     )
                 }
-                StatusPill(text = "Java Core", color = p.cyan)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatusPill(text = "Java Core", color = p.cyan)
+                    IconButton(
+                        onClick = { showSettingsDialog = true },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(p.elevated)
+                            .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                            .testTag("antisplit_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = tr("AntiSplit Settings"),
+                            tint = p.cyan
+                        )
+                    }
+                }
             }
 
             if (!state.pendingExternalArchiveName.isNullOrBlank()) {
@@ -170,6 +200,24 @@ fun AntiSplitMergerPanel(
                 onShowMessage = onShowMessage
             )
         }
+    }
+
+    if (showSettingsDialog) {
+        AntiSplitSettingsDialog(
+            settings = settings,
+            onUpdateSettings = onUpdateSettings,
+            onToggleSignOutput = onToggleSignOutput,
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (state.pendingSplitBundleFile != null && state.pendingSplitModules.isNotEmpty()) {
+        SplitModulesPickerDialog(
+            modules = state.pendingSplitModules,
+            onToggleModule = onToggleSplitModule,
+            onConfirm = onConfirmSplitMerge,
+            onDismiss = onDismissSplitPicker
+        )
     }
 
     if (showAppsPicker) {

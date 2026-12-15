@@ -145,8 +145,93 @@ data class ApkComparisonResult(
 enum class ApkToolSubSection(val label: String) {
     INSPECTOR("Inspector & Sign"),
     ANTISPLIT("AntiSplit Merger"),
-    COMPRESSOR("APK Compressor")
+    COMPRESSOR("APK Compressor"),
+    TOOLKIT_FOLDER("APK Studio")
 }
+
+enum class ApkToolkitTool(val label: String, val subtitle: String) {
+    QUICK_EDIT("Quick Edit", "Icon, Name, Package, SDK, Flags, Permissions"),
+    CLONE_APK("Clone APK", "New Package ID, Label & Provider Authorities"),
+    SIGN_APK("Sign APK", "v1 JAR + v2 Block Signing & Alignment"),
+    OPTIMIZE_APK("Optimize & Resources", "L9 Recompress, Deduplicate, Confuse Scan"),
+    DEX_REDIVISION("Dex Redivision", "Re-index, Deduplicate & Repair Checksums"),
+    DEX_INSPECT_STRINGS("DEX Strings & Audit", "MUTF-8 Pool, Base64/Hex Decode & Packer Scan"),
+    XML_BATCH_EDIT("XML Batch & Translate", "Batch Replace & Translate Binary XML Pools"),
+    MANIFEST_FLAGS("Manifest & Provider", "Debuggable, Cleartext, Android TV & DocumentsProvider")
+}
+
+data class SplitModuleEntry(
+    val fileName: String,
+    val entryPath: String,
+    val sizeBytes: Long,
+    val isBase: Boolean,
+    val abiTag: String,
+    val densityTag: String,
+    val localeTag: String,
+    val matchesDevice: Boolean,
+    val selected: Boolean = true
+)
+
+data class ApkQuickEditData(
+    val sourceApkPath: String,
+    val sourceApkName: String,
+    val appName: String,
+    val packageName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val minSdk: Int,
+    val targetSdk: Int,
+    val installLocation: Int, // -1 unset, 0 auto, 1 internalOnly, 2 preferExternal
+    val debuggable: Boolean,
+    val allowBackup: Boolean,
+    val usesCleartextTraffic: Boolean,
+    val androidTvAdapted: Boolean,
+    val hasDocumentsProvider: Boolean,
+    val permissions: List<String>
+)
+
+data class DexFileInspectionSummary(
+    val entryName: String,
+    val fileSize: Int,
+    val version: String,
+    val stringCount: Int,
+    val typeCount: Int,
+    val methodCount: Int,
+    val classCount: Int,
+    val shortObfuscatedClasses: Int,
+    val checksumValid: Boolean,
+    val sha1Valid: Boolean,
+    val detectedProtections: List<String>
+)
+
+data class DexStringFinding(
+    val dexEntry: String,
+    val rawValue: String,
+    val decodedValue: String,
+    val encodingKind: String
+)
+
+data class DexToolkitReport(
+    val apkName: String,
+    val dexFiles: List<DexFileInspectionSummary>,
+    val protectionsFound: List<String>,
+    val totalClasses: Int,
+    val totalMethods: Int,
+    val obfuscatedClassCount: Int,
+    val sampleStrings: List<String>,
+    val decodedStrings: List<DexStringFinding>
+)
+
+data class ApkModOperationReport(
+    val operationTitle: String,
+    val outputFilePath: String,
+    val outputFileName: String,
+    val summaryDetail: String,
+    val signed: Boolean,
+    val zipAligned: Boolean,
+    val outputSizeBytes: Long,
+    val savedToPublicLabel: String? = null
+)
 
 data class InstalledAppEntry(
     val packageName: String,
@@ -793,5 +878,12 @@ data class AppSettingsState(
     val glassOpacity: Float = 0.88f,
     val compactMode: Boolean = false,
     val textScale: Float = 1.0f,
-    val permissionsSetupDismissed: Boolean = false
+    val permissionsSetupDismissed: Boolean = false,
+    val antiSplitEnableLogs: Boolean = true,
+    val antiSplitSelectSplitsDialog: Boolean = false,
+    val antiSplitAutoMatchDevice: Boolean = false,
+    val antiSplitSignAfterMerge: Boolean = true,
+    val antiSplitForceMismatched: Boolean = false,
+    val antiSplitAutoVerifyCompat: Boolean = true,
+    val antiSplitSuffix: String = "_antisplit"
 )

@@ -44,15 +44,21 @@ import com.example.data.db.CrashRecoveryEntity
 import com.example.data.db.DatabaseIntegrityManager
 import com.example.data.db.IncrementalCacheEntity
 import com.example.data.db.StudioDatabase
+import com.example.data.apktool.java.BinaryXmlEditorEngine
 import com.example.model.AntiSplitMergeReport
 import com.example.model.ApkComparisonResult
 import com.example.model.ApkCompressReport
 import com.example.model.ApkInspectionReport
+import com.example.model.ApkModOperationReport
+import com.example.model.ApkQuickEditData
 import com.example.model.ApkSdkCompatibilityReport
 import com.example.model.ApkToolDiagnostic
 import com.example.model.ApkToolLogLine
 import com.example.model.ApkToolSubSection
+import com.example.model.ApkToolkitTool
+import com.example.model.DexToolkitReport
 import com.example.model.InstalledAppEntry
+import com.example.model.SplitModuleEntry
 import com.example.model.AppLockPolicyConfig
 import com.example.model.AppSettingsState
 import com.example.model.AutoBuildProposal
@@ -181,6 +187,15 @@ data class StudioUiState(
     val antiSplitReport: AntiSplitMergeReport? = null,
     val apkCompressReport: ApkCompressReport? = null,
     val pendingExternalArchiveName: String? = null,
+    val activeToolkitTool: ApkToolkitTool? = null,
+    val quickEditData: ApkQuickEditData? = null,
+    val quickEditCustomIconFile: File? = null,
+    val dexToolkitReport: DexToolkitReport? = null,
+    val apkXmlEntries: List<String> = emptyList(),
+    val selectedXmlEntryStrings: List<String> = emptyList(),
+    val apkModReport: ApkModOperationReport? = null,
+    val pendingSplitBundleFile: File? = null,
+    val pendingSplitModules: List<SplitModuleEntry> = emptyList(),
 
     // Build Center & Incremental Cache
     val selectedBuildProjectId: String? = null,
@@ -1786,6 +1801,7 @@ run_module()
 
     fun setApkSignOutputEnabled(enabled: Boolean) {
         _uiState.update { it.copy(apkSignOutputEnabled = enabled) }
+        updateSettings { it.copy(antiSplitSignAfterMerge = enabled) }
     }
 
     fun setApkStripJunkEnabled(enabled: Boolean) {
@@ -1806,6 +1822,7 @@ run_module()
     }
 
     private fun appendApkLog(level: String, message: String) {
+        if (!settings.value.antiSplitEnableLogs && level == "INFO") return
         val redacted = securityEngine.redactLogLine(message)
         val entry = ApkToolLogLine(timestamp = System.currentTimeMillis(), level = level, message = redacted)
         _uiState.update { it.copy(apkExecutionLogs = (it.apkExecutionLogs + entry).takeLast(160)) }
@@ -1876,7 +1893,26 @@ run_module()
                 )
             }
             apkAdvancedBridge.copyIncomingUriToWorkFile(uri).onSuccess { file ->
-                mergeSplitBundleFile(file, key, password)
+                if (settings.value.antiSplitSelectSplitsDialog) {
+                    apkAdvancedBridge.inspectSplitBundleModules(file).onSuccess { mods ->
+                        val autoDevice = settings.value.antiSplitAutoMatchDevice
+                        val initializedMods = mods.map { m ->
+                            m.copy(selected = m.isBase || !autoDevice || m.matchesDevice)
+                        }
+                        _uiState.update {
+                            it.copy(
+                                isInspectingApk = false,
+                                apkTaskProgress = null,
+                                pendingSplitBundleFile = file,
+                                pendingSplitModules = initializedMods
+                            )
+                        }
+                    }.onFailure {
+                        mergeSplitBundleFile(file, key, password)
+                    }
+                } else {
+                    mergeSplitBundleFile(file, key, password)
+                }
             }.onFailure { err ->
                 val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "Split Archive Import", uri.toString())
                 _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkDiagnostic = diag, apkError = diag.whatWentWrong) }
@@ -1886,9 +1922,46 @@ run_module()
         }
     }
 
-    fun mergeSplitBundleFile(bundleFile: File, key: SigningKeyInfo?, password: String) {
+    fun togglePendingSplitModule(fileName: String) {
+        _uiState.update { state ->
+            state.copy(
+                pendingSplitModules = state.pendingSplitModules.map { m ->
+                    if (m.fileName == fileName && !m.isBase) m.copy(selected = !m.selected) else m
+                }
+            )
+        }
+    }
+
+    fun dismissPendingSplitPicker() {
+        _uiState.update { it.copy(pendingSplitBundleFile = null, pendingSplitModules = emptyList()) }
+    }
+
+    fun confirmPendingSplitMerge(key: SigningKeyInfo?, password: String) {
+        val file = _uiState.value.pendingSplitBundleFile ?: return
+        val selectedNames = _uiState.value.pendingSplitModules
+            .filter { it.selected }
+            .map { it.fileName }
+            .toSet()
+        _uiState.update { it.copy(pendingSplitBundleFile = null, pendingSplitModules = emptyList()) }
+        mergeSplitBundleFile(file, key, password, selectedSplitNames = selectedNames)
+    }
+
+    fun mergeSplitBundleFile(
+        bundleFile: File,
+        key: SigningKeyInfo?,
+        password: String,
+        selectedSplitNames: Set<String>? = null
+    ) {
         viewModelScope.launch {
             val signEnabled = _uiState.value.apkSignOutputEnabled
+            val cfg = settings.value
+            val effectiveSelected = selectedSplitNames ?: if (cfg.antiSplitAutoMatchDevice) {
+                apkAdvancedBridge.inspectSplitBundleModules(bundleFile).getOrNull()
+                    ?.filter { it.isBase || it.matchesDevice }
+                    ?.map { it.fileName }
+                    ?.toSet()
+            } else null
+
             _uiState.update {
                 it.copy(
                     isInspectingApk = true,
@@ -1904,6 +1977,9 @@ run_module()
                 signOutput = signEnabled,
                 signingKey = key,
                 signingPassword = password,
+                selectedSplitNames = effectiveSelected,
+                forceMergeMismatched = cfg.antiSplitForceMismatched,
+                customSuffix = cfg.antiSplitSuffix,
                 onLog = { lvl, msg -> appendApkLog(lvl, msg) },
                 onProgress = { label, frac ->
                     _uiState.update { it.copy(apkTaskLabel = label, apkTaskProgress = frac) }
@@ -1938,6 +2014,7 @@ run_module()
     fun mergeInstalledAppSplits(app: InstalledAppEntry, key: SigningKeyInfo?, password: String) {
         viewModelScope.launch {
             val signEnabled = _uiState.value.apkSignOutputEnabled
+            val cfg = settings.value
             _uiState.update {
                 it.copy(
                     isInspectingApk = true,
@@ -1953,6 +2030,8 @@ run_module()
                 signOutput = signEnabled,
                 signingKey = key,
                 signingPassword = password,
+                forceMergeMismatched = cfg.antiSplitForceMismatched,
+                customSuffix = cfg.antiSplitSuffix,
                 onLog = { lvl, msg -> appendApkLog(lvl, msg) },
                 onProgress = { label, frac ->
                     _uiState.update { it.copy(apkTaskLabel = label, apkTaskProgress = frac) }
@@ -2055,6 +2134,249 @@ run_module()
                 }
                 appendApkLog("ERR", diag.whatWentWrong)
                 showMessage(diag.whatWentWrong, isError = true)
+            }
+        }
+    }
+
+    // --- APK Studio Toolkit Folder Operations ---
+    fun selectApkToolkitTool(tool: ApkToolkitTool?) {
+        _uiState.update { it.copy(activeToolkitTool = tool, apkModReport = null) }
+        val loadedPath = _uiState.value.primaryApkReport?.filePath ?: return
+        val file = File(loadedPath)
+        if (!file.isFile) return
+        when (tool) {
+            ApkToolkitTool.QUICK_EDIT, ApkToolkitTool.CLONE_APK, ApkToolkitTool.MANIFEST_FLAGS -> loadQuickEditFromFile(file)
+            ApkToolkitTool.DEX_INSPECT_STRINGS, ApkToolkitTool.DEX_REDIVISION -> inspectDexToolkit("")
+            ApkToolkitTool.XML_BATCH_EDIT -> loadXmlEntriesForApk(file)
+            else -> Unit
+        }
+    }
+
+    fun loadApkIntoToolkitFromUri(uri: Uri) {
+        viewModelScope.launch {
+            apkAdvancedBridge.copyIncomingUriToWorkFile(uri).onSuccess { file ->
+                inspectApkFile(file, isSecondary = false)
+                loadQuickEditFromFile(file)
+                when (_uiState.value.activeToolkitTool) {
+                    ApkToolkitTool.DEX_INSPECT_STRINGS, ApkToolkitTool.DEX_REDIVISION -> inspectDexToolkitForFile(file, "")
+                    ApkToolkitTool.XML_BATCH_EDIT -> loadXmlEntriesForApk(file)
+                    else -> Unit
+                }
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "Toolkit File Import", uri.toString())
+                _uiState.update { it.copy(apkDiagnostic = diag, apkError = diag.whatWentWrong) }
+            }
+        }
+    }
+
+    fun loadQuickEditFromFile(apkFile: File) {
+        viewModelScope.launch {
+            apkAdvancedBridge.inspectApkForQuickEdit(apkFile).onSuccess { qe ->
+                _uiState.update { it.copy(quickEditData = qe) }
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "Quick Edit Read", apkFile.name)
+                _uiState.update { it.copy(apkDiagnostic = diag, apkError = diag.whatWentWrong) }
+            }
+        }
+    }
+
+    fun pickQuickEditCustomIcon(uri: Uri) {
+        viewModelScope.launch {
+            apkAdvancedBridge.copyIncomingUriToWorkFile(uri, "custom_icon_${System.currentTimeMillis()}.png").onSuccess { f ->
+                _uiState.update { it.copy(quickEditCustomIconFile = f) }
+                appendApkLog("INFO", "Selected custom launcher icon: ${f.name}")
+            }.onFailure { err ->
+                showMessage("Icon read failed: ${err.message}", isError = true)
+            }
+        }
+    }
+
+    fun clearQuickEditCustomIcon() {
+        _uiState.update { it.copy(quickEditCustomIconFile = null) }
+    }
+
+    fun applyQuickEditSave(
+        spec: BinaryXmlEditorEngine.QuickEditSpec,
+        signOutput: Boolean,
+        signingKey: SigningKeyInfo?,
+        signingPassword: String,
+        outputTag: String = "edited"
+    ) {
+        val path = _uiState.value.quickEditData?.sourceApkPath ?: _uiState.value.primaryApkReport?.filePath ?: return
+        val inputFile = File(path)
+        val iconFile = _uiState.value.quickEditCustomIconFile
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingApk = true,
+                    apkTaskLabel = if (outputTag == "cloned") "Cloning APK" else "Applying Quick Edit",
+                    apkTaskProgress = 0.1f,
+                    apkDiagnostic = null,
+                    apkError = null
+                )
+            }
+            apkAdvancedBridge.applyQuickEdit(
+                inputApk = inputFile,
+                spec = spec,
+                customIconFile = iconFile,
+                signOutput = signOutput,
+                signingKey = signingKey,
+                signingPassword = signingPassword,
+                outputTag = outputTag,
+                onLog = { lvl, msg -> appendApkLog(lvl, msg) },
+                onProgress = { lbl, frac -> _uiState.update { it.copy(apkTaskLabel = lbl, apkTaskProgress = frac) } }
+            ).onSuccess { modReport ->
+                _uiState.update {
+                    it.copy(
+                        isInspectingApk = false,
+                        apkTaskProgress = null,
+                        apkModReport = modReport,
+                        quickEditCustomIconFile = null
+                    )
+                }
+                val outFile = File(modReport.outputFilePath)
+                inspectApkFile(outFile, isSecondary = false)
+                loadQuickEditFromFile(outFile)
+                showMessage(modReport.outputFileName, title = modReport.operationTitle)
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "Quick Edit", inputFile.name)
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkDiagnostic = diag, apkError = diag.whatWentWrong) }
+                appendApkLog("ERR", diag.whatWentWrong)
+                showMessage(diag.whatWentWrong, isError = true)
+            }
+        }
+    }
+
+    fun inspectDexToolkit(query: String = "") {
+        val path = _uiState.value.primaryApkReport?.filePath ?: return
+        inspectDexToolkitForFile(File(path), query)
+    }
+
+    private fun inspectDexToolkitForFile(file: File, query: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isInspectingApk = true, apkTaskLabel = "Inspecting DEX String Pools", apkTaskProgress = 0.4f) }
+            apkAdvancedBridge.inspectDexToolkit(file, query).onSuccess { report ->
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, dexToolkitReport = report) }
+                appendApkLog("INFO", "DEX scan: ${report.dexFiles.size} file(s), ${report.totalClasses} classes, ${report.decodedStrings.size} decoded literal(s)")
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "DEX Analysis", file.name)
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkDiagnostic = diag, apkError = diag.whatWentWrong) }
+            }
+        }
+    }
+
+    fun redivideDexInLoadedApk(
+        deduplicate: Boolean,
+        repairHeaders: Boolean,
+        signOutput: Boolean,
+        signingKey: SigningKeyInfo?,
+        signingPassword: String
+    ) {
+        val path = _uiState.value.primaryApkReport?.filePath ?: return
+        val file = File(path)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isInspectingApk = true, apkTaskLabel = "Running DEX Redivision", apkTaskProgress = 0.1f, apkDiagnostic = null) }
+            apkAdvancedBridge.redivideDex(
+                inputApk = file,
+                deduplicateDex = deduplicate,
+                repairChecksums = repairHeaders,
+                signOutput = signOutput,
+                signingKey = signingKey,
+                signingPassword = signingPassword,
+                onLog = { lvl, msg -> appendApkLog(lvl, msg) },
+                onProgress = { lbl, frac -> _uiState.update { it.copy(apkTaskLabel = lbl, apkTaskProgress = frac) } }
+            ).onSuccess { modReport ->
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkModReport = modReport) }
+                val out = File(modReport.outputFilePath)
+                inspectApkFile(out, isSecondary = false)
+                inspectDexToolkitForFile(out, "")
+                showMessage(modReport.summaryDetail, title = modReport.operationTitle)
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "DEX Redivision", file.name)
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkDiagnostic = diag, apkError = diag.whatWentWrong) }
+            }
+        }
+    }
+
+    private fun loadXmlEntriesForApk(file: File) {
+        viewModelScope.launch {
+            apkAdvancedBridge.listBinaryXmlEntries(file).onSuccess { list ->
+                _uiState.update { it.copy(apkXmlEntries = list) }
+                if (list.isNotEmpty()) {
+                    loadXmlStringsForEntry(list.first())
+                }
+            }
+        }
+    }
+
+    fun loadXmlStringsForEntry(entryName: String) {
+        val path = _uiState.value.primaryApkReport?.filePath ?: return
+        viewModelScope.launch {
+            apkAdvancedBridge.extractXmlStrings(File(path), entryName).onSuccess { strings ->
+                _uiState.update { it.copy(selectedXmlEntryStrings = strings) }
+            }.onFailure { err ->
+                showMessage("XML read error: ${err.message}", isError = true)
+            }
+        }
+    }
+
+    fun batchReplaceXmlInLoadedApk(
+        replacements: Map<String, String>,
+        exactMatch: Boolean,
+        signOutput: Boolean,
+        signingKey: SigningKeyInfo?,
+        signingPassword: String
+    ) {
+        val path = _uiState.value.primaryApkReport?.filePath ?: return
+        val file = File(path)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isInspectingApk = true, apkTaskLabel = "Batch Patching Binary XML", apkTaskProgress = 0.1f, apkDiagnostic = null) }
+            apkAdvancedBridge.batchEditXml(
+                inputApk = file,
+                replacements = replacements,
+                exactMatch = exactMatch,
+                signOutput = signOutput,
+                signingKey = signingKey,
+                signingPassword = signingPassword,
+                onLog = { lvl, msg -> appendApkLog(lvl, msg) },
+                onProgress = { lbl, frac -> _uiState.update { it.copy(apkTaskLabel = lbl, apkTaskProgress = frac) } }
+            ).onSuccess { modReport ->
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkModReport = modReport) }
+                val out = File(modReport.outputFilePath)
+                inspectApkFile(out, isSecondary = false)
+                showMessage(modReport.summaryDetail, title = modReport.operationTitle)
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "XML Batch Edit", file.name)
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkDiagnostic = diag, apkError = diag.whatWentWrong) }
+            }
+        }
+    }
+
+    fun optimizeAndAnalyzeLoadedApk(
+        stripJunk: Boolean,
+        signOutput: Boolean,
+        signingKey: SigningKeyInfo?,
+        signingPassword: String
+    ) {
+        val path = _uiState.value.primaryApkReport?.filePath ?: return
+        val file = File(path)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isInspectingApk = true, apkTaskLabel = "Optimizing Resources & Multiplexing", apkTaskProgress = 0.1f, apkDiagnostic = null) }
+            apkAdvancedBridge.optimizeAndAnalyzeResources(
+                inputApk = file,
+                stripJunk = stripJunk,
+                signOutput = signOutput,
+                signingKey = signingKey,
+                signingPassword = signingPassword,
+                onLog = { lvl, msg -> appendApkLog(lvl, msg) },
+                onProgress = { lbl, frac -> _uiState.update { it.copy(apkTaskLabel = lbl, apkTaskProgress = frac) } }
+            ).onSuccess { modReport ->
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkModReport = modReport) }
+                inspectApkFile(File(modReport.outputFilePath), isSecondary = false)
+                showMessage(modReport.summaryDetail, title = modReport.operationTitle)
+            }.onFailure { err ->
+                val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "Resource Optimization", file.name)
+                _uiState.update { it.copy(isInspectingApk = false, apkTaskProgress = null, apkDiagnostic = diag, apkError = diag.whatWentWrong) }
             }
         }
     }
@@ -2705,7 +3027,7 @@ run_module()
                     enablePushTrigger = isTkStudioSelf,
                     enablePullRequest = true,
                     javaVersion = if (isTkStudioSelf) "21" else "17",
-                    aabOnly = isTkStudioSelf
+                    aabOnly = false
                 )
             }
             WorkflowBuilderEngine.writeWorkflowSafely(

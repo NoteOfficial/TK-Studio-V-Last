@@ -8,13 +8,22 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import com.example.data.apktool.java.AntiSplitMergeEngine
+import com.example.data.apktool.java.ApkDexToolkitJavaEngine
+import com.example.data.apktool.java.ApkModOperationsEngine
 import com.example.data.apktool.java.ApkSizeCompressorEngine
 import com.example.data.apktool.java.ApkToolDiagnosticException
+import com.example.data.apktool.java.BinaryXmlEditorEngine
 import com.example.model.AntiSplitMergeReport
 import com.example.model.ApkCompressReport
+import com.example.model.ApkModOperationReport
+import com.example.model.ApkQuickEditData
 import com.example.model.ApkToolDiagnostic
+import com.example.model.DexFileInspectionSummary
+import com.example.model.DexStringFinding
+import com.example.model.DexToolkitReport
 import com.example.model.InstalledAppEntry
 import com.example.model.SigningKeyInfo
+import com.example.model.SplitModuleEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -23,8 +32,8 @@ import java.util.Locale
 
 /**
  * Kotlin bridge over TK Studio's fast Java core engines (AntiSplitMergeEngine,
- * ApkSizeCompressorEngine, BinaryXmlSplitCleaner) + installed split app scanner +
- * SAF/MediaStore output persistence.
+ * ApkSizeCompressorEngine, BinaryXmlEditorEngine, ApkDexToolkitJavaEngine, ApkModOperationsEngine)
+ * + installed split app scanner + SAF/MediaStore output persistence.
  */
 class ApkToolAdvancedBridge(
     private val context: Context,
@@ -44,7 +53,6 @@ class ApkToolAdvancedBridge(
             val pm = context.packageManager
             val seenPackages = linkedMapOf<String, ApplicationInfo>()
 
-            // 1. Play-compliant <queries> MAIN/LAUNCHER discovery (works on Android 11-16 without QUERY_ALL_PACKAGES)
             val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
@@ -57,7 +65,6 @@ class ApkToolAdvancedBridge(
                 seenPackages.putIfAbsent(ai.packageName, ai)
             }
 
-            // 2. Also include TK Studio's own package entry via Play-compliant self lookup
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     pm.getApplicationInfo(context.packageName, PackageManager.ApplicationInfoFlags.of(0L))
@@ -151,11 +158,33 @@ class ApkToolAdvancedBridge(
             }
         }
 
+    suspend fun inspectSplitBundleModules(bundleFile: File): Result<List<SplitModuleEntry>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ApkModOperationsEngine.inspectSplitBundleModules(bundleFile).map { m ->
+                    SplitModuleEntry(
+                        fileName = m.fileName,
+                        entryPath = m.entryPath,
+                        sizeBytes = m.sizeBytes,
+                        isBase = m.isBase,
+                        abiTag = m.abiTag,
+                        densityTag = m.densityTag,
+                        localeTag = m.localeTag,
+                        matchesDevice = m.matchesDevice,
+                        selected = m.isBase || m.matchesDevice
+                    )
+                }
+            }
+        }
+
     suspend fun mergeSplitBundleFile(
         bundleFile: File,
         signOutput: Boolean,
         signingKey: SigningKeyInfo?,
         signingPassword: String,
+        selectedSplitNames: Set<String>? = null,
+        forceMergeMismatched: Boolean = true,
+        customSuffix: String = "_merged",
         onLog: (String, String) -> Unit,
         onProgress: (String, Float) -> Unit
     ): Result<AntiSplitMergeReport> = withContext(Dispatchers.IO) {
@@ -163,14 +192,17 @@ class ApkToolAdvancedBridge(
             val baseStem = bundleFile.nameWithoutExtension
                 .replace(Regex("[^A-Za-z0-9._-]"), "_")
                 .ifBlank { "merged_app" }
-            val suffix = if (signOutput) "merged_signed" else "merged_unsigned"
-            val outFile = File(outputRootDir, "${baseStem}_${suffix}.apk")
+            val safeSuffix = customSuffix.trim().replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "_merged" }
+            val sigTag = if (signOutput) "signed" else "unsigned"
+            val outFile = File(outputRootDir, "${baseStem}${safeSuffix}_${sigTag}.apk")
 
             val result = AntiSplitMergeEngine.mergeBundleArchive(
                 bundleFile,
                 tempWorkDir,
                 outFile,
                 signOutput,
+                selectedSplitNames,
+                forceMergeMismatched,
                 createAlignBridge(),
                 if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
                 createProgressCallback(onLog, onProgress)
@@ -184,6 +216,8 @@ class ApkToolAdvancedBridge(
         signOutput: Boolean,
         signingKey: SigningKeyInfo?,
         signingPassword: String,
+        forceMergeMismatched: Boolean = true,
+        customSuffix: String = "_antisplit",
         onLog: (String, String) -> Unit,
         onProgress: (String, Float) -> Unit
     ): Result<AntiSplitMergeReport> = withContext(Dispatchers.IO) {
@@ -200,8 +234,9 @@ class ApkToolAdvancedBridge(
             }
             val splitFiles = app.splitApkPaths.map { File(it) }
             val safePkg = app.packageName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val suffix = if (signOutput) "antisplit_signed" else "antisplit_unsigned"
-            val outFile = File(outputRootDir, "${safePkg}_${suffix}.apk")
+            val safeSuffix = customSuffix.trim().replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "_antisplit" }
+            val sigTag = if (signOutput) "signed" else "unsigned"
+            val outFile = File(outputRootDir, "${safePkg}${safeSuffix}_${sigTag}.apk")
 
             val result = AntiSplitMergeEngine.mergeSplitFiles(
                 baseFile,
@@ -210,6 +245,7 @@ class ApkToolAdvancedBridge(
                 app.appName,
                 outFile,
                 signOutput,
+                forceMergeMismatched,
                 createAlignBridge(),
                 if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
                 createProgressCallback(onLog, onProgress)
@@ -266,12 +302,228 @@ class ApkToolAdvancedBridge(
         }
     }
 
+    suspend fun inspectApkForQuickEdit(apkFile: File): Result<ApkQuickEditData> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val info = ApkModOperationsEngine.inspectApkManifest(apkFile)
+                ApkQuickEditData(
+                    sourceApkPath = apkFile.absolutePath,
+                    sourceApkName = apkFile.name,
+                    appName = info.appName,
+                    packageName = info.packageName,
+                    versionName = info.versionName,
+                    versionCode = info.versionCode,
+                    minSdk = info.minSdk,
+                    targetSdk = info.targetSdk,
+                    installLocation = info.installLocation,
+                    debuggable = info.debuggable,
+                    allowBackup = info.allowBackup,
+                    usesCleartextTraffic = info.usesCleartextTraffic,
+                    androidTvAdapted = info.androidTvAdapted,
+                    hasDocumentsProvider = info.hasDocumentsProvider,
+                    permissions = info.permissions
+                )
+            }
+        }
+
+    suspend fun applyQuickEdit(
+        inputApk: File,
+        spec: BinaryXmlEditorEngine.QuickEditSpec,
+        customIconFile: File?,
+        signOutput: Boolean,
+        signingKey: SigningKeyInfo?,
+        signingPassword: String,
+        outputTag: String = "edited",
+        onLog: (String, String) -> Unit,
+        onProgress: (String, Float) -> Unit
+    ): Result<ApkModOperationReport> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseStem = inputApk.nameWithoutExtension
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .ifBlank { "app" }
+            val sigTag = if (signOutput) "signed" else "unsigned"
+            val outFile = File(outputRootDir, "${baseStem}_${outputTag}_${sigTag}.apk")
+            val out = ApkModOperationsEngine.applyQuickEditAndPackage(
+                inputApk,
+                outFile,
+                spec,
+                customIconFile,
+                signOutput,
+                createAlignBridge(),
+                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                createProgressCallback(onLog, onProgress)
+            )
+            val savedPublic = tryMirrorToUserFolder(out, onLog)
+            ApkModOperationReport(
+                operationTitle = if (outputTag == "cloned") "APK Cloned" else "Quick Edit Saved",
+                outputFilePath = out.absolutePath,
+                outputFileName = out.name,
+                summaryDetail = "Package: ${spec.packageName ?: "(preserved)"} • Label: ${spec.appName ?: "(preserved)"} • v${spec.versionName ?: "?"}",
+                signed = signOutput,
+                zipAligned = true,
+                outputSizeBytes = out.length(),
+                savedToPublicLabel = savedPublic
+            )
+        }
+    }
+
+    suspend fun inspectDexToolkit(apkFile: File, query: String): Result<DexToolkitReport> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val bundle = ApkDexToolkitJavaEngine.inspectApkDex(apkFile, query, 150)
+                DexToolkitReport(
+                    apkName = apkFile.name,
+                    dexFiles = bundle.dexFiles.map { df ->
+                        DexFileInspectionSummary(
+                            entryName = df.entryName,
+                            fileSize = df.fileSize,
+                            version = df.version,
+                            stringCount = df.stringCount,
+                            typeCount = df.typeCount,
+                            methodCount = df.methodCount,
+                            classCount = df.classCount,
+                            shortObfuscatedClasses = df.shortObfuscatedClasses,
+                            checksumValid = df.checksumValid,
+                            sha1Valid = df.sha1Valid,
+                            detectedProtections = df.detectedProtections
+                        )
+                    },
+                    protectionsFound = bundle.protectionsFound,
+                    totalClasses = bundle.totalClasses,
+                    totalMethods = bundle.totalMethods,
+                    obfuscatedClassCount = bundle.obfuscatedClassCount,
+                    sampleStrings = bundle.sampleStrings,
+                    decodedStrings = bundle.decodedStrings.map { d ->
+                        DexStringFinding(d.dexEntry, d.rawValue, d.decodedValue, d.encodingKind)
+                    }
+                )
+            }
+        }
+
+    suspend fun redivideDex(
+        inputApk: File,
+        deduplicateDex: Boolean,
+        repairChecksums: Boolean,
+        signOutput: Boolean,
+        signingKey: SigningKeyInfo?,
+        signingPassword: String,
+        onLog: (String, String) -> Unit,
+        onProgress: (String, Float) -> Unit
+    ): Result<ApkModOperationReport> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseStem = inputApk.nameWithoutExtension.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "app" }
+            val sigTag = if (signOutput) "signed" else "unsigned"
+            val outFile = File(outputRootDir, "${baseStem}_dex_rediv_${sigTag}.apk")
+            val res = ApkDexToolkitJavaEngine.redivideDexInApk(
+                inputApk,
+                outFile,
+                deduplicateDex,
+                repairChecksums,
+                signOutput,
+                createAlignBridge(),
+                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                createProgressCallback(onLog, onProgress)
+            )
+            val savedPublic = tryMirrorToUserFolder(res.outputFile, onLog)
+            ApkModOperationReport(
+                operationTitle = "DEX Redivision Complete",
+                outputFilePath = res.outputFile.absolutePath,
+                outputFileName = res.outputFile.name,
+                summaryDetail = "${res.outputDexCount} DEX kept (from ${res.inputDexCount}) • ${res.removedDuplicates} deduped • ${res.repairedChecksums} header(s) repaired",
+                signed = res.signed,
+                zipAligned = res.zipAligned,
+                outputSizeBytes = res.outputFile.length(),
+                savedToPublicLabel = savedPublic
+            )
+        }
+    }
+
+    suspend fun listBinaryXmlEntries(apkFile: File): Result<List<String>> =
+        withContext(Dispatchers.IO) { runCatching { ApkModOperationsEngine.listBinaryXmlEntries(apkFile) } }
+
+    suspend fun extractXmlStrings(apkFile: File, entryName: String): Result<List<String>> =
+        withContext(Dispatchers.IO) { runCatching { ApkModOperationsEngine.extractStringsFromXmlEntry(apkFile, entryName) } }
+
+    suspend fun batchEditXml(
+        inputApk: File,
+        replacements: Map<String, String>,
+        exactMatch: Boolean,
+        signOutput: Boolean,
+        signingKey: SigningKeyInfo?,
+        signingPassword: String,
+        onLog: (String, String) -> Unit,
+        onProgress: (String, Float) -> Unit
+    ): Result<ApkModOperationReport> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseStem = inputApk.nameWithoutExtension.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "app" }
+            val sigTag = if (signOutput) "signed" else "unsigned"
+            val outFile = File(outputRootDir, "${baseStem}_xml_patched_${sigTag}.apk")
+            val res = ApkModOperationsEngine.batchEditXmlInApk(
+                inputApk,
+                outFile,
+                replacements,
+                exactMatch,
+                signOutput,
+                createAlignBridge(),
+                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                createProgressCallback(onLog, onProgress)
+            )
+            val savedPublic = tryMirrorToUserFolder(res.outputFile, onLog)
+            ApkModOperationReport(
+                operationTitle = "XML Batch Edit Complete",
+                outputFilePath = res.outputFile.absolutePath,
+                outputFileName = res.outputFile.name,
+                summaryDetail = "Scanned ${res.xmlFilesScanned} XMLs • Modified ${res.xmlFilesModified} file(s) • ${res.stringsReplaced} string(s) updated",
+                signed = res.signed,
+                zipAligned = res.zipAligned,
+                outputSizeBytes = res.outputFile.length(),
+                savedToPublicLabel = savedPublic
+            )
+        }
+    }
+
+    suspend fun optimizeAndAnalyzeResources(
+        inputApk: File,
+        stripJunk: Boolean,
+        signOutput: Boolean,
+        signingKey: SigningKeyInfo?,
+        signingPassword: String,
+        onLog: (String, String) -> Unit,
+        onProgress: (String, Float) -> Unit
+    ): Result<ApkModOperationReport> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseStem = inputApk.nameWithoutExtension.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "app" }
+            val sigTag = if (signOutput) "signed" else "unsigned"
+            val outFile = File(outputRootDir, "${baseStem}_optimized_${sigTag}.apk")
+            val res = ApkModOperationsEngine.analyzeAndOptimizeResources(
+                inputApk,
+                outFile,
+                stripJunk,
+                true,
+                signOutput,
+                createAlignBridge(),
+                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                createProgressCallback(onLog, onProgress)
+            )
+            val savedPublic = tryMirrorToUserFolder(res.outputFile, onLog)
+            ApkModOperationReport(
+                operationTitle = "Resource Audit & Optimization Complete",
+                outputFilePath = res.outputFile.absolutePath,
+                outputFileName = res.outputFile.name,
+                summaryDetail = "${res.totalResourceEntries} res (${res.obfuscatedResourceEntries} short-named) • ${res.duplicateEntryCount} duplicate payloads • ${res.strippedEntries} junk removed",
+                signed = res.signed,
+                zipAligned = res.zipAligned,
+                outputSizeBytes = res.optimizedBytes,
+                savedToPublicLabel = savedPublic
+            )
+        }
+    }
+
     private suspend fun buildMergeReport(
         result: AntiSplitMergeEngine.MergeResult,
         onLog: (String, String) -> Unit
     ): AntiSplitMergeReport {
         val inspected = runCatching {
-            // Quick read of decoded package name if bundle had no JSON hint
             var resolvedPkg = result.packageName
             java.util.zip.ZipFile(result.outputFile).use { zip ->
                 val manifestEntry = zip.getEntry("AndroidManifest.xml")

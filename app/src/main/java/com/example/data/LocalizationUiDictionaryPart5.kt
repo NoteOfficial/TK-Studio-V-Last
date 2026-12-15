@@ -941,6 +941,129 @@ internal object LocalizationUiDictionaryPart5 {
         "Cleaning Manifest" to UiTrRow("ম্যানিফেস্ট পরিষ্কার করা হচ্ছে", "تنظيف المانيفست", "正在清理清单", "مینی فیسٹ صاف ہو رہا ہے"),
         "Merging Split APKs" to UiTrRow("স্প্লিট APK মার্জ হচ্ছে", "دمج حزم APK المقسمة", "正在合并拆分 APK", "اسپلٹ APKs مرج ہو رہی ہیں"),
         "Compressing Entries" to UiTrRow("এন্ট্রি কম্প্রেস হচ্ছে", "ضغط العناصر", "正在压缩条目", "اندراجات کمپریس ہو رہے ہیں"),
-        "Verifying Output" to UiTrRow("আউটপুট যাচাই হচ্ছে", "التحقق من المخرج", "正在校验输出", "آؤٹ پٹ کی تصدیق ہو رہی ہے")
+        "Verifying Output" to UiTrRow("আউটপুট যাচাই হচ্ছে", "التحقق من المخرج", "正在校验输出", "آؤٹ پٹ کی تصدیق ہو رہی ہے"),
+        // APK Studio Folder, Quick Edit & AntiSplit Settings
+        "APK Studio" to UiTrRow("APK স্টুডিও", "استوديو APK", "APK 工作室", "APK اسٹوڈیو"),
+        "APK Studio Tools Folder" to UiTrRow(
+            "APK স্টুডিও টুলস ফোল্ডার",
+            "مجلد أدوات APK Studio",
+            "APK Studio 工具文件夹",
+            "APK اسٹوڈیو ٹولز فولڈر"
+        ),
+        "Tap any tool below to open its full interactive workspace" to UiTrRow(
+            "সম্পূর্ণ ইন্টারঅ্যাক্টিভ ওয়ার্কস্পেস খুলতে নিচের যেকোনো টুলে ট্যাপ করুন",
+            "اضغط على أي أداة أدناه لفتح مساحة العمل التفاعلية الكاملة",
+            "点击下方任意工具打开完整交互工作区",
+            "مکمل انٹرایکٹو ورک اسپیس کھولنے کے لیے نیچے کسی بھی ٹول پر ٹیپ کریں"
+        ),
+        "Quick Edit" to UiTrRow("কুইক এডিট", "تحرير سريع", "快速编辑", "کوئیک ایڈٹ"),
+        "Clone APK" to UiTrRow("APK ক্লোন", "استنساخ APK", "克隆 APK", "APK کلون"),
+        "Optimize & Resources" to UiTrRow("অপ্টিমাইজ ও রিসোর্স", "تحسين والموارد", "优化与资源", "آپٹیمائز اور ریسورسز"),
+        "Dex Redivision" to UiTrRow("DEX রিডিভিশন", "إعادة تقسيم DEX", "DEX 重分包", "DEX ری ڈویژن"),
+        "DEX Strings & Audit" to UiTrRow("DEX স্ট্রিং ও অডিট", "نصوص وفحص DEX", "DEX 字符串与审计", "DEX اسٹرنگز اور آڈٹ"),
+        "XML Batch & Translate" to UiTrRow("XML ব্যাচ ও অনুবাদ", "تعديل وترجمة XML", "XML 批量替换与翻译", "XML بیچ اور ترجمہ"),
+        "Manifest & Provider" to UiTrRow("ম্যানিফেস্ট ও প্রোভাইডার", "المانيفست والمزود", "清单与组件标志", "مینی فیسٹ اور پرووائیڈر"),
+        "Loaded Target APK" to UiTrRow("লোড করা টার্গেট APK", "ملف APK المحمل", "已加载目标 APK", "لوڈ شدہ ٹارگٹ APK"),
+        "Inspect Self" to UiTrRow("নিজেকে ইন্সপেক্ট", "فحص هذا التطبيق", "检查本应用", "اپنی ایپ انسپیکٹ"),
+        "No APK loaded yet — tap 'Inspect Self' or 'Pick APK' to edit, clone, or analyze." to UiTrRow(
+            "এখনো কোনো APK লোড হয়নি — এডিট, ক্লোন বা অ্যানালাইজ করতে 'Inspect Self' বা 'Pick APK' ট্যাপ করুন।",
+            "لم يتم تحميل أي APK بعد — اضغط فحص التطبيق أو اختر ملف APK للتعديل أو التحليل.",
+            "尚未加载 APK — 请点击检查本应用或选择 APK 进行编辑、克隆或分析。",
+            "ابھی کوئی APK لوڈ نہیں ہوئی — ترمیم یا تجزیہ کے لیے اپنی ایپ انسپیکٹ یا APK منتخب کریں پر ٹیپ کریں۔"
+        ),
+        "Back to Tools" to UiTrRow("টুলস ফোল্ডারে ফিরুন", "العودة للأدوات", "返回工具列表", "ٹولز پر واپس جائیں"),
+        "Change Icon" to UiTrRow("আইকন বদলান", "تغيير الأيقونة", "更换图标", "آئیکن تبدیل کریں"),
+        "Reset Icon" to UiTrRow("আইকন রিসেট", "إعادة الأيقونة", "重置图标", "آئیکن ری سیٹ"),
+        "App name" to UiTrRow("অ্যাপের নাম", "اسم التطبيق", "应用名称", "ایپ کا نام"),
+        "Package name" to UiTrRow("প্যাকেজ নাম", "اسم الحزمة", "包名", "پیکیج نام"),
+        "Version name" to UiTrRow("ভার্সন নাম", "اسم الإصدار", "版本名", "ورژن کا نام"),
+        "Version code" to UiTrRow("ভার্সন কোড", "رمز الإصدار", "版本号", "ورژن کوڈ"),
+        "Min SDK version" to UiTrRow("Min SDK ভার্সন", "أدنى إصدار SDK", "最低 SDK 版本", "کم از کم SDK ورژن"),
+        "Target SDK version" to UiTrRow("Target SDK ভার্সন", "إصدار SDK المستهدف", "目标 SDK 版本", "ہدف SDK ورژن"),
+        "Install location" to UiTrRow("ইনস্টল লোকেশন", "موقع التثبيت", "安装位置", "انسٹال لوکیشن"),
+        "Not set" to UiTrRow("সেট করা নেই", "غير محدد", "未设置", "سیٹ نہیں"),
+        "Auto (system decides)" to UiTrRow("Auto (সিস্টেম নির্ধারণ করবে)", "تلقائي", "自动（系统决定）", "خودکار (سسٹم فیصلہ)"),
+        "Internal only" to UiTrRow("শুধু ইন্টারনাল", "داخلي فقط", "仅内部存储", "صرف اندرونی"),
+        "Prefer external" to UiTrRow("এক্সটার্নাল অগ্রাধিকার", "يفضل الخارجي", "优先外部存储", "بیرونی ترجیح"),
+        "Select a signature file" to UiTrRow("সিগনেচার ফাইল বাছুন", "اختر ملف التوقيع", "选择签名方案", "سگنیچر فائل منتخب کریں"),
+        "Don't sign" to UiTrRow("সাইন করবেন না", "بدون توقيع", "不签名", "سائن نہ کریں"),
+        "Set APK as debuggable" to UiTrRow("APK ডিবাগেবল হিসেবে সেট করুন", "جعل APK قابلاً للتصحيح", "设为可调试 APK", "APK کو ڈیبگ ایبل بنائیں"),
+        "Adapt for Android TV" to UiTrRow("Android TV-র জন্য উপযোগী করুন", "تكييف لـ Android TV", "适配 Android TV", "Android TV کے لیے موزوں بنائیں"),
+        "Permissions" to UiTrRow("পারমিশনসমূহ", "الأذونات", "权限管理", "اجازتیں"),
+        "Manage Manifest Permissions" to UiTrRow("ম্যানিফেস্ট পারমিশন পরিচালনা", "إدارة أذونات المانيفست", "管理清单权限", "مینی فیسٹ اجازتوں کا انتظام"),
+        "Add Android permission..." to UiTrRow("Android পারমিশন যোগ করুন...", "أضف إذن أندرويد...", "添加 Android 权限...", "Android اجازت شامل کریں..."),
+        "Save" to UiTrRow("সংরক্ষণ", "حفظ", "保存", "محفوظ کریں"),
+        "Cancel" to UiTrRow("বাতিল", "إلغاء", "取消", "منسوخ"),
+        "AntiSplit Settings" to UiTrRow("AntiSplit সেটিংস", "إعدادات AntiSplit", "AntiSplit 设置", "AntiSplit سیٹنگز"),
+        "Enable logs" to UiTrRow("লগ চালু রাখুন", "تفعيل السجلات", "启用日志", "لاگز فعال کریں"),
+        "Show dialog allowing selection of which splits to include" to UiTrRow(
+            "কোন স্প্লিটগুলো যুক্ত হবে তা বাছাই করার ডায়ালগ দেখান",
+            "إظهار نافذة لاختيار الحزم المقسمة المراد دمجها",
+            "显示选择要包含拆分包的对话框",
+            "کون سے اسپلٹس شامل کرنے ہیں اس کے انتخاب کا ڈائیلاگ دکھائیں"
+        ),
+        "Automatically select splits for your device specifications" to UiTrRow(
+            "আপনার ডিভাইসের স্পেসিফিকেশন অনুযায়ী স্বয়ংক্রিয়ভাবে স্প্লিট বাছুন",
+            "تحديد الحزم المناسبة لمواصفات جهازك تلقائيًا",
+            "根据您的设备规格自动选择拆分包",
+            "آپ کے ڈیوائس کی تفصیلات کے مطابق خودکار طور پر اسپلٹس منتخب کریں"
+        ),
+        "Sign the APK after merging" to UiTrRow(
+            "মার্জ করার পর APK সাইন করুন",
+            "توقيع ملف APK بعد الدمج",
+            "合并后签名 APK",
+            "مرج کرنے کے بعد APK سائن کریں"
+        ),
+        "Force merging mismatched splits (with different versionCode or package name)" to UiTrRow(
+            "ভিন্ন versionCode বা প্যাকেজ নামের স্প্লিট জোরপূর্বক মার্জ করুন",
+            "فرض دمج الحزم غير المتطابقة (باختلاف versionCode أو اسم الحزمة)",
+            "强制合并版本或包名不匹配的拆分包",
+            "مختلف versionCode یا پیکیج نام والے اسپلٹس زبردستی مرج کریں"
+        ),
+        "Auto compatibility check" to UiTrRow(
+            "স্বয়ংক্রিয় সামঞ্জস্যতা যাচাই",
+            "فحص التوافق التلقائي",
+            "自动兼容性检查",
+            "خودکار مطابقت کی جانچ"
+        ),
+        "Language" to UiTrRow("ভাষা", "اللغة", "语言", "زبان"),
+        "Output File Suffix" to UiTrRow("আউটপুট ফাইল সাফিক্স", "لاحقة اسم الملف", "输出文件后缀", "آؤٹ پٹ فائل لاحقہ"),
+        "Select Split Modules" to UiTrRow("স্প্লিট মডিউল বাছুন", "اختر وحدات التقسيم", "选择拆分模块", "اسپلٹ ماڈیولز منتخب کریں"),
+        "Confirm Merge" to UiTrRow("মার্জ নিশ্চিত করুন", "تأكيد الدمج", "确认合并", "مرج کی تصدیق کریں"),
+        "Matches Device" to UiTrRow("ডিভাইসের সাথে মিলে", "مطابق للجهاز", "匹配设备", "ڈیوائس کے مطابق"),
+        "Base (Required)" to UiTrRow("Base (আবশ্যক)", "الأساسي (مطلوب)", "基础包（必需）", "بیس (لازمی)"),
+        "Clone APK Configuration" to UiTrRow("APK ক্লোন কনফিগারেশন", "إعداد استنساخ APK", "APK 克隆配置", "APK کلون ترتیب"),
+        "Rewrite Provider Authorities (Avoid Conflict)" to UiTrRow(
+            "প্রোভাইডার অথরিটি রিরাইট করুন (কনফ্লিক্ট এড়াতে)",
+            "إعادة كتابة صلاحيات المزود لتجنب التعارض",
+            "重写 Provider Authorities（避免冲突）",
+            "تنازعہ سے بچنے کے لیے پرووائیڈر اتھارٹیز دوبارہ لکھیں"
+        ),
+        "Sign & Align Output APK" to UiTrRow("আউটপুট APK সাইন ও অ্যালাইন করুন", "توقيع ومحاذاة APK", "签名并对齐输出 APK", "آؤٹ پٹ APK سائن اور الائن کریں"),
+        "Deduplicate Identical DEX Files" to UiTrRow(
+            "একই DEX ফাইল ডুপ্লিকেট সরান",
+            "إزالة ملفات DEX المكررة",
+            "去除重复的 DEX 文件",
+            "ایک جیسی DEX فائلوں کی نقل ہٹائیں"
+        ),
+        "Repair Adler32 & SHA-1 Checksums" to UiTrRow(
+            "Adler32 ও SHA-1 চেকসাম মেরামত করুন",
+            "إصلاح تدقيق Adler32 و SHA-1",
+            "修复 Adler32 与 SHA-1 校验和",
+            "Adler32 اور SHA-1 چیک سمز مرمت کریں"
+        ),
+        "Run DEX Redivision" to UiTrRow("DEX রিডিভিশন চালান", "تشغيل إعادة تقسيم DEX", "执行 DEX 重分包", "DEX ری ڈویژن چلائیں"),
+        "Scan DEX Pool" to UiTrRow("DEX পুল স্ক্যান", "فحص مخزن DEX", "扫描 DEX 字符串池", "DEX پول اسکین کریں"),
+        "Patch All Binary XMLs" to UiTrRow("সব বাইনারি XML প্যাচ করুন", "تعديل كل ملفات XML", "批量修补二进制 XML", "تمام بائنری XMLs پیچ کریں"),
+        "Exact String Match" to UiTrRow("হুবহু স্ট্রিং মিল", "مطابقة النص تمامًا", "精确字符串匹配", "بالکل مماثل اسٹرنگ"),
+        "Optimize & Audit APK" to UiTrRow("APK অপ্টিমাইজ ও অডিট", "تحسين وفحص APK", "优化并审计 APK", "APK آپٹیمائز اور آڈٹ کریں"),
+        "Inject DocumentsProvider (File Storage Bridge)" to UiTrRow(
+            "DocumentsProvider যুক্ত করুন (ফাইল স্টোরেজ ব্রিজ)",
+            "حقن DocumentsProvider للوصول للملفات",
+            "注入 DocumentsProvider（文件存储桥接）",
+            "DocumentsProvider شامل کریں (فائل اسٹوراج برج)"
+        ),
+        "Apply Manifest Flags" to UiTrRow("ম্যানিফেস্ট ফ্ল্যাগ প্রয়োগ করুন", "تطبيق خصائص المانيفست", "应用清单标志", "مینی فیسٹ فلیگز لاگو کریں")
     )
 }
+

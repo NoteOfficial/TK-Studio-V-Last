@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -52,9 +53,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ApkToolRepository
 import com.example.data.LocalStrings
+import com.example.data.apktool.java.BinaryXmlEditorEngine
 import com.example.data.tr
 import com.example.model.ApkInspectionReport
 import com.example.model.ApkToolSubSection
+import com.example.model.ApkToolkitTool
+import com.example.model.AppSettingsState
 import com.example.model.InstalledAppEntry
 import com.example.model.SigningKeyInfo
 import com.example.ui.components.EmptyStateView
@@ -73,6 +77,7 @@ import com.example.ui.screens.apktool.ApkCompressorPanel
 import com.example.ui.screens.apktool.ApkToolDiagnosticIndicatorCard
 import com.example.ui.screens.apktool.ApkToolExecutionConsoleCard
 import com.example.ui.screens.apktool.ApkToolOutputAndSigningCard
+import com.example.ui.screens.apktool.ApkToolkitFolderScreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StudioTheme
 import com.example.viewmodel.StudioUiState
@@ -81,6 +86,7 @@ import java.io.File
 @Composable
 fun ApkToolScreen(
     state: StudioUiState,
+    settings: AppSettingsState = AppSettingsState(),
     apkRepo: ApkToolRepository,
     onInspectSelfApk: () -> Unit,
     onInspectApkUri: (Uri, Boolean) -> Unit,
@@ -104,6 +110,20 @@ fun ApkToolScreen(
     onFolderPermissionGranted: (Uri?) -> Unit = {},
     onRefreshPermissions: () -> Unit = {},
     onInstallApk: ((File) -> Unit)? = null,
+    onUpdateSettings: ((AppSettingsState) -> AppSettingsState) -> Unit = {},
+    onToggleSplitModule: (String) -> Unit = {},
+    onConfirmSplitMerge: (SigningKeyInfo?, String) -> Unit = { _, _ -> },
+    onDismissSplitPicker: () -> Unit = {},
+    onSelectToolkitTool: (ApkToolkitTool?) -> Unit = {},
+    onLoadToolkitApkUri: (Uri) -> Unit = {},
+    onPickQuickEditIcon: (Uri) -> Unit = {},
+    onClearQuickEditIcon: () -> Unit = {},
+    onApplyQuickEdit: (BinaryXmlEditorEngine.QuickEditSpec, Boolean, SigningKeyInfo?, String, String) -> Unit = { _, _, _, _, _ -> },
+    onOptimizeApk: (Boolean, Boolean, SigningKeyInfo?, String) -> Unit = { _, _, _, _ -> },
+    onRedivideDex: (Boolean, Boolean, Boolean, SigningKeyInfo?, String) -> Unit = { _, _, _, _, _ -> },
+    onScanDexStrings: (String) -> Unit = {},
+    onLoadXmlEntry: (String) -> Unit = {},
+    onBatchPatchXml: (Map<String, String>, Boolean, Boolean, SigningKeyInfo?, String) -> Unit = { _, _, _, _, _ -> },
     onShowMessage: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -198,6 +218,13 @@ fun ApkToolScreen(
                     onClick = { onSelectSection(ApkToolSubSection.COMPRESSOR) },
                     modifier = Modifier.testTag("apk_section_compressor")
                 )
+                SoftChip(
+                    label = ApkToolSubSection.TOOLKIT_FOLDER.label,
+                    selected = state.apkToolSection == ApkToolSubSection.TOOLKIT_FOLDER,
+                    icon = Icons.Rounded.Build,
+                    onClick = { onSelectSection(ApkToolSubSection.TOOLKIT_FOLDER) },
+                    modifier = Modifier.testTag("apk_section_toolkit")
+                )
             }
         }
 
@@ -253,6 +280,7 @@ fun ApkToolScreen(
                 item {
                     AntiSplitMergerPanel(
                         state = state,
+                        settings = settings,
                         apkRepo = apkRepo,
                         onPickSplitArchiveUri = { uri -> onMergeSplitArchiveUri(uri, selectedVaultKey, keyPassword) },
                         onLoadInstalledApps = onLoadInstalledApps,
@@ -267,6 +295,11 @@ fun ApkToolScreen(
                             saveApkLauncher.launch(file.name)
                         },
                         onInstallApk = onInstallApk,
+                        onUpdateSettings = onUpdateSettings,
+                        onToggleSignOutput = onToggleSignOutput,
+                        onToggleSplitModule = onToggleSplitModule,
+                        onConfirmSplitMerge = { onConfirmSplitMerge(selectedVaultKey, keyPassword) },
+                        onDismissSplitPicker = onDismissSplitPicker,
                         onShowMessage = onShowMessage
                     )
                 }
@@ -280,6 +313,36 @@ fun ApkToolScreen(
                         onPickApkToCompressUri = { uri -> onCompressApkUri(uri, selectedVaultKey, keyPassword) },
                         onCompressLoadedApk = { file -> onCompressApkFile(file, selectedVaultKey, keyPassword) },
                         onToggleStripJunk = onToggleStripJunk,
+                        onDownloadApk = onDownloadApkToDownloads,
+                        onSaveApkAs = { file ->
+                            pendingSaveFile = file
+                            saveApkLauncher.launch(file.name)
+                        },
+                        onInstallApk = onInstallApk,
+                        onShowMessage = onShowMessage
+                    )
+                }
+            }
+
+            ApkToolSubSection.TOOLKIT_FOLDER -> {
+                item {
+                    ApkToolkitFolderScreen(
+                        state = state,
+                        apkRepo = apkRepo,
+                        onInspectSelfApk = onInspectSelfApk,
+                        onLoadApkFromUri = onLoadToolkitApkUri,
+                        onSelectTool = onSelectToolkitTool,
+                        onPickQuickEditIcon = onPickQuickEditIcon,
+                        onClearQuickEditIcon = onClearQuickEditIcon,
+                        onApplyQuickEdit = onApplyQuickEdit,
+                        onSignPrimaryApk = onSignPrimaryApk,
+                        onToggleStripJunk = onToggleStripJunk,
+                        onOptimizeApk = onOptimizeApk,
+                        onRedivideDex = onRedivideDex,
+                        onScanDexStrings = onScanDexStrings,
+                        onLoadXmlEntry = onLoadXmlEntry,
+                        onBatchPatchXml = onBatchPatchXml,
+                        onNavigateSigningWizard = onNavigateSigningWizard,
                         onDownloadApk = onDownloadApkToDownloads,
                         onSaveApkAs = { file ->
                             pendingSaveFile = file

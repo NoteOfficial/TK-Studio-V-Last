@@ -616,6 +616,7 @@ fun TKStudioAppRoot(
                                 composable(StudioRoutes.ROUTE_APK_TOOL) {
                                     ApkToolScreen(
                                         state = uiState,
+                                        settings = settings,
                                         apkRepo = viewModel.apkRepo,
                                         onInspectSelfApk = viewModel::inspectSelfApk,
                                         onInspectApkUri = viewModel::inspectApkUri,
@@ -639,6 +640,20 @@ fun TKStudioAppRoot(
                                         onFolderPermissionGranted = viewModel::onFolderPermissionGranted,
                                         onRefreshPermissions = viewModel::refreshDevicePermissionsStatus,
                                         onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
+                                        onUpdateSettings = viewModel::updateSettings,
+                                        onToggleSplitModule = viewModel::togglePendingSplitModule,
+                                        onConfirmSplitMerge = viewModel::confirmPendingSplitMerge,
+                                        onDismissSplitPicker = viewModel::dismissPendingSplitPicker,
+                                        onSelectToolkitTool = viewModel::selectApkToolkitTool,
+                                        onLoadToolkitApkUri = viewModel::loadApkIntoToolkitFromUri,
+                                        onPickQuickEditIcon = viewModel::pickQuickEditCustomIcon,
+                                        onClearQuickEditIcon = viewModel::clearQuickEditCustomIcon,
+                                        onApplyQuickEdit = viewModel::applyQuickEditSave,
+                                        onOptimizeApk = viewModel::optimizeAndAnalyzeLoadedApk,
+                                        onRedivideDex = viewModel::redivideDexInLoadedApk,
+                                        onScanDexStrings = viewModel::inspectDexToolkit,
+                                        onLoadXmlEntry = viewModel::loadXmlStringsForEntry,
+                                        onBatchPatchXml = viewModel::batchReplaceXmlInLoadedApk,
                                         onShowMessage = viewModel::showMessage
                                     )
                                 }

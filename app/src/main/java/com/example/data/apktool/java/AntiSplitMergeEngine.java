@@ -125,6 +125,30 @@ public final class AntiSplitMergeEngine {
             ApkToolDiagnosticException.ApkSignerBridge signerBridge,
             ApkToolDiagnosticException.ProgressCallback callback
     ) throws ApkToolDiagnosticException {
+        return mergeBundleArchive(
+                bundleFile,
+                workDir,
+                outputApkFile,
+                signOutput,
+                null,
+                true,
+                alignBridge,
+                signerBridge,
+                callback
+        );
+    }
+
+    public static MergeResult mergeBundleArchive(
+            File bundleFile,
+            File workDir,
+            File outputApkFile,
+            boolean signOutput,
+            Set<String> selectedSplitFileNames,
+            boolean forceMergeMismatchedSplits,
+            ApkToolDiagnosticException.ApkAlignBridge alignBridge,
+            ApkToolDiagnosticException.ApkSignerBridge signerBridge,
+            ApkToolDiagnosticException.ProgressCallback callback
+    ) throws ApkToolDiagnosticException {
         if (bundleFile == null || !bundleFile.isFile()) {
             throw new ApkToolDiagnosticException(
                     "Archive Open",
@@ -283,7 +307,12 @@ public final class AntiSplitMergeEngine {
             List<File> orderedSplits = new ArrayList<File>();
             for (File f : apkFiles) {
                 if (!f.equals(baseApk)) {
-                    orderedSplits.add(f);
+                    if (selectedSplitFileNames == null || selectedSplitFileNames.isEmpty() ||
+                            selectedSplitFileNames.contains(f.getName())) {
+                        orderedSplits.add(f);
+                    } else {
+                        log(callback, "INFO", "Skipped unchecked split module: " + f.getName());
+                    }
                 }
             }
 
@@ -294,6 +323,7 @@ public final class AntiSplitMergeEngine {
                     hintName,
                     outputApkFile,
                     signOutput,
+                    forceMergeMismatchedSplits,
                     alignBridge,
                     signerBridge,
                     callback
@@ -321,6 +351,32 @@ public final class AntiSplitMergeEngine {
             String appLabelHint,
             File outputApkFile,
             boolean signOutput,
+            ApkToolDiagnosticException.ApkAlignBridge alignBridge,
+            ApkToolDiagnosticException.ApkSignerBridge signerBridge,
+            ApkToolDiagnosticException.ProgressCallback callback
+    ) throws ApkToolDiagnosticException {
+        return mergeSplitFiles(
+                baseApk,
+                splitApks,
+                packageHint,
+                appLabelHint,
+                outputApkFile,
+                signOutput,
+                true,
+                alignBridge,
+                signerBridge,
+                callback
+        );
+    }
+
+    public static MergeResult mergeSplitFiles(
+            File baseApk,
+            List<File> splitApks,
+            String packageHint,
+            String appLabelHint,
+            File outputApkFile,
+            boolean signOutput,
+            boolean forceMergeMismatchedSplits,
             ApkToolDiagnosticException.ApkAlignBridge alignBridge,
             ApkToolDiagnosticException.ApkSignerBridge signerBridge,
             ApkToolDiagnosticException.ProgressCallback callback
@@ -450,6 +506,38 @@ public final class AntiSplitMergeEngine {
                     mergedSplitNames.add(splitFile.getName());
                     log(callback, "MERGE", "Merging split (" + splitIdx + "/" + validSplits.size() + "): " + splitFile.getName());
                     try (ZipFile splitZip = new ZipFile(splitFile)) {
+                        if (!forceMergeMismatchedSplits) {
+                            ZipEntry splitMan = splitZip.getEntry("AndroidManifest.xml");
+                            if (splitMan != null) {
+                                try {
+                                    BinaryXmlEditorEngine.QuickEditInfo baseInfo = BinaryXmlEditorEngine.inspectManifestQuickEdit(rawBaseManifest);
+                                    BinaryXmlEditorEngine.QuickEditInfo splitInfo = BinaryXmlEditorEngine.inspectManifestQuickEdit(readEntryBytes(splitZip, splitMan));
+                                    if (!baseInfo.packageName.isEmpty() && !splitInfo.packageName.isEmpty() &&
+                                            !baseInfo.packageName.equals(splitInfo.packageName)) {
+                                        throw new ApkToolDiagnosticException(
+                                                "Split Package Verification",
+                                                splitFile.getName(),
+                                                "Split package '" + splitInfo.packageName + "' mismatches base '" + baseInfo.packageName + "'.",
+                                                "Force-merging mismatched splits is turned OFF in AntiSplit Settings.",
+                                                "Enable 'Force merging mismatched splits' in AntiSplit Settings or pick matching splits."
+                                        );
+                                    }
+                                    if (baseInfo.versionCode > 0 && splitInfo.versionCode > 0 &&
+                                            baseInfo.versionCode != splitInfo.versionCode) {
+                                        throw new ApkToolDiagnosticException(
+                                                "Split Version Verification",
+                                                splitFile.getName(),
+                                                "Split versionCode (" + splitInfo.versionCode + ") mismatches base (" + baseInfo.versionCode + ").",
+                                                "Force-merging mismatched splits is turned OFF in AntiSplit Settings.",
+                                                "Enable 'Force merging mismatched splits' in AntiSplit Settings or update the bundle."
+                                        );
+                                    }
+                                } catch (ApkToolDiagnosticException dexMismatch) {
+                                    throw dexMismatch;
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        }
                         Enumeration<? extends ZipEntry> en = splitZip.entries();
                         while (en.hasMoreElements()) {
                             ZipEntry ze = en.nextElement();

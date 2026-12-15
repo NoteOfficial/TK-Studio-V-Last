@@ -96,6 +96,13 @@ class SettingsDataStore(private val context: Context) {
         val COMPACT_MODE = booleanPreferencesKey("compact_mode")
         val TEXT_SCALE = floatPreferencesKey("text_scale")
         val PERMISSIONS_SETUP_DISMISSED = booleanPreferencesKey("permissions_setup_dismissed")
+        val ANTISPLIT_ENABLE_LOGS = booleanPreferencesKey("antisplit_enable_logs")
+        val ANTISPLIT_SELECT_DIALOG = booleanPreferencesKey("antisplit_select_dialog")
+        val ANTISPLIT_AUTO_DEVICE = booleanPreferencesKey("antisplit_auto_device")
+        val ANTISPLIT_SIGN_AFTER = booleanPreferencesKey("antisplit_sign_after")
+        val ANTISPLIT_FORCE_MISMATCH = booleanPreferencesKey("antisplit_force_mismatch")
+        val ANTISPLIT_AUTO_COMPAT = booleanPreferencesKey("antisplit_auto_compat")
+        val ANTISPLIT_SUFFIX = stringPreferencesKey("antisplit_suffix")
     }
 
     private fun decodePrefs(prefs: Preferences): AppSettingsState = AppSettingsState(
@@ -164,7 +171,14 @@ class SettingsDataStore(private val context: Context) {
         glassOpacity = (prefs[Keys.GLASS_OPACITY] ?: 0.88f).coerceIn(0.55f, 1.0f),
         compactMode = prefs[Keys.COMPACT_MODE] ?: false,
         textScale = (prefs[Keys.TEXT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.25f),
-        permissionsSetupDismissed = prefs[Keys.PERMISSIONS_SETUP_DISMISSED] ?: false
+        permissionsSetupDismissed = prefs[Keys.PERMISSIONS_SETUP_DISMISSED] ?: false,
+        antiSplitEnableLogs = prefs[Keys.ANTISPLIT_ENABLE_LOGS] ?: true,
+        antiSplitSelectSplitsDialog = prefs[Keys.ANTISPLIT_SELECT_DIALOG] ?: false,
+        antiSplitAutoMatchDevice = prefs[Keys.ANTISPLIT_AUTO_DEVICE] ?: false,
+        antiSplitSignAfterMerge = prefs[Keys.ANTISPLIT_SIGN_AFTER] ?: true,
+        antiSplitForceMismatched = prefs[Keys.ANTISPLIT_FORCE_MISMATCH] ?: false,
+        antiSplitAutoVerifyCompat = prefs[Keys.ANTISPLIT_AUTO_COMPAT] ?: true,
+        antiSplitSuffix = prefs[Keys.ANTISPLIT_SUFFIX] ?: "_antisplit"
     )
 
     val settingsFlow: Flow<AppSettingsState> = context.studioDataStore.data.map { prefs ->
@@ -211,7 +225,14 @@ class SettingsDataStore(private val context: Context) {
             glassOpacity = sp.getFloat("glass_opacity", 0.88f).coerceIn(0.55f, 1.0f),
             compactMode = sp.getBoolean("compact_mode", false),
             textScale = sp.getFloat("text_scale", 1.0f).coerceIn(0.85f, 1.25f),
-            permissionsSetupDismissed = sp.getBoolean("permissions_setup_dismissed", false)
+            permissionsSetupDismissed = sp.getBoolean("permissions_setup_dismissed", false),
+            antiSplitEnableLogs = sp.getBoolean("antisplit_enable_logs", true),
+            antiSplitSelectSplitsDialog = sp.getBoolean("antisplit_select_dialog", false),
+            antiSplitAutoMatchDevice = sp.getBoolean("antisplit_auto_device", false),
+            antiSplitSignAfterMerge = sp.getBoolean("antisplit_sign_after", true),
+            antiSplitForceMismatched = sp.getBoolean("antisplit_force_mismatch", false),
+            antiSplitAutoVerifyCompat = sp.getBoolean("antisplit_auto_compat", true),
+            antiSplitSuffix = sp.getString("antisplit_suffix", "_antisplit") ?: "_antisplit"
         )
     }
 
@@ -248,6 +269,13 @@ class SettingsDataStore(private val context: Context) {
             .putBoolean("compact_mode", next.compactMode)
             .putFloat("text_scale", next.textScale.coerceIn(0.85f, 1.25f))
             .putBoolean("permissions_setup_dismissed", next.permissionsSetupDismissed)
+            .putBoolean("antisplit_enable_logs", next.antiSplitEnableLogs)
+            .putBoolean("antisplit_select_dialog", next.antiSplitSelectSplitsDialog)
+            .putBoolean("antisplit_auto_device", next.antiSplitAutoMatchDevice)
+            .putBoolean("antisplit_sign_after", next.antiSplitSignAfterMerge)
+            .putBoolean("antisplit_force_mismatch", next.antiSplitForceMismatched)
+            .putBoolean("antisplit_auto_compat", next.antiSplitAutoVerifyCompat)
+            .putString("antisplit_suffix", next.antiSplitSuffix)
         if (commitSync) editor.commit() else editor.apply()
     }
 
@@ -336,6 +364,13 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.COMPACT_MODE] = next.compactMode
             prefs[Keys.TEXT_SCALE] = next.textScale.coerceIn(0.85f, 1.25f)
             prefs[Keys.PERMISSIONS_SETUP_DISMISSED] = next.permissionsSetupDismissed
+            prefs[Keys.ANTISPLIT_ENABLE_LOGS] = next.antiSplitEnableLogs
+            prefs[Keys.ANTISPLIT_SELECT_DIALOG] = next.antiSplitSelectSplitsDialog
+            prefs[Keys.ANTISPLIT_AUTO_DEVICE] = next.antiSplitAutoMatchDevice
+            prefs[Keys.ANTISPLIT_SIGN_AFTER] = next.antiSplitSignAfterMerge
+            prefs[Keys.ANTISPLIT_FORCE_MISMATCH] = next.antiSplitForceMismatched
+            prefs[Keys.ANTISPLIT_AUTO_COMPAT] = next.antiSplitAutoVerifyCompat
+            prefs[Keys.ANTISPLIT_SUFFIX] = next.antiSplitSuffix
         }
         committedState?.let { next ->
             withContext(Dispatchers.IO) { writeSyncMirror(next, commitSync = true) }

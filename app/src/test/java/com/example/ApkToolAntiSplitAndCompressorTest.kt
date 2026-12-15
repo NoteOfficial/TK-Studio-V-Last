@@ -792,7 +792,7 @@ class ApkToolAntiSplitAndCompressorTest {
     }
 
     @Test
-    fun tkStudioCiWorkflowAndScaffolderUseAabOnlyWithoutApk() {
+    fun tkStudioCiWorkflowAndScaffolderBuildBothAabAndApk() {
         var cursor: File? = File(".").canonicalFile
         var workflowFile: File? = null
         while (cursor != null) {
@@ -806,11 +806,11 @@ class ApkToolAntiSplitAndCompressorTest {
         assertNotNull("Expected .github/workflows/android-ci.yml in repository", workflowFile)
         val repoYaml = workflowFile!!.readText()
         assertTrue("TK Studio CI must run :app:bundleDebug", repoYaml.contains(":app:bundleDebug"))
+        assertTrue("TK Studio CI must run :app:assembleDebug", repoYaml.contains(":app:assembleDebug"))
         assertTrue("TK Studio CI must upload tk-studio-debug-aab", repoYaml.contains("tk-studio-debug-aab"))
-        assertFalse("TK Studio CI must NOT build APK with assembleDebug", repoYaml.contains("assembleDebug"))
-        assertFalse("TK Studio CI must NOT upload tk-studio-debug-apk", repoYaml.contains("tk-studio-debug-apk"))
+        assertTrue("TK Studio CI must upload tk-studio-debug-apk", repoYaml.contains("tk-studio-debug-apk"))
 
-        val tempDir = createTempDirectory("tk_aab_scaffold").toFile()
+        val tempDir = createTempDirectory("tk_dual_ci_scaffold").toFile()
         try {
             val srcDir = File(tempDir, "app/src/main/java/com/tkofficial/tkstudio").apply { mkdirs() }
             File(srcDir, "MainActivity.kt").writeText("package com.tkofficial.tkstudio\nclass MainActivity")
@@ -829,10 +829,215 @@ class ApkToolAntiSplitAndCompressorTest {
             com.example.data.tkgit.TkGitBuildScaffolderEngine.scaffoldProjectBuildFiles(tempDir, tkProj, overwriteExisting = true)
             val generatedCi = File(tempDir, ".github/workflows/tk_android_ci.yml").readText()
             assertTrue("Scaffolded TK Studio CI must run :app:bundleDebug", generatedCi.contains(":app:bundleDebug"))
-            assertFalse("Scaffolded TK Studio CI must NOT build APK", generatedCi.contains("assembleDebug"))
+            assertTrue("Scaffolded TK Studio CI must run :app:assembleDebug", generatedCi.contains(":app:assembleDebug"))
+            assertTrue("Scaffolded TK Studio CI must upload debug-aab", generatedCi.contains("debug-aab"))
+            assertTrue("Scaffolded TK Studio CI must upload debug-apk", generatedCi.contains("debug-apk"))
             assertTrue(com.example.data.WorkflowBuilderEngine.validateYaml(generatedCi).isEmpty())
         } finally {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun apkStudioQuickEditXmlBatchDexToolkitAndResourceOptimizerWorkEndToEnd() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val tempDir = createTempDirectory("tk_apk_studio_full").toFile()
+        try {
+            val keysDir = File(tempDir, "keys").apply { mkdirs() }
+            val rawXml = """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                    package="com.tkofficial.demoapp"
+                    android:versionCode="10"
+                    android:versionName="1.0.0">
+                    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+                    <uses-permission android:name="android.permission.INTERNET" />
+                    <application android:label="DemoApp">
+                        <activity android:name=".MainActivity" android:exported="true" />
+                        <provider android:name="androidx.core.content.FileProvider"
+                            android:authorities="com.tkofficial.demoapp.fileprovider"
+                            android:exported="false" />
+                    </application>
+                </manifest>
+            """.trimIndent().trimStart()
+            val binManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(rawXml)
+            val sampleDex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/demoapp/MainActivity;")
+            val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc("com.tkofficial.demoapp", "DemoApp")
+            val tinyPng = byteArrayOf(
+                0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+                0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+                0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4.toByte(), 0x89.toByte()
+            )
+            val dupPayload = "duplicate-resource-payload-1234567890".repeat(20).toByteArray()
+            val inputApk = createApkFile(
+                File(tempDir, "demo_input.apk"),
+                binManifest,
+                sampleDex,
+                arsc,
+                mapOf(
+                    "classes2.dex" to (sampleDex to false),
+                    "res/mipmap-xxxhdpi-v4/ic_launcher.png" to (tinyPng to true),
+                    "res/drawable/a.dat" to (dupPayload to false),
+                    "res/drawable/b.dat" to (dupPayload to false),
+                    "__MACOSX/._junk" to ("junk".toByteArray() to false)
+                )
+            )
+
+            // 1. Quick Edit + Clone Authorities + Custom Icon + Android TV + DocumentsProvider + Permissions
+            val customIconFile = File(tempDir, "new_icon.png").apply { writeBytes(tinyPng) }
+            val qeSpec = com.example.data.apktool.java.BinaryXmlEditorEngine.QuickEditSpec().apply {
+                appName = "DemoApp Pro"
+                packageName = "com.tkofficial.demoapp.clone"
+                originalPackageName = "com.tkofficial.demoapp"
+                versionName = "2.5.0"
+                versionCode = 25L
+                minSdk = 26
+                targetSdk = 36
+                installLocation = 0
+                debuggable = true
+                allowBackup = false
+                usesCleartextTraffic = true
+                androidTvAdapted = true
+                enableDocumentsProvider = true
+                rewriteAuthoritiesForClone = true
+                permissionsToSet = listOf("android.permission.INTERNET", "android.permission.VIBRATE")
+            }
+            val editedApk = File(tempDir, "demo_edited.apk")
+            com.example.data.apktool.java.ApkModOperationsEngine.applyQuickEditAndPackage(
+                inputApk, editedApk, qeSpec, customIconFile, true,
+                buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+            val editedInfo = com.example.data.apktool.java.ApkModOperationsEngine.inspectApkManifest(editedApk)
+            assertEquals("DemoApp Pro", editedInfo.appName)
+            assertEquals("com.tkofficial.demoapp.clone", editedInfo.packageName)
+            assertEquals("2.5.0", editedInfo.versionName)
+            assertEquals(25L, editedInfo.versionCode)
+            assertEquals(26, editedInfo.minSdk)
+            assertEquals(36, editedInfo.targetSdk)
+            assertEquals(0, editedInfo.installLocation)
+            assertTrue(editedInfo.debuggable)
+            assertFalse(editedInfo.allowBackup)
+            assertTrue(editedInfo.usesCleartextTraffic)
+            assertTrue(editedInfo.androidTvAdapted)
+            assertTrue(editedInfo.hasDocumentsProvider)
+            assertTrue(editedInfo.permissions.contains("android.permission.VIBRATE"))
+            assertTrue(editedInfo.providerAuthorities.contains("com.tkofficial.demoapp.clone.fileprovider"))
+
+            // 2. XML Batch Replace / Translation
+            val batchApk = File(tempDir, "demo_xml_batch.apk")
+            val xmlRes = com.example.data.apktool.java.ApkModOperationsEngine.batchEditXmlInApk(
+                editedApk, batchApk,
+                mapOf("DemoApp Pro" to "Translated Studio App"),
+                true, true, buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+            assertTrue(xmlRes.xmlFilesModified >= 1)
+            assertTrue(xmlRes.stringsReplaced >= 1)
+            val batchInfo = com.example.data.apktool.java.ApkModOperationsEngine.inspectApkManifest(batchApk)
+            assertEquals("Translated Studio App", batchInfo.appName)
+
+            // 3. DEX Toolkit Inspect + DEX Redivision (Deduplicate classes2.dex == classes.dex)
+            val dexBundle = com.example.data.apktool.java.ApkDexToolkitJavaEngine.inspectApkDex(batchApk, "", 100)
+            assertEquals(2, dexBundle.dexFiles.size)
+            assertTrue(dexBundle.dexFiles.all { it.checksumValid && it.sha1Valid })
+
+            val redivApk = File(tempDir, "demo_rediv.apk")
+            val redivRes = com.example.data.apktool.java.ApkDexToolkitJavaEngine.redivideDexInApk(
+                batchApk, redivApk, true, true, true, buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+            assertEquals(2, redivRes.inputDexCount)
+            assertEquals(1, redivRes.outputDexCount)
+            assertEquals(1, redivRes.removedDuplicates)
+
+            // 4. Resource Analyzer & Optimizer
+            val optApk = File(tempDir, "demo_opt.apk")
+            val optRes = com.example.data.apktool.java.ApkModOperationsEngine.analyzeAndOptimizeResources(
+                redivApk, optApk, true, true, true, buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+            assertTrue(optRes.totalResourceEntries >= 3)
+            assertTrue(optRes.obfuscatedResourceEntries >= 2)
+            assertTrue(optRes.duplicateEntryCount >= 1)
+            assertTrue(optRes.strippedEntries >= 1)
+            assertTrue(optRes.signed)
+            assertTrue(optRes.zipAligned)
+
+            val repo = ApkToolRepository(ctx)
+            val finalInspect = runBlocking { repo.inspectApk(optApk) }.getOrThrow()
+            assertTrue(finalInspect.isValidApk)
+            assertTrue(finalInspect.isVerifiedSignature)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun antiSplitSelectiveSplitPickerAndForceMismatchMergeWorkProperly() {
+        val tempDir = createTempDirectory("tk_antisplit_settings").toFile()
+        try {
+            val workDir = File(tempDir, "work").apply { mkdirs() }
+            val keysDir = File(tempDir, "keys").apply { mkdirs() }
+            val baseManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(buildSplitManifestXml("com.tkofficial.orig"))
+            val mismatchManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(buildSplitManifestXml("com.tkofficial.other"))
+            val dex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/orig/Main;")
+            val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc("com.tkofficial.orig", "Orig")
+
+            val baseApk = createApkFile(File(tempDir, "base.apk"), baseManifest, dex, arsc)
+            val armSplit = createApkFile(File(tempDir, "split_config.arm64_v8a.apk"), baseManifest, null, null,
+                mapOf("lib/arm64-v8a/liba.so" to (byteArrayOf(0x7F, 0x45, 0x4C, 0x46) to true)))
+            val x86Split = createApkFile(File(tempDir, "split_config.x86_64.apk"), mismatchManifest, null, null,
+                mapOf("lib/x86_64/liba.so" to (byteArrayOf(0x7F, 0x45, 0x4C, 0x46) to true)))
+
+            val bundle = File(tempDir, "multi.apks")
+            ZipOutputStream(FileOutputStream(bundle)).use { zos ->
+                listOf(baseApk, armSplit, x86Split).forEach { f ->
+                    zos.putNextEntry(ZipEntry(f.name))
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+
+            val modules = com.example.data.apktool.java.ApkModOperationsEngine.inspectSplitBundleModules(bundle)
+            assertEquals(3, modules.size)
+            assertTrue(modules.any { it.isBase && it.fileName == "base.apk" })
+            assertTrue(modules.any { it.fileName == "split_config.arm64_v8a.apk" && it.abiTag == "arm64-v8a" })
+
+            // Mismatch rejection when forceMergeMismatchedSplits == false
+            var rejectedMismatch = false
+            try {
+                AntiSplitMergeEngine.mergeBundleArchive(
+                    bundle, workDir, File(tempDir, "reject.apk"), true,
+                    setOf("base.apk", "split_config.x86_64.apk"), false,
+                    buildAlignBridge(), buildSignerBridge(keysDir), null
+                )
+            } catch (ex: ApkToolDiagnosticException) {
+                rejectedMismatch = ex.whatWentWrong.contains("mismatch", ignoreCase = true) ||
+                    ex.failedStep.contains("Verification", ignoreCase = true)
+            }
+            assertTrue("Expected mismatched split rejection when force=false", rejectedMismatch)
+
+            // Selective merge selecting only base + arm64_v8a succeeds
+            val selectiveOut = File(tempDir, "selective_merged.apk")
+            val selectiveRes = AntiSplitMergeEngine.mergeBundleArchive(
+                bundle, workDir, selectiveOut, true,
+                setOf("base.apk", "split_config.arm64_v8a.apk"), false,
+                buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+            assertEquals(1, selectiveRes.mergedSplitCount)
+            assertEquals(listOf("split_config.arm64_v8a.apk"), selectiveRes.mergedSplitNames)
+            assertTrue(selectiveRes.isSigned)
+
+            // Forced merge with mismatched split succeeds when force=true
+            val forcedOut = File(tempDir, "forced_merged.apk")
+            val forcedRes = AntiSplitMergeEngine.mergeBundleArchive(
+                bundle, workDir, forcedOut, true,
+                setOf("base.apk", "split_config.x86_64.apk"), true,
+                buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+            assertEquals(1, forcedRes.mergedSplitCount)
+            assertTrue(forcedRes.isSigned)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }
+
