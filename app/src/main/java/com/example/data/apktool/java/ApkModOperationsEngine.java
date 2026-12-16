@@ -326,6 +326,7 @@ public final class ApkModOperationsEngine {
                     );
                 }
                 byte[] patchedManifest = BinaryXmlEditorEngine.applyQuickEdit(readAll(zip.getInputStream(manifestEntry)), spec);
+                boolean requireStoredSo = Boolean.FALSE.equals(BinaryXmlSplitCleaner.readExtractNativeLibs(patchedManifest));
                 ZipEntry mOut = new ZipEntry("AndroidManifest.xml");
                 mOut.setMethod(ZipEntry.DEFLATED);
                 zos.putNextEntry(mOut);
@@ -355,7 +356,7 @@ public final class ApkModOperationsEngine {
                         continue;
                     }
 
-                    boolean store = shouldStoreUncompressed(name, ze.getMethod());
+                    boolean store = shouldStoreUncompressed(name, ze.getMethod(), requireStoredSo);
                     streamEntry(zip, ze, store, zos, buf);
                     if (callback != null && (idx % 30 == 0 || idx == entries.size())) {
                         callback.onProgress("Repacking APK", 0.25f + 0.45f * ((float) idx / Math.max(1, entries.size())));
@@ -452,6 +453,10 @@ public final class ApkModOperationsEngine {
             try (ZipFile zip = new ZipFile(inputApk);
                  ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(rawTemp), STREAM_BUFFER_SIZE))) {
                 zos.setLevel(Deflater.BEST_COMPRESSION);
+                ZipEntry manifestCheck = zip.getEntry("AndroidManifest.xml");
+                boolean requireStoredSo = manifestCheck != null && Boolean.FALSE.equals(
+                        BinaryXmlSplitCleaner.readExtractNativeLibs(readAll(zip.getInputStream(manifestCheck)))
+                );
                 Enumeration<? extends ZipEntry> en = zip.entries();
                 while (en.hasMoreElements()) {
                     ZipEntry ze = en.nextElement();
@@ -489,7 +494,7 @@ public final class ApkModOperationsEngine {
                         continue;
                     }
 
-                    boolean store = shouldStoreUncompressed(name, ze.getMethod());
+                    boolean store = shouldStoreUncompressed(name, ze.getMethod(), requireStoredSo);
                     streamEntry(zip, ze, store, zos, buf);
                 }
             }
@@ -572,6 +577,10 @@ public final class ApkModOperationsEngine {
             try (ZipFile zip = new ZipFile(inputApk);
                  ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(rawTemp), STREAM_BUFFER_SIZE))) {
                 zos.setLevel(Deflater.BEST_COMPRESSION);
+                ZipEntry manifestCheck = zip.getEntry("AndroidManifest.xml");
+                boolean requireStoredSo = manifestCheck != null && Boolean.FALSE.equals(
+                        BinaryXmlSplitCleaner.readExtractNativeLibs(readAll(zip.getInputStream(manifestCheck)))
+                );
                 Enumeration<? extends ZipEntry> en = zip.entries();
                 while (en.hasMoreElements()) {
                     ZipEntry ze = en.nextElement();
@@ -607,7 +616,7 @@ public final class ApkModOperationsEngine {
                         }
                     }
 
-                    boolean store = shouldStoreUncompressed(name, ze.getMethod());
+                    boolean store = shouldStoreUncompressed(name, ze.getMethod(), requireStoredSo);
                     streamEntry(zip, ze, store, zos, buf);
                 }
             }
@@ -764,9 +773,10 @@ public final class ApkModOperationsEngine {
                 l.endsWith(".version") && l.startsWith("meta-inf/");
     }
 
-    private static boolean shouldStoreUncompressed(String name, int origMethod) {
+    private static boolean shouldStoreUncompressed(String name, int origMethod, boolean requireStoredSo) {
         String lower = name.toLowerCase(Locale.US);
-        if ("resources.arsc".equals(lower) || lower.endsWith(".so")) return true;
+        if ("resources.arsc".equals(lower)) return true;
+        if (lower.endsWith(".so")) return requireStoredSo;
         return origMethod == ZipEntry.STORED &&
                 (lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".jpg") ||
                         lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".mp4") || lower.endsWith(".ttf"));

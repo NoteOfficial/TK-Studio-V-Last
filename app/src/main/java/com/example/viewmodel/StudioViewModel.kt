@@ -1700,11 +1700,15 @@ run_module()
                     isInspectingApk = true,
                     apkTaskLabel = "Parsing Manifest & Digests",
                     apkTaskProgress = null,
-                    apkError = null
+                    apkError = null,
+                    quickEditData = if (!isSecondary) null else it.quickEditData
                 )
             }
             apkRepo.inspectApk(file).onSuccess { report ->
                 val compat = ApkToolRepository.assessSdkCompatibility(report.minSdk, report.targetSdk)
+                val qeData = if (!isSecondary) {
+                    apkAdvancedBridge.inspectApkForQuickEdit(file).getOrNull()
+                } else null
                 _uiState.update { state ->
                     val nextPrimary = if (!isSecondary) report else state.primaryApkReport
                     val nextSecondary = if (isSecondary) report else state.secondaryApkReport
@@ -1713,6 +1717,7 @@ run_module()
                         primaryApkReport = nextPrimary,
                         secondaryApkReport = nextSecondary,
                         primaryApkSdkCompat = if (!isSecondary) compat else state.primaryApkSdkCompat,
+                        quickEditData = if (!isSecondary) (qeData ?: state.quickEditData) else state.quickEditData,
                         storageBreakdown = envHealthEngine.computeStorageBreakdown()
                     )
                 }

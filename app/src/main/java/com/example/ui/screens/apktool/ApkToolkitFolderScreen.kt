@@ -220,6 +220,8 @@ fun ApkToolkitFolderScreen(
                                 },
                                 onShowMessage = onShowMessage
                             )
+                        } else {
+                            QuickEditLoadingCard(onRetry = { onSelectTool(ApkToolkitTool.QUICK_EDIT) })
                         }
                     }
 
@@ -234,6 +236,8 @@ fun ApkToolkitFolderScreen(
                                 },
                                 onShowMessage = onShowMessage
                             )
+                        } else {
+                            QuickEditLoadingCard(onRetry = { onSelectTool(ApkToolkitTool.CLONE_APK) })
                         }
                     }
 
@@ -296,6 +300,8 @@ fun ApkToolkitFolderScreen(
                                     onApplyQuickEdit(spec, sign, key, pwd, "flags")
                                 }
                             )
+                        } else {
+                            QuickEditLoadingCard(onRetry = { onSelectTool(ApkToolkitTool.MANIFEST_FLAGS) })
                         }
                     }
                 }
@@ -317,6 +323,32 @@ fun ApkToolkitFolderScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun QuickEditLoadingCard(
+    onRetry: () -> Unit
+) {
+    val p = StudioTheme.palette
+    GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(14.dp)) {
+        Text(
+            text = tr("Parsing AndroidManifest.xml for editing..."),
+            style = MaterialTheme.typography.titleSmall,
+            color = p.text
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = tr("If manifest metadata did not finish loading, tap Reload Manifest below."),
+            style = MaterialTheme.typography.bodySmall,
+            color = p.textSecondary
+        )
+        Spacer(Modifier.height(10.dp))
+        StudioSecondaryButton(
+            text = "Reload Manifest",
+            icon = Icons.Rounded.Android,
+            onClick = onRetry
+        )
     }
 }
 

@@ -278,6 +278,10 @@ public final class ApkDexToolkitJavaEngine {
             try (ZipFile zip = new ZipFile(inputApk);
                  ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(rawTemp), STREAM_BUFFER_SIZE))) {
                 zos.setLevel(Deflater.BEST_COMPRESSION);
+                ZipEntry manifestCheck = zip.getEntry("AndroidManifest.xml");
+                boolean requireStoredSo = manifestCheck != null && Boolean.FALSE.equals(
+                        BinaryXmlSplitCleaner.readExtractNativeLibs(readAll(zip.getInputStream(manifestCheck)))
+                );
 
                 List<ZipEntry> dexEntries = new ArrayList<ZipEntry>();
                 List<ZipEntry> otherEntries = new ArrayList<ZipEntry>();
@@ -335,7 +339,7 @@ public final class ApkDexToolkitJavaEngine {
                 }
 
                 for (ZipEntry ze : otherEntries) {
-                    boolean store = shouldStoreUncompressed(ze.getName(), ze.getMethod());
+                    boolean store = shouldStoreUncompressed(ze.getName(), ze.getMethod(), requireStoredSo);
                     streamEntry(zip, ze, store, zos, buf);
                 }
             }
@@ -655,9 +659,10 @@ public final class ApkDexToolkitJavaEngine {
                         u.endsWith(".DSA") || u.endsWith(".EC") || u.equals("META-INF/MANIFEST.MF")));
     }
 
-    private static boolean shouldStoreUncompressed(String name, int origMethod) {
+    private static boolean shouldStoreUncompressed(String name, int origMethod, boolean requireStoredSo) {
         String lower = name.toLowerCase(Locale.US);
-        if ("resources.arsc".equals(lower) || lower.endsWith(".so")) return true;
+        if ("resources.arsc".equals(lower)) return true;
+        if (lower.endsWith(".so")) return requireStoredSo;
         return origMethod == ZipEntry.STORED &&
                 (lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".jpg") ||
                         lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".mp4") || lower.endsWith(".ttf"));

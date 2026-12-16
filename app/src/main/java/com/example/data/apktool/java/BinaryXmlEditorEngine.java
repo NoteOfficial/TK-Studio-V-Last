@@ -6,6 +6,8 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -16,15 +18,11 @@ import java.util.Set;
 
 /**
  * Pure-Java Binary AndroidManifest.xml / Binary AXML (0x0003) editor.
- * Supports inspecting and modifying:
- * - package name, app label, versionName, versionCode
- * - minSdkVersion, targetSdkVersion, installLocation
- * - debuggable, allowBackup, usesCleartextTraffic
- * - Android TV Leanback adaptation (uses-feature + LEANBACK_LAUNCHER)
- * - uses-permission add/remove
- * - provider authorities rewriting for APK Cloning
- * - DocumentsProvider declaration injection/removal for storage workflows
- * - batch string-pool find & replace / translation across any binary AXML file.
+ * Resolves attributes by BOTH string pool names AND CHUNK_RESOURCE_IDS (0x0180),
+ * preserves string pool styles, sorts START_TAG attributes by unsigned resource ID,
+ * and handles safe APK cloning (expanding relative component class names, stripping
+ * sharedUserId, rewriting custom &lt;permission&gt;/&lt;permission-group&gt; and
+ * matching uses-permission/component permissions, and rewriting provider authorities).
  */
 public final class BinaryXmlEditorEngine {
 
@@ -35,37 +33,79 @@ public final class BinaryXmlEditorEngine {
     private static final int CHUNK_END_NS = 0x0101;
     private static final int CHUNK_START_TAG = 0x0102;
     private static final int CHUNK_END_TAG = 0x0103;
-    private static final int CHUNK_TEXT = 0x0104;
 
     private static final int TYPE_REFERENCE = 0x01;
     private static final int TYPE_STRING = 0x03;
     private static final int TYPE_INT_DEC = 0x10;
+    private static final int TYPE_INT_HEX = 0x11;
     private static final int TYPE_INT_BOOLEAN = 0x12;
 
     private static final String ANDROID_NS = "http://schemas.android.com/apk/res/android";
 
+    private static final int RES_THEME = 0x01010000;
+    private static final int RES_LABEL = 0x01010001;
+    private static final int RES_ICON = 0x01010002;
+    private static final int RES_NAME = 0x01010003;
+    private static final int RES_PERMISSION = 0x01010006;
+    private static final int RES_READ_PERMISSION = 0x01010007;
+    private static final int RES_WRITE_PERMISSION = 0x01010008;
+    private static final int RES_SHARED_USER_ID = 0x0101000b;
+    private static final int RES_DEBUGGABLE = 0x0101000f;
+    private static final int RES_EXPORTED = 0x01010010;
+    private static final int RES_AUTHORITIES = 0x01010018;
+    private static final int RES_GRANT_URI_PERMISSIONS = 0x0101001b;
+    private static final int RES_SCREEN_ORIENTATION = 0x0101001e;
+    private static final int RES_CONFIG_CHANGES = 0x0101001f;
+    private static final int RES_TARGET_ACTIVITY = 0x01010202;
+    private static final int RES_MIN_SDK_VERSION = 0x0101020c;
+    private static final int RES_VERSION_CODE = 0x0101021b;
+    private static final int RES_VERSION_NAME = 0x0101021c;
+    private static final int RES_SHARED_USER_LABEL = 0x01010261;
+    private static final int RES_TARGET_SDK_VERSION = 0x01010270;
+    private static final int RES_ALLOW_BACKUP = 0x01010280;
+    private static final int RES_REQUIRED = 0x0101028e;
+    private static final int RES_INSTALL_LOCATION = 0x010102b7;
+    private static final int RES_BANNER = 0x010103f2;
+    private static final int RES_USES_CLEARTEXT_TRAFFIC = 0x010104ec;
+
     private static final Map<String, Integer> ANDROID_ATTR_RES_IDS = new LinkedHashMap<String, Integer>();
+    private static final Map<Integer, String> RES_ID_TO_ATTR_NAME = new HashMap<Integer, String>();
+
     static {
-        ANDROID_ATTR_RES_IDS.put("theme", 0x01010000);
-        ANDROID_ATTR_RES_IDS.put("label", 0x01010001);
-        ANDROID_ATTR_RES_IDS.put("icon", 0x01010002);
-        ANDROID_ATTR_RES_IDS.put("name", 0x01010003);
-        ANDROID_ATTR_RES_IDS.put("debuggable", 0x0101000f);
-        ANDROID_ATTR_RES_IDS.put("exported", 0x01010010);
-        ANDROID_ATTR_RES_IDS.put("authorities", 0x01010018);
-        ANDROID_ATTR_RES_IDS.put("grantUriPermissions", 0x0101001b);
-        ANDROID_ATTR_RES_IDS.put("screenOrientation", 0x0101001e);
-        ANDROID_ATTR_RES_IDS.put("configChanges", 0x0101001f);
-        ANDROID_ATTR_RES_IDS.put("minSdkVersion", 0x0101020c);
-        ANDROID_ATTR_RES_IDS.put("versionCode", 0x0101021b);
-        ANDROID_ATTR_RES_IDS.put("versionName", 0x0101021c);
-        ANDROID_ATTR_RES_IDS.put("targetSdkVersion", 0x01010270);
-        ANDROID_ATTR_RES_IDS.put("allowBackup", 0x01010280);
-        ANDROID_ATTR_RES_IDS.put("required", 0x0101028e);
-        ANDROID_ATTR_RES_IDS.put("installLocation", 0x010102b7);
-        ANDROID_ATTR_RES_IDS.put("banner", 0x010103f2);
-        ANDROID_ATTR_RES_IDS.put("usesCleartextTraffic", 0x010104ec);
+        ANDROID_ATTR_RES_IDS.put("theme", RES_THEME);
+        ANDROID_ATTR_RES_IDS.put("label", RES_LABEL);
+        ANDROID_ATTR_RES_IDS.put("icon", RES_ICON);
+        ANDROID_ATTR_RES_IDS.put("name", RES_NAME);
+        ANDROID_ATTR_RES_IDS.put("permission", RES_PERMISSION);
+        ANDROID_ATTR_RES_IDS.put("readPermission", RES_READ_PERMISSION);
+        ANDROID_ATTR_RES_IDS.put("writePermission", RES_WRITE_PERMISSION);
+        ANDROID_ATTR_RES_IDS.put("sharedUserId", RES_SHARED_USER_ID);
+        ANDROID_ATTR_RES_IDS.put("debuggable", RES_DEBUGGABLE);
+        ANDROID_ATTR_RES_IDS.put("exported", RES_EXPORTED);
+        ANDROID_ATTR_RES_IDS.put("authorities", RES_AUTHORITIES);
+        ANDROID_ATTR_RES_IDS.put("grantUriPermissions", RES_GRANT_URI_PERMISSIONS);
+        ANDROID_ATTR_RES_IDS.put("screenOrientation", RES_SCREEN_ORIENTATION);
+        ANDROID_ATTR_RES_IDS.put("configChanges", RES_CONFIG_CHANGES);
+        ANDROID_ATTR_RES_IDS.put("targetActivity", RES_TARGET_ACTIVITY);
+        ANDROID_ATTR_RES_IDS.put("minSdkVersion", RES_MIN_SDK_VERSION);
+        ANDROID_ATTR_RES_IDS.put("versionCode", RES_VERSION_CODE);
+        ANDROID_ATTR_RES_IDS.put("versionName", RES_VERSION_NAME);
+        ANDROID_ATTR_RES_IDS.put("sharedUserLabel", RES_SHARED_USER_LABEL);
+        ANDROID_ATTR_RES_IDS.put("targetSdkVersion", RES_TARGET_SDK_VERSION);
+        ANDROID_ATTR_RES_IDS.put("allowBackup", RES_ALLOW_BACKUP);
+        ANDROID_ATTR_RES_IDS.put("required", RES_REQUIRED);
+        ANDROID_ATTR_RES_IDS.put("installLocation", RES_INSTALL_LOCATION);
+        ANDROID_ATTR_RES_IDS.put("banner", RES_BANNER);
+        ANDROID_ATTR_RES_IDS.put("usesCleartextTraffic", RES_USES_CLEARTEXT_TRAFFIC);
+
+        for (Map.Entry<String, Integer> e : ANDROID_ATTR_RES_IDS.entrySet()) {
+            RES_ID_TO_ATTR_NAME.put(e.getValue(), e.getKey());
+        }
     }
+
+    private static final Set<String> COMPONENT_TAGS = new LinkedHashSet<String>(Arrays.asList(
+            "application", "activity", "activity-alias", "service", "receiver", "provider", "instrumentation"
+    ));
 
     private BinaryXmlEditorEngine() {
     }
@@ -159,11 +199,13 @@ public final class BinaryXmlEditorEngine {
         int classIdx;
         int styleIdx;
         List<RawAttr> attrs = new ArrayList<RawAttr>();
-        byte[] rawExtraBytes; // for TEXT or unknown chunks
+        byte[] rawExtraBytes;
     }
 
     private static final class ParsedAxml {
         List<String> strings = new ArrayList<String>();
+        int styleCount = 0;
+        byte[] rawStylesSection = null;
         List<Integer> resIds = new ArrayList<Integer>();
         List<RawChunk> bodyChunks = new ArrayList<RawChunk>();
     }
@@ -191,7 +233,7 @@ public final class BinaryXmlEditorEngine {
             String tag = str(axml.strings, c.nameIdx);
             if ("manifest".equals(tag)) {
                 for (RawAttr a : c.attrs) {
-                    String an = str(axml.strings, a.nameIdx);
+                    String an = resolveAttrKey(axml, a);
                     if ("package".equals(an)) pkg = attrAsString(axml.strings, a);
                     else if ("versionName".equals(an)) verName = attrAsString(axml.strings, a);
                     else if ("versionCode".equals(an)) verCode = attrAsLong(axml.strings, a, 1L);
@@ -199,13 +241,13 @@ public final class BinaryXmlEditorEngine {
                 }
             } else if ("uses-sdk".equals(tag)) {
                 for (RawAttr a : c.attrs) {
-                    String an = str(axml.strings, a.nameIdx);
+                    String an = resolveAttrKey(axml, a);
                     if ("minSdkVersion".equals(an)) minSdk = (int) attrAsLong(axml.strings, a, minSdk);
                     else if ("targetSdkVersion".equals(an)) targetSdk = (int) attrAsLong(axml.strings, a, targetSdk);
                 }
             } else if ("application".equals(tag)) {
                 for (RawAttr a : c.attrs) {
-                    String an = str(axml.strings, a.nameIdx);
+                    String an = resolveAttrKey(axml, a);
                     if ("label".equals(an)) {
                         String val = attrAsString(axml.strings, a);
                         if (!val.isEmpty()) appName = val;
@@ -219,28 +261,28 @@ public final class BinaryXmlEditorEngine {
                 }
             } else if ("uses-permission".equals(tag) || "uses-permission-sdk-23".equals(tag)) {
                 for (RawAttr a : c.attrs) {
-                    if ("name".equals(str(axml.strings, a.nameIdx))) {
+                    if ("name".equals(resolveAttrKey(axml, a))) {
                         String p = attrAsString(axml.strings, a);
                         if (!p.isEmpty()) perms.add(p);
                     }
                 }
             } else if ("uses-feature".equals(tag)) {
                 for (RawAttr a : c.attrs) {
-                    if ("name".equals(str(axml.strings, a.nameIdx)) &&
+                    if ("name".equals(resolveAttrKey(axml, a)) &&
                             "android.software.leanback".equals(attrAsString(axml.strings, a))) {
                         hasLeanbackFeature = true;
                     }
                 }
             } else if ("category".equals(tag)) {
                 for (RawAttr a : c.attrs) {
-                    if ("name".equals(str(axml.strings, a.nameIdx)) &&
+                    if ("name".equals(resolveAttrKey(axml, a)) &&
                             "android.intent.category.LEANBACK_LAUNCHER".equals(attrAsString(axml.strings, a))) {
                         hasLeanbackCat = true;
                     }
                 }
             } else if ("provider".equals(tag)) {
                 for (RawAttr a : c.attrs) {
-                    String an = str(axml.strings, a.nameIdx);
+                    String an = resolveAttrKey(axml, a);
                     if ("authorities".equals(an)) {
                         String val = attrAsString(axml.strings, a);
                         if (!val.isEmpty()) auths.add(val);
@@ -274,7 +316,7 @@ public final class BinaryXmlEditorEngine {
 
     public static byte[] applyQuickEdit(byte[] rawManifest, QuickEditSpec spec) throws ApkToolDiagnosticException {
         ParsedAxml axml = parse(rawManifest);
-        int androidNsIdx = internStringWithRes(axml, ANDROID_NS, null);
+        int androidNsIdx = ensureAndroidNamespace(axml);
 
         String oldPkg = spec.originalPackageName;
         if (oldPkg == null || oldPkg.isEmpty()) {
@@ -283,6 +325,28 @@ public final class BinaryXmlEditorEngine {
         String targetPkg = (spec.packageName != null && !spec.packageName.trim().isEmpty())
                 ? spec.packageName.trim()
                 : oldPkg;
+        boolean packageChanged = oldPkg != null && !oldPkg.isEmpty() && targetPkg != null && !targetPkg.isEmpty() && !oldPkg.equals(targetPkg);
+
+        // Pre-scan custom declared permissions if cloning / renaming package so we can rewrite all
+        // custom <permission>, <permission-group>, <permission-tree> declarations and matching references
+        // (avoids INSTALL_FAILED_DUPLICATE_PERMISSION "package conflicts with an existing package")
+        Map<String, String> customPermissionRewrites = new HashMap<String, String>();
+        if (packageChanged) {
+            for (RawChunk c : axml.bodyChunks) {
+                if (c.type != CHUNK_START_TAG) continue;
+                String tag = str(axml.strings, c.nameIdx);
+                if ("permission".equals(tag) || "permission-group".equals(tag) || "permission-tree".equals(tag)) {
+                    RawAttr nameAttr = findAttr(axml, c, "name", RES_NAME);
+                    if (nameAttr != null) {
+                        String pName = attrAsString(axml.strings, nameAttr);
+                        if (!pName.isEmpty() && !pName.startsWith("android.permission.")) {
+                            String clonedPerm = rewriteScopedIdentifier(pName, oldPkg, targetPkg);
+                            customPermissionRewrites.put(pName, clonedPerm);
+                        }
+                    }
+                }
+            }
+        }
 
         boolean sawUsesSdk = false;
         boolean sawLeanbackFeature = false;
@@ -292,7 +356,6 @@ public final class BinaryXmlEditorEngine {
         int applicationEndIdx = -1;
         int appDepth = 0;
 
-        // First pass: update existing manifest, uses-sdk, application, providers
         for (int idx = 0; idx < axml.bodyChunks.size(); idx++) {
             RawChunk c = axml.bodyChunks.get(idx);
             if (c.type == CHUNK_START_TAG) {
@@ -302,75 +365,95 @@ public final class BinaryXmlEditorEngine {
                     if (spec.packageName != null && !spec.packageName.trim().isEmpty()) {
                         setStringAttr(axml, c, -1, "package", spec.packageName.trim(), null);
                     }
+                    if (packageChanged) {
+                        removeAttr(axml, c, "sharedUserId", RES_SHARED_USER_ID);
+                        removeAttr(axml, c, "sharedUserLabel", RES_SHARED_USER_LABEL);
+                    }
                     if (spec.versionName != null && !spec.versionName.trim().isEmpty()) {
-                        setStringAttr(axml, c, androidNsIdx, "versionName", spec.versionName.trim(), 0x0101021c);
+                        setStringAttr(axml, c, androidNsIdx, "versionName", spec.versionName.trim(), RES_VERSION_NAME);
                     }
                     if (spec.versionCode != null && spec.versionCode > 0L) {
-                        setIntAttr(axml, c, androidNsIdx, "versionCode", spec.versionCode.intValue(), 0x0101021b);
+                        setIntAttr(axml, c, androidNsIdx, "versionCode", spec.versionCode.intValue(), RES_VERSION_CODE);
                     }
                     if (spec.installLocation != null) {
                         if (spec.installLocation < 0) {
-                            removeAttr(axml, c, "installLocation");
+                            removeAttr(axml, c, "installLocation", RES_INSTALL_LOCATION);
                         } else {
-                            setIntAttr(axml, c, androidNsIdx, "installLocation", spec.installLocation, 0x010102b7);
+                            setIntAttr(axml, c, androidNsIdx, "installLocation", spec.installLocation, RES_INSTALL_LOCATION);
                         }
                     }
                 } else if ("uses-sdk".equals(tag)) {
                     sawUsesSdk = true;
                     if (spec.minSdk != null && spec.minSdk > 0) {
-                        setIntAttr(axml, c, androidNsIdx, "minSdkVersion", spec.minSdk, 0x0101020c);
+                        setIntAttr(axml, c, androidNsIdx, "minSdkVersion", spec.minSdk, RES_MIN_SDK_VERSION);
                     }
                     if (spec.targetSdk != null && spec.targetSdk > 0) {
-                        setIntAttr(axml, c, androidNsIdx, "targetSdkVersion", spec.targetSdk, 0x01010270);
+                        setIntAttr(axml, c, androidNsIdx, "targetSdkVersion", spec.targetSdk, RES_TARGET_SDK_VERSION);
                     }
                 } else if ("application".equals(tag)) {
                     applicationStartIdx = idx;
                     appDepth = 1;
+                    if (packageChanged) {
+                        expandRelativeClassAttr(axml, c, androidNsIdx, "name", RES_NAME, oldPkg);
+                        rewritePermissionRefAttr(axml, c, androidNsIdx, "permission", RES_PERMISSION, customPermissionRewrites);
+                    }
                     if (spec.appName != null && !spec.appName.trim().isEmpty()) {
-                        setStringAttr(axml, c, androidNsIdx, "label", spec.appName.trim(), 0x01010001);
+                        setStringAttr(axml, c, androidNsIdx, "label", spec.appName.trim(), RES_LABEL);
                     }
                     if (spec.debuggable != null) {
-                        setBoolAttr(axml, c, androidNsIdx, "debuggable", spec.debuggable, 0x0101000f);
+                        setBoolAttr(axml, c, androidNsIdx, "debuggable", spec.debuggable, RES_DEBUGGABLE);
                     }
                     if (spec.allowBackup != null) {
-                        setBoolAttr(axml, c, androidNsIdx, "allowBackup", spec.allowBackup, 0x01010280);
+                        setBoolAttr(axml, c, androidNsIdx, "allowBackup", spec.allowBackup, RES_ALLOW_BACKUP);
                     }
                     if (spec.usesCleartextTraffic != null) {
-                        setBoolAttr(axml, c, androidNsIdx, "usesCleartextTraffic", spec.usesCleartextTraffic, 0x010104ec);
+                        setBoolAttr(axml, c, androidNsIdx, "usesCleartextTraffic", spec.usesCleartextTraffic, RES_USES_CLEARTEXT_TRAFFIC);
                     }
                     if (Boolean.TRUE.equals(spec.updateIconReference) && spec.iconResHexRef != null) {
-                        setRefAttrHex(axml, c, androidNsIdx, "icon", spec.iconResHexRef, 0x01010002);
+                        setRefAttrHex(axml, c, androidNsIdx, "icon", spec.iconResHexRef, RES_ICON);
                     }
                 } else {
                     if (applicationStartIdx >= 0 && applicationEndIdx < 0) {
                         appDepth++;
                     }
+                    if (packageChanged) {
+                        if (COMPONENT_TAGS.contains(tag)) {
+                            expandRelativeClassAttr(axml, c, androidNsIdx, "name", RES_NAME, oldPkg);
+                            if ("activity-alias".equals(tag)) {
+                                expandRelativeClassAttr(axml, c, androidNsIdx, "targetActivity", RES_TARGET_ACTIVITY, oldPkg);
+                            }
+                            rewritePermissionRefAttr(axml, c, androidNsIdx, "permission", RES_PERMISSION, customPermissionRewrites);
+                            rewritePermissionRefAttr(axml, c, androidNsIdx, "readPermission", RES_READ_PERMISSION, customPermissionRewrites);
+                            rewritePermissionRefAttr(axml, c, androidNsIdx, "writePermission", RES_WRITE_PERMISSION, customPermissionRewrites);
+                        } else if ("permission".equals(tag) || "permission-group".equals(tag) || "permission-tree".equals(tag) ||
+                                "uses-permission".equals(tag) || "uses-permission-sdk-23".equals(tag)) {
+                            rewritePermissionRefAttr(axml, c, androidNsIdx, "name", RES_NAME, customPermissionRewrites);
+                        } else if ("path-permission".equals(tag)) {
+                            rewritePermissionRefAttr(axml, c, androidNsIdx, "permission", RES_PERMISSION, customPermissionRewrites);
+                            rewritePermissionRefAttr(axml, c, androidNsIdx, "readPermission", RES_READ_PERMISSION, customPermissionRewrites);
+                            rewritePermissionRefAttr(axml, c, androidNsIdx, "writePermission", RES_WRITE_PERMISSION, customPermissionRewrites);
+                        }
+                    }
                     if ("uses-feature".equals(tag)) {
                         for (RawAttr a : c.attrs) {
-                            if ("name".equals(str(axml.strings, a.nameIdx)) &&
+                            if ("name".equals(resolveAttrKey(axml, a)) &&
                                     "android.software.leanback".equals(attrAsString(axml.strings, a))) {
                                 sawLeanbackFeature = true;
                             }
                         }
                     } else if ("provider".equals(tag)) {
-                        for (RawAttr a : c.attrs) {
-                            String an = str(axml.strings, a.nameIdx);
-                            if ("name".equals(an) && attrAsString(axml.strings, a).contains("DocumentsProvider")) {
-                                sawDocsProvider = true;
-                            }
-                            if ("authorities".equals(an) && spec.rewriteAuthoritiesForClone &&
-                                    oldPkg != null && !oldPkg.isEmpty() && !oldPkg.equals(targetPkg)) {
-                                String curAuth = attrAsString(axml.strings, a);
-                                String nextAuth;
-                                if (curAuth.contains(oldPkg)) {
-                                    nextAuth = curAuth.replace(oldPkg, targetPkg);
-                                } else {
-                                    nextAuth = targetPkg + "." + curAuth;
+                        RawAttr nameAttr = findAttr(axml, c, "name", RES_NAME);
+                        if (nameAttr != null && attrAsString(axml.strings, nameAttr).contains("DocumentsProvider")) {
+                            sawDocsProvider = true;
+                        }
+                        if (spec.rewriteAuthoritiesForClone && packageChanged) {
+                            RawAttr authAttr = findAttr(axml, c, "authorities", RES_AUTHORITIES);
+                            if (authAttr != null) {
+                                String curAuth = attrAsString(axml.strings, authAttr);
+                                if (!curAuth.isEmpty()) {
+                                    String rewritten = rewriteAuthoritiesList(curAuth, oldPkg, targetPkg);
+                                    setStringAttr(axml, c, androidNsIdx, "authorities", rewritten, RES_AUTHORITIES);
                                 }
-                                int strIdx = internStringWithRes(axml, nextAuth, null);
-                                a.rawValueIdx = strIdx;
-                                a.valueType = TYPE_STRING;
-                                a.valueData = strIdx;
                             }
                         }
                     }
@@ -386,15 +469,18 @@ public final class BinaryXmlEditorEngine {
             }
         }
 
-        // Handle <uses-permission> list replacement if provided
+        // Handle <uses-permission> list replacement if explicitly modified
         if (spec.permissionsToSet != null) {
             removeTagBlocks(axml, "uses-permission");
             removeTagBlocks(axml, "uses-permission-sdk-23");
             int insertPos = findInsertionIndexAfterManifest(axml);
             for (String perm : spec.permissionsToSet) {
                 if (perm == null || perm.trim().isEmpty()) continue;
+                String finalPerm = customPermissionRewrites.containsKey(perm.trim())
+                        ? customPermissionRewrites.get(perm.trim())
+                        : perm.trim();
                 RawChunk start = createStartTag(axml, "uses-permission", 2);
-                setStringAttr(axml, start, androidNsIdx, "name", perm.trim(), 0x01010003);
+                setStringAttr(axml, start, androidNsIdx, "name", finalPerm, RES_NAME);
                 RawChunk end = createEndTag(axml, "uses-permission", 2);
                 axml.bodyChunks.add(insertPos++, start);
                 axml.bodyChunks.add(insertPos++, end);
@@ -406,10 +492,10 @@ public final class BinaryXmlEditorEngine {
             int insertPos = findInsertionIndexAfterManifest(axml);
             RawChunk start = createStartTag(axml, "uses-sdk", 2);
             if (spec.minSdk != null && spec.minSdk > 0) {
-                setIntAttr(axml, start, androidNsIdx, "minSdkVersion", spec.minSdk, 0x0101020c);
+                setIntAttr(axml, start, androidNsIdx, "minSdkVersion", spec.minSdk, RES_MIN_SDK_VERSION);
             }
             if (spec.targetSdk != null && spec.targetSdk > 0) {
-                setIntAttr(axml, start, androidNsIdx, "targetSdkVersion", spec.targetSdk, 0x01010270);
+                setIntAttr(axml, start, androidNsIdx, "targetSdkVersion", spec.targetSdk, RES_TARGET_SDK_VERSION);
             }
             RawChunk end = createEndTag(axml, "uses-sdk", 2);
             axml.bodyChunks.add(insertPos, end);
@@ -421,8 +507,8 @@ public final class BinaryXmlEditorEngine {
             if (spec.androidTvAdapted && !sawLeanbackFeature) {
                 int insertPos = findInsertionIndexAfterManifest(axml);
                 RawChunk start = createStartTag(axml, "uses-feature", 2);
-                setStringAttr(axml, start, androidNsIdx, "name", "android.software.leanback", 0x01010003);
-                setBoolAttr(axml, start, androidNsIdx, "required", false, 0x0101028e);
+                setStringAttr(axml, start, androidNsIdx, "name", "android.software.leanback", RES_NAME);
+                setBoolAttr(axml, start, androidNsIdx, "required", false, RES_REQUIRED);
                 RawChunk end = createEndTag(axml, "uses-feature", 2);
                 axml.bodyChunks.add(insertPos, end);
                 axml.bodyChunks.add(insertPos, start);
@@ -438,10 +524,10 @@ public final class BinaryXmlEditorEngine {
                 if (appEnd > 0) {
                     String authPkg = (targetPkg != null && !targetPkg.isEmpty()) ? targetPkg : "com.tkstudio.app";
                     RawChunk pStart = createStartTag(axml, "provider", 50);
-                    setStringAttr(axml, pStart, androidNsIdx, "name", authPkg + ".TkDocumentsProvider", 0x01010003);
-                    setStringAttr(axml, pStart, androidNsIdx, "authorities", authPkg + ".documents", 0x01010018);
-                    setBoolAttr(axml, pStart, androidNsIdx, "exported", true, 0x01010010);
-                    setBoolAttr(axml, pStart, androidNsIdx, "grantUriPermissions", true, 0x0101001b);
+                    setStringAttr(axml, pStart, androidNsIdx, "name", authPkg + ".TkDocumentsProvider", RES_NAME);
+                    setStringAttr(axml, pStart, androidNsIdx, "authorities", authPkg + ".documents", RES_AUTHORITIES);
+                    setBoolAttr(axml, pStart, androidNsIdx, "exported", true, RES_EXPORTED);
+                    setBoolAttr(axml, pStart, androidNsIdx, "grantUriPermissions", true, RES_GRANT_URI_PERMISSIONS);
                     RawChunk pEnd = createEndTag(axml, "provider", 50);
                     axml.bodyChunks.add(appEnd, pEnd);
                     axml.bodyChunks.add(appEnd, pStart);
@@ -480,7 +566,7 @@ public final class BinaryXmlEditorEngine {
         for (int i = 0; i < axml.strings.size(); i++) {
             String cur = axml.strings.get(i);
             if (cur == null || cur.isEmpty()) continue;
-            // Never corrupt XML tag names or android attribute keys when matching blindly
+            // Never corrupt attribute keys or schema URIs
             if (ANDROID_ATTR_RES_IDS.containsKey(cur) || cur.startsWith("http://schemas.android.com/")) {
                 continue;
             }
@@ -505,6 +591,101 @@ public final class BinaryXmlEditorEngine {
         byte[] serialized = serialize(axml);
         outBytes.write(serialized, 0, serialized.length);
         return changed;
+    }
+
+    // --- Clone & Identifier Helpers ---
+
+    private static String rewriteScopedIdentifier(String value, String oldPkg, String targetPkg) {
+        if (value == null || value.isEmpty()) return value;
+        if (value.equals(oldPkg)) return targetPkg;
+        if (value.startsWith(oldPkg + ".")) {
+            return targetPkg + value.substring(oldPkg.length());
+        }
+        if (value.contains(oldPkg)) {
+            return value.replace(oldPkg, targetPkg);
+        }
+        return targetPkg + "." + value;
+    }
+
+    private static String rewriteAuthoritiesList(String authorities, String oldPkg, String targetPkg) {
+        String[] parts = authorities.split(";");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) sb.append(';');
+            String part = parts[i].trim();
+            if (part.isEmpty()) continue;
+            sb.append(rewriteScopedIdentifier(part, oldPkg, targetPkg));
+        }
+        return sb.toString();
+    }
+
+    private static void expandRelativeClassAttr(
+            ParsedAxml axml,
+            RawChunk tag,
+            int androidNsIdx,
+            String attrName,
+            int resId,
+            String oldPkg
+    ) {
+        if (oldPkg == null || oldPkg.isEmpty()) return;
+        RawAttr attr = findAttr(axml, tag, attrName, resId);
+        if (attr == null) return;
+        String val = attrAsString(axml.strings, attr).trim();
+        if (val.isEmpty()) return;
+        String expanded = null;
+        if (val.startsWith(".")) {
+            expanded = oldPkg + val;
+        } else if (!val.contains(".")) {
+            expanded = oldPkg + "." + val;
+        }
+        if (expanded != null) {
+            setStringAttr(axml, tag, androidNsIdx, attrName, expanded, resId);
+        }
+    }
+
+    private static void rewritePermissionRefAttr(
+            ParsedAxml axml,
+            RawChunk tag,
+            int androidNsIdx,
+            String attrName,
+            int resId,
+            Map<String, String> rewrites
+    ) {
+        if (rewrites.isEmpty()) return;
+        RawAttr attr = findAttr(axml, tag, attrName, resId);
+        if (attr == null) return;
+        String cur = attrAsString(axml.strings, attr);
+        String next = rewrites.get(cur);
+        if (next != null && !next.equals(cur)) {
+            setStringAttr(axml, tag, androidNsIdx, attrName, next, resId);
+        }
+    }
+
+    private static int ensureAndroidNamespace(ParsedAxml axml) {
+        for (RawChunk c : axml.bodyChunks) {
+            if (c.type == CHUNK_START_NS && ANDROID_NS.equals(str(axml.strings, c.nameIdx))) {
+                return c.nameIdx;
+            }
+        }
+        int prefixIdx = internStringWithRes(axml, "android", null);
+        int nsIdx = internStringWithRes(axml, ANDROID_NS, null);
+        RawChunk startNs = new RawChunk();
+        startNs.type = CHUNK_START_NS;
+        startNs.lineNumber = 1;
+        startNs.commentIdx = -1;
+        startNs.nsIdx = prefixIdx;
+        startNs.nameIdx = nsIdx;
+
+        RawChunk endNs = new RawChunk();
+        endNs.type = CHUNK_END_NS;
+        endNs.lineNumber = 1;
+        endNs.commentIdx = -1;
+        endNs.nsIdx = prefixIdx;
+        endNs.nameIdx = nsIdx;
+
+        axml.bodyChunks.add(0, startNs);
+        axml.bodyChunks.add(endNs);
+        return nsIdx;
     }
 
     // --- Internal Binary AXML Parser & Serializer ---
@@ -550,7 +731,7 @@ public final class BinaryXmlEditorEngine {
                 );
             }
             if (chunkType == CHUNK_STRING_POOL && !parsedPool) {
-                axml.strings = decodeStringPool(raw, offset);
+                parseStringPoolChunk(raw, offset, chunkSize, axml);
                 parsedPool = true;
             } else if (chunkType == CHUNK_RESOURCE_IDS) {
                 int count = (chunkSize - 8) / 4;
@@ -610,8 +791,8 @@ public final class BinaryXmlEditorEngine {
         return axml;
     }
 
-    private static byte[] serialize(ParsedAxml axml) {
-        byte[] stringPoolChunk = encodeUtf16StringPool(axml.strings);
+    private static byte[] serialize(final ParsedAxml axml) {
+        byte[] stringPoolChunk = encodeUtf16StringPool(axml.strings, axml.styleCount, axml.rawStylesSection);
         ByteArrayOutputStream body = new ByteArrayOutputStream();
 
         if (!axml.resIds.isEmpty()) {
@@ -638,6 +819,7 @@ public final class BinaryXmlEditorEngine {
                 bb.putInt(c.nameIdx);
                 body.write(bb.array(), 0, 24);
             } else if (c.type == CHUNK_START_TAG) {
+                sortAttrsAndTrackSpecialIndices(axml, c);
                 int attrSize = 20;
                 int chunkSize = 36 + c.attrs.size() * attrSize;
                 ByteBuffer bb = ByteBuffer.allocate(chunkSize).order(ByteOrder.LITTLE_ENDIAN);
@@ -680,34 +862,52 @@ public final class BinaryXmlEditorEngine {
         return out.array();
     }
 
+    private static void sortAttrsAndTrackSpecialIndices(final ParsedAxml axml, RawChunk c) {
+        if (c.attrs.size() <= 1) return;
+        RawAttr idAttr = (c.idIdx > 0 && c.idIdx <= c.attrs.size()) ? c.attrs.get(c.idIdx - 1) : null;
+        RawAttr classAttr = (c.classIdx > 0 && c.classIdx <= c.attrs.size()) ? c.attrs.get(c.classIdx - 1) : null;
+        RawAttr styleAttr = (c.styleIdx > 0 && c.styleIdx <= c.attrs.size()) ? c.attrs.get(c.styleIdx - 1) : null;
+
+        Collections.sort(c.attrs, new Comparator<RawAttr>() {
+            @Override
+            public int compare(RawAttr a, RawAttr b) {
+                long ra = attrResId(axml, a) & 0xFFFFFFFFL;
+                long rb = attrResId(axml, b) & 0xFFFFFFFFL;
+                long ka = ra == 0L ? Long.MAX_VALUE : ra;
+                long kb = rb == 0L ? Long.MAX_VALUE : rb;
+                return Long.compare(ka, kb);
+            }
+        });
+
+        c.idIdx = idAttr != null ? (c.attrs.indexOf(idAttr) + 1) : 0;
+        c.classIdx = classAttr != null ? (c.attrs.indexOf(classAttr) + 1) : 0;
+        c.styleIdx = styleAttr != null ? (c.attrs.indexOf(styleAttr) + 1) : 0;
+    }
+
     private static int internStringWithRes(ParsedAxml axml, String value, Integer resId) {
-        if (resId != null) {
-            // Check if an existing resId entry matches
+        if (resId != null && resId != 0) {
+            // Reuse existing entry with the exact Android framework resource ID (even if name string is empty)
             for (int i = 0; i < axml.resIds.size() && i < axml.strings.size(); i++) {
                 Integer existingId = axml.resIds.get(i);
                 if (existingId != null && existingId.intValue() == resId.intValue()) {
-                    if (!value.equals(axml.strings.get(i))) {
-                        // Look for matching string or overwrite slot if needed; safer to append only if resIds doesn't overlap
-                        break;
-                    }
                     return i;
                 }
             }
-            for (int i = 0; i < axml.strings.size(); i++) {
-                if (value.equals(axml.strings.get(i)) && i < axml.resIds.size() && axml.resIds.get(i) == resId.intValue()) {
-                    return i;
-                }
-            }
-            // Append into resIds range if resIds covers all strings so far, or expand resIds cleanly
+            // Pad missing resId slots strictly with 0 (never guess IDs for unrelated strings)
             while (axml.resIds.size() < axml.strings.size()) {
-                String existingStr = axml.strings.get(axml.resIds.size());
-                Integer known = ANDROID_ATTR_RES_IDS.get(existingStr);
-                axml.resIds.add(known != null ? known : 0);
+                axml.resIds.add(0);
             }
             int newIdx = axml.strings.size();
             axml.strings.add(value);
             axml.resIds.add(resId);
             return newIdx;
+        }
+        // When interning a non-resource value string, prefer slots not bound to an attribute resId
+        for (int i = 0; i < axml.strings.size(); i++) {
+            int slotRes = (i < axml.resIds.size() && axml.resIds.get(i) != null) ? axml.resIds.get(i) : 0;
+            if (slotRes == 0 && value.equals(axml.strings.get(i))) {
+                return i;
+            }
         }
         int existing = axml.strings.indexOf(value);
         if (existing >= 0) return existing;
@@ -720,7 +920,7 @@ public final class BinaryXmlEditorEngine {
         for (RawChunk c : axml.bodyChunks) {
             if (c.type == CHUNK_START_TAG && "manifest".equals(str(axml.strings, c.nameIdx))) {
                 for (RawAttr a : c.attrs) {
-                    if ("package".equals(str(axml.strings, a.nameIdx))) {
+                    if ("package".equals(resolveAttrKey(axml, a))) {
                         return attrAsString(axml.strings, a);
                     }
                 }
@@ -731,7 +931,7 @@ public final class BinaryXmlEditorEngine {
 
     private static void setStringAttr(ParsedAxml axml, RawChunk tag, int nsIdx, String attrName, String value, Integer resId) {
         int strIdx = internStringWithRes(axml, value, null);
-        RawAttr existing = findAttr(axml.strings, tag, attrName);
+        RawAttr existing = findAttr(axml, tag, attrName, resId);
         if (existing != null) {
             existing.rawValueIdx = strIdx;
             existing.valueType = TYPE_STRING;
@@ -749,7 +949,7 @@ public final class BinaryXmlEditorEngine {
     }
 
     private static void setIntAttr(ParsedAxml axml, RawChunk tag, int nsIdx, String attrName, int intVal, Integer resId) {
-        RawAttr existing = findAttr(axml.strings, tag, attrName);
+        RawAttr existing = findAttr(axml, tag, attrName, resId);
         if (existing != null) {
             existing.rawValueIdx = -1;
             existing.valueType = TYPE_INT_DEC;
@@ -767,7 +967,7 @@ public final class BinaryXmlEditorEngine {
     }
 
     private static void setBoolAttr(ParsedAxml axml, RawChunk tag, int nsIdx, String attrName, boolean boolVal, Integer resId) {
-        RawAttr existing = findAttr(axml.strings, tag, attrName);
+        RawAttr existing = findAttr(axml, tag, attrName, resId);
         if (existing != null) {
             existing.rawValueIdx = -1;
             existing.valueType = TYPE_INT_BOOLEAN;
@@ -792,11 +992,12 @@ public final class BinaryXmlEditorEngine {
         } catch (Exception ignored) {
             return;
         }
-        RawAttr existing = findAttr(axml.strings, tag, attrName);
+        RawAttr existing = findAttr(axml, tag, attrName, resId);
         if (existing != null) {
             existing.rawValueIdx = -1;
             existing.valueType = TYPE_REFERENCE;
             existing.valueData = refInt;
+            if (nsIdx >= 0 && existing.nsIdx < 0) existing.nsIdx = nsIdx;
             return;
         }
         RawAttr added = new RawAttr();
@@ -808,9 +1009,12 @@ public final class BinaryXmlEditorEngine {
         tag.attrs.add(added);
     }
 
-    private static void removeAttr(ParsedAxml axml, RawChunk tag, String attrName) {
+    private static void removeAttr(ParsedAxml axml, RawChunk tag, String attrName, Integer resId) {
         for (int i = tag.attrs.size() - 1; i >= 0; i--) {
-            if (attrName.equals(str(axml.strings, tag.attrs.get(i).nameIdx))) {
+            RawAttr a = tag.attrs.get(i);
+            boolean matchName = attrName.equals(resolveAttrKey(axml, a));
+            boolean matchRes = resId != null && attrResId(axml, a) == resId.intValue();
+            if (matchName || matchRes) {
                 int removedOneBased = i + 1;
                 if (tag.idIdx == removedOneBased) tag.idIdx = 0;
                 else if (tag.idIdx > removedOneBased) tag.idIdx--;
@@ -823,13 +1027,31 @@ public final class BinaryXmlEditorEngine {
         }
     }
 
-    private static RawAttr findAttr(List<String> strings, RawChunk tag, String attrName) {
+    private static RawAttr findAttr(ParsedAxml axml, RawChunk tag, String attrName, Integer resId) {
         for (RawAttr a : tag.attrs) {
-            if (attrName.equals(str(strings, a.nameIdx))) {
+            if (resId != null && attrResId(axml, a) == resId.intValue()) {
+                return a;
+            }
+            if (attrName.equals(resolveAttrKey(axml, a))) {
                 return a;
             }
         }
         return null;
+    }
+
+    private static int attrResId(ParsedAxml axml, RawAttr a) {
+        if (a.nameIdx >= 0 && a.nameIdx < axml.resIds.size()) {
+            Integer id = axml.resIds.get(a.nameIdx);
+            return id != null ? id : 0;
+        }
+        return 0;
+    }
+
+    private static String resolveAttrKey(ParsedAxml axml, RawAttr a) {
+        int rId = attrResId(axml, a);
+        String byRes = rId != 0 ? RES_ID_TO_ATTR_NAME.get(rId) : null;
+        if (byRes != null) return byRes;
+        return str(axml.strings, a.nameIdx);
     }
 
     private static RawChunk createStartTag(ParsedAxml axml, String tagName, int line) {
@@ -907,7 +1129,7 @@ public final class BinaryXmlEditorEngine {
         List<RawChunk> kept = new ArrayList<RawChunk>(axml.bodyChunks.size());
         for (RawChunk c : axml.bodyChunks) {
             if (!skipping && c.type == CHUNK_START_TAG && tagName.equals(str(axml.strings, c.nameIdx))) {
-                RawAttr matchAttr = findAttr(axml.strings, c, attrName);
+                RawAttr matchAttr = findAttr(axml, c, attrName, ANDROID_ATTR_RES_IDS.get(attrName));
                 if (matchAttr != null && attrAsString(axml.strings, matchAttr).contains(matchContains)) {
                     skipping = true;
                     depth = 1;
@@ -942,7 +1164,7 @@ public final class BinaryXmlEditorEngine {
             return str(strings, a.valueData);
         }
         if (a.valueType == TYPE_REFERENCE) {
-            return "@0x" + Integer.toHexString(a.valueData);
+            return String.format(Locale.US, "@0x%08x", a.valueData);
         }
         if (a.valueType == TYPE_INT_BOOLEAN) {
             return a.valueData != 0 ? "true" : "false";
@@ -950,11 +1172,14 @@ public final class BinaryXmlEditorEngine {
         if (a.valueType == TYPE_INT_DEC) {
             return Integer.toString(a.valueData);
         }
+        if (a.valueType == TYPE_INT_HEX) {
+            return "0x" + Integer.toHexString(a.valueData);
+        }
         return "";
     }
 
     private static long attrAsLong(List<String> strings, RawAttr a, long fallback) {
-        if (a.valueType == TYPE_INT_DEC || a.valueType == 0x11) {
+        if (a.valueType == TYPE_INT_DEC || a.valueType == TYPE_INT_HEX) {
             return a.valueData & 0xFFFFFFFFL;
         }
         String s = attrAsString(strings, a);
@@ -972,12 +1197,15 @@ public final class BinaryXmlEditorEngine {
         return fallback;
     }
 
-    private static List<String> decodeStringPool(byte[] bytes, int chunkOffset) {
+    private static void parseStringPoolChunk(byte[] bytes, int chunkOffset, int chunkSize, ParsedAxml axml) {
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         int stringCount = Math.min(Math.max(0, buf.getInt(chunkOffset + 8)), 65536);
+        int styleCount = Math.max(0, buf.getInt(chunkOffset + 12));
         int flags = buf.getInt(chunkOffset + 16);
         boolean isUtf8 = (flags & 0x100) != 0;
-        int stringsStart = chunkOffset + buf.getInt(chunkOffset + 20);
+        int stringsStartRel = buf.getInt(chunkOffset + 20);
+        int stylesStartRel = buf.getInt(chunkOffset + 24);
+        int stringsStart = chunkOffset + stringsStartRel;
         int offsetsStart = chunkOffset + 28;
         List<String> out = new ArrayList<String>(stringCount);
         for (int i = 0; i < stringCount; i++) {
@@ -1036,10 +1264,22 @@ public final class BinaryXmlEditorEngine {
                 }
             }
         }
-        return out;
+        axml.strings = out;
+        axml.styleCount = styleCount;
+        if (styleCount > 0 && stylesStartRel > 0 && stylesStartRel <= chunkSize) {
+            int styleOffsetsStart = offsetsStart + stringCount * 4;
+            int styleOffsetsLen = styleCount * 4;
+            int styleDataLen = chunkSize - stylesStartRel;
+            if (styleOffsetsStart + styleOffsetsLen <= chunkOffset + chunkSize && styleDataLen >= 0) {
+                ByteArrayOutputStream ss = new ByteArrayOutputStream(styleOffsetsLen + styleDataLen);
+                ss.write(bytes, styleOffsetsStart, styleOffsetsLen);
+                ss.write(bytes, chunkOffset + stylesStartRel, styleDataLen);
+                axml.rawStylesSection = ss.toByteArray();
+            }
+        }
     }
 
-    private static byte[] encodeUtf16StringPool(List<String> strings) {
+    private static byte[] encodeUtf16StringPool(List<String> strings, int styleCount, byte[] rawStylesSection) {
         ByteArrayOutputStream strData = new ByteArrayOutputStream();
         int[] offsets = new int[strings.size()];
         for (int i = 0; i < strings.size(); i++) {
@@ -1066,23 +1306,38 @@ public final class BinaryXmlEditorEngine {
             strData.write(0);
         }
         byte[] dataBytes = strData.toByteArray();
+        int effectiveStyleCount = (styleCount > 0 && rawStylesSection != null && rawStylesSection.length >= styleCount * 4) ? styleCount : 0;
         int headerSize = 28;
-        int stringsStart = headerSize + strings.size() * 4;
-        int chunkSize = stringsStart + dataBytes.length;
+        int stringsStart = headerSize + strings.size() * 4 + effectiveStyleCount * 4;
+        int stylesLen = effectiveStyleCount > 0 ? (rawStylesSection.length - effectiveStyleCount * 4) : 0;
+        int stylesStart = effectiveStyleCount > 0 ? (stringsStart + dataBytes.length) : 0;
+        int chunkSize = stringsStart + dataBytes.length + stylesLen;
+        while ((chunkSize % 4) != 0) chunkSize++;
 
         ByteBuffer bb = ByteBuffer.allocate(chunkSize).order(ByteOrder.LITTLE_ENDIAN);
         bb.putShort((short) CHUNK_STRING_POOL);
         bb.putShort((short) headerSize);
         bb.putInt(chunkSize);
         bb.putInt(strings.size());
-        bb.putInt(0); // styleCount
+        bb.putInt(effectiveStyleCount);
         bb.putInt(0); // flags (UTF-16LE)
         bb.putInt(stringsStart);
-        bb.putInt(0); // stylesStart
+        bb.putInt(stylesStart);
         for (int off : offsets) {
             bb.putInt(off);
         }
-        bb.put(dataBytes);
+        if (effectiveStyleCount > 0) {
+            bb.put(rawStylesSection, 0, effectiveStyleCount * 4);
+            bb.position(stringsStart);
+            bb.put(dataBytes);
+            if (stylesLen > 0) {
+                bb.position(stylesStart);
+                bb.put(rawStylesSection, effectiveStyleCount * 4, stylesLen);
+            }
+        } else {
+            bb.position(stringsStart);
+            bb.put(dataBytes);
+        }
         return bb.array();
     }
 }

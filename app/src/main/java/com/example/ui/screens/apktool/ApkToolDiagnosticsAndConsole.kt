@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -42,6 +44,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -352,6 +355,14 @@ fun ApkToolExecutionConsoleCard(
     val p = StudioTheme.palette
     val clipboard = LocalClipboardManager.current
     val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    val scrollState = rememberScrollState()
+    val visibleLogs = logs.takeLast(80)
+
+    LaunchedEffect(visibleLogs.size) {
+        if (visibleLogs.isNotEmpty()) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
 
     GlassCard(
         glowAccent = p.primary,
@@ -401,19 +412,21 @@ fun ApkToolExecutionConsoleCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 110.dp, max = 300.dp)
                 .background(p.background.copy(alpha = 0.78f), RoundedCornerShape(12.dp))
                 .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                .verticalScroll(scrollState)
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (logs.isEmpty()) {
+            if (visibleLogs.isEmpty()) {
                 Text(
                     text = tr("Ready — run AntiSplit Merge, Compressor, or Inspect to stream real-time engine logs."),
                     style = MaterialTheme.typography.bodySmall,
                     color = p.textSecondary
                 )
             } else {
-                logs.takeLast(14).forEach { line ->
+                visibleLogs.forEach { line ->
                     val lvlColor = when (line.level) {
                         "ERR" -> p.error
                         "WARN" -> p.warning

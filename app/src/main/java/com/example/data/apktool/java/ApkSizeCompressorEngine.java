@@ -114,6 +114,12 @@ public final class ApkSizeCompressorEngine {
         try {
             try (ZipFile zip = new ZipFile(inputApk);
                  ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(compressedTmp), STREAM_BUFFER_SIZE))) {
+                boolean requireStoredSo = false;
+                ZipEntry manEntry = zip.getEntry("AndroidManifest.xml");
+                if (manEntry != null) {
+                    byte[] manHead = readHeaderBytes(zip, manEntry, (int) Math.min(Math.max(manEntry.getSize(), 4096), 512 * 1024));
+                    requireStoredSo = Boolean.FALSE.equals(BinaryXmlSplitCleaner.readExtractNativeLibs(manHead));
+                }
                 zos.setLevel(Deflater.BEST_COMPRESSION);
                 int totalEntries = Math.max(1, zip.size());
                 int processed = 0;
@@ -141,7 +147,7 @@ public final class ApkSizeCompressorEngine {
                         inputDexCount++;
                     }
 
-                    boolean keepStored = mustRemainStored(name, ze.getMethod());
+                    boolean keepStored = mustRemainStored(name, ze.getMethod(), requireStoredSo);
                     streamZipEntry(zip, ze, keepStored, zos, copyBuf);
                     kept++;
 
@@ -366,10 +372,13 @@ public final class ApkSizeCompressorEngine {
                 || lower.endsWith(".version");
     }
 
-    private static boolean mustRemainStored(String name, int origMethod) {
+    private static boolean mustRemainStored(String name, int origMethod, boolean requireStoredSo) {
         String lower = name.toLowerCase(Locale.US);
-        if ("resources.arsc".equals(lower) || lower.endsWith(".so")) {
+        if ("resources.arsc".equals(lower)) {
             return true;
+        }
+        if (lower.endsWith(".so")) {
+            return requireStoredSo;
         }
         if (origMethod == ZipEntry.STORED) {
             return lower.endsWith(".mp3")

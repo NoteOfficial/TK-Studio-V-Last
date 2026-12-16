@@ -530,7 +530,7 @@ fun ApkQuickEditPanel(
                         this.installLocation = installLocation
                         this.debuggable = debuggable
                         this.androidTvAdapted = adaptTv
-                        this.permissionsToSet = permissions.toList()
+                        this.permissionsToSet = if (permissions.toList() != data.permissions) permissions.toList() else null
                         this.originalPackageName = data.packageName
                         this.rewriteAuthoritiesForClone = pkg != data.packageName
                     }

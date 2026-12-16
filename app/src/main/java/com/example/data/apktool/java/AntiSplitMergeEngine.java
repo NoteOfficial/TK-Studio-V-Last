@@ -159,6 +159,8 @@ public final class AntiSplitMergeEngine {
             );
         }
 
+        log(callback, "MERGE", "Searching apk files...");
+        log(callback, "MERGE", bundleFile.getAbsolutePath());
         log(callback, "INFO", "Unpacking split container: " + bundleFile.getName() + " (" + bundleFile.length() + " B)");
         progress(callback, "Unpacking Split Bundle", 0.08f);
 
@@ -226,6 +228,7 @@ public final class AntiSplitMergeEngine {
                     String lower = safeName.toLowerCase(Locale.US);
                     if (lower.endsWith(".apk")) {
                         apkFiles.add(target);
+                        log(callback, "MERGE", "Extracted " + target.getName());
                     } else if (lower.equals("manifest.json") || lower.equals("info.json")) {
                         String jsonText = readUtf8File(target);
                         try {
@@ -400,7 +403,8 @@ public final class AntiSplitMergeEngine {
             }
         }
 
-        log(callback, "MERGE", "Base APK: " + baseApk.getName() + " (" + validSplits.size() + " split module(s) queued)");
+        log(callback, "MERGE", "Found modules: " + (1 + validSplits.size()));
+        log(callback, "INFO", "Base APK: " + baseApk.getName() + " (" + validSplits.size() + " split module(s) queued)");
         progress(callback, "Reading Base APK", 0.35f);
 
         Set<String> writtenNames = new HashSet<String>();
@@ -418,6 +422,7 @@ public final class AntiSplitMergeEngine {
 
         try {
             byte[] rawBaseManifest;
+            byte[] baseArsc = null;
             try (ZipFile baseZip = new ZipFile(baseApk)) {
                 ZipEntry manifestEntry = baseZip.getEntry("AndroidManifest.xml");
                 if (manifestEntry == null) {
@@ -430,6 +435,10 @@ public final class AntiSplitMergeEngine {
                     );
                 }
                 rawBaseManifest = readEntryBytes(baseZip, manifestEntry);
+                ZipEntry arscEntry = baseZip.getEntry("resources.arsc");
+                if (arscEntry != null) {
+                    baseArsc = readEntryBytes(baseZip, arscEntry);
+                }
             } catch (ZipException ze) {
                 throw new ApkToolDiagnosticException(
                         "Base APK Read",
@@ -442,20 +451,52 @@ public final class AntiSplitMergeEngine {
             }
 
             // 1. Clean binary AndroidManifest.xml
-            progress(callback, "Cleaning Binary Manifest", 0.44f);
+            progress(callback, "Sanitizing manifest...", 0.44f);
+            log(callback, "MERGE", "Sanitizing manifest...");
             BinaryXmlSplitCleaner.CleanResult cleanRes = BinaryXmlSplitCleaner.cleanManifest(rawBaseManifest);
             cleanedAttrCount = cleanRes.getRemovedAttributes() + cleanRes.getStrippedMetaTags();
             for (String note : cleanRes.getNotes()) {
-                log(callback, "MERGE", "Manifest cleaner: " + note);
+                log(callback, "MERGE", note);
+                if (cleanRes.getSplitsXmlResId() != 0 &&
+                        note.contains("com.android.vending.splits\"") &&
+                        baseArsc != null) {
+                    String resolvedXml = ArscTableMerger.resolveResourcePath(baseArsc, cleanRes.getSplitsXmlResId());
+                    if (resolvedXml != null && !resolvedXml.isEmpty()) {
+                        log(callback, "MERGE", (cleanRes.getSplitsXmlResId() & 0xFFFFFFFFL) + " " + resolvedXml);
+                    }
+                }
             }
             if (cleanedAttrCount == 0) {
                 log(callback, "INFO", "Manifest cleaner: no blocking split attributes found in AndroidManifest.xml");
             }
             byte[] cleanedManifest = cleanRes.getCleanedBytes();
+            boolean requireStoredSo = Boolean.FALSE.equals(BinaryXmlSplitCleaner.readExtractNativeLibs(cleanedManifest));
+
+            // Collect split resources.arsc tables before writing merged resources.arsc
+            List<byte[]> splitArscList = new ArrayList<byte[]>();
+            for (File splitFile : validSplits) {
+                try (ZipFile splitZip = new ZipFile(splitFile)) {
+                    ZipEntry splitArscEntry = splitZip.getEntry("resources.arsc");
+                    if (splitArscEntry != null) {
+                        splitArscList.add(readEntryBytes(splitZip, splitArscEntry));
+                    }
+                } catch (ZipException ignored) {
+                }
+            }
+            byte[] mergedArsc = baseArsc;
+            if (baseArsc != null && !splitArscList.isEmpty()) {
+                List<String> arscNotes = new ArrayList<String>();
+                ArscTableMerger.MergeResult arscMerge = ArscTableMerger.merge(baseArsc, splitArscList, arscNotes);
+                mergedArsc = arscMerge.mergedArsc;
+                for (String an : arscNotes) {
+                    log(callback, "MERGE", an);
+                }
+            }
 
             // 2. Stream base APK + all split APKs directly into rawMergedTemp without holding payloads in RAM
+            log(callback, "MERGE", "Saving...");
             try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(rawMergedTemp), STREAM_BUFFER_SIZE))) {
-                zos.setLevel(Deflater.DEFAULT_COMPRESSION);
+                zos.setLevel(Deflater.BEST_COMPRESSION);
 
                 ZipEntry manifestOut = new ZipEntry("AndroidManifest.xml");
                 manifestOut.setMethod(ZipEntry.DEFLATED);
@@ -464,13 +505,30 @@ public final class AntiSplitMergeEngine {
                 zos.closeEntry();
                 writtenNames.add("AndroidManifest.xml");
 
+                if (mergedArsc != null) {
+                    CRC32 arscCrc = new CRC32();
+                    arscCrc.update(mergedArsc);
+                    ZipEntry arscOut = new ZipEntry("resources.arsc");
+                    arscOut.setMethod(ZipEntry.STORED);
+                    arscOut.setSize(mergedArsc.length);
+                    arscOut.setCompressedSize(mergedArsc.length);
+                    arscOut.setCrc(arscCrc.getValue());
+                    zos.putNextEntry(arscOut);
+                    zos.write(mergedArsc);
+                    zos.closeEntry();
+                    writtenNames.add("resources.arsc");
+                }
+
                 try (ZipFile baseZip = new ZipFile(baseApk)) {
                     Enumeration<? extends ZipEntry> en = baseZip.entries();
                     while (en.hasMoreElements()) {
                         ZipEntry ze = en.nextElement();
                         if (ze.isDirectory()) continue;
                         String name = ze.getName();
-                        if (isUnsafePath(name) || isSignatureMetaInf(name) || "AndroidManifest.xml".equals(name)) continue;
+                        if (isUnsafePath(name) || isSignatureMetaInf(name) ||
+                                "AndroidManifest.xml".equals(name) || "resources.arsc".equals(name)) {
+                            continue;
+                        }
 
                         Matcher dm = DEX_PATTERN.matcher(name);
                         if (dm.matches()) {
@@ -484,7 +542,7 @@ public final class AntiSplitMergeEngine {
                         if (writtenNames.contains(name)) continue;
 
                         collectAbiIfPresent(name, abis);
-                        boolean store = shouldStoreUncompressed(name, ze.getMethod());
+                        boolean store = shouldStoreUncompressed(name, ze.getMethod(), requireStoredSo);
                         streamZipEntry(baseZip, ze, name, store, zos, copyBuf);
                         writtenNames.add(name);
                     }
@@ -564,7 +622,7 @@ public final class AntiSplitMergeEngine {
 
                             collectAbiIfPresent(name, abis);
                             if (!writtenNames.contains(name)) {
-                                boolean store = shouldStoreUncompressed(name, ze.getMethod());
+                                boolean store = shouldStoreUncompressed(name, ze.getMethod(), requireStoredSo);
                                 streamZipEntry(splitZip, ze, name, store, zos, copyBuf);
                                 writtenNames.add(name);
                             }
@@ -583,7 +641,7 @@ public final class AntiSplitMergeEngine {
                 }
             }
 
-            // 4. Align STORED entries (resources.arsc = 4B, .so = 4KB)
+            // 4. Align STORED entries (resources.arsc = 4B, any STORED .so = 4KB)
             progress(callback, "Aligning Merged APK (4B / 4KB)", 0.82f);
             boolean alignedOk = false;
             if (alignBridge != null) {
@@ -596,7 +654,8 @@ public final class AntiSplitMergeEngine {
 
             // 5. Sign or leave clean unsigned
             if (signOutput) {
-                progress(callback, "Signing Merged APK (v1 + v2)", 0.92f);
+                progress(callback, "Signing APK...", 0.92f);
+                log(callback, "MERGE", "Signing APK...");
                 if (signerBridge == null) {
                     throw new ApkToolDiagnosticException(
                             "APK Signing",
@@ -620,7 +679,8 @@ public final class AntiSplitMergeEngine {
             String resolvedPkg = (packageHint != null && !packageHint.isEmpty()) ? packageHint : "Merged Android App";
             String resolvedLabel = (appLabelHint != null && !appLabelHint.isEmpty()) ? appLabelHint : resolvedPkg;
 
-            progress(callback, "Merge Complete", 1.0f);
+            progress(callback, "File saved successfully", 1.0f);
+            log(callback, "MERGE", "File saved successfully");
             log(callback, "INFO", "AntiSplit merge complete -> " + outputApkFile.getAbsolutePath() + " (" + outputApkFile.length() + " B)");
 
             return new MergeResult(
@@ -707,10 +767,10 @@ public final class AntiSplitMergeEngine {
         );
     }
 
-    private static boolean shouldStoreUncompressed(String name, int origMethod) {
+    private static boolean shouldStoreUncompressed(String name, int origMethod, boolean requireStoredSo) {
         String lower = name.toLowerCase(Locale.US);
         if ("resources.arsc".equals(lower)) return true;
-        if (lower.endsWith(".so")) return true;
+        if (lower.endsWith(".so")) return requireStoredSo;
         if (origMethod == ZipEntry.STORED) {
             for (String ext : STORED_EXTENSIONS) {
                 if (lower.endsWith(ext)) return true;

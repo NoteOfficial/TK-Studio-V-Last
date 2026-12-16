@@ -254,7 +254,7 @@ class ApkToolAntiSplitAndCompressorTest {
                 assertNotNull(zf.getEntry("assets/feature.json"))
                 assertNotNull(zf.getEntry("res/raw/abi_flag.txt"))
                 assertEquals(ZipEntry.STORED, zf.getEntry("resources.arsc").method)
-                assertEquals(ZipEntry.STORED, zf.getEntry("lib/arm64-v8a/libnative.so").method)
+                assertEquals(ZipEntry.DEFLATED, zf.getEntry("lib/arm64-v8a/libnative.so").method)
             }
 
             // 2. Test .xapk with manifest.json and Sign OFF
@@ -429,7 +429,7 @@ class ApkToolAntiSplitAndCompressorTest {
 
             ZipFile(compressedSigned).use { zf ->
                 assertEquals(ZipEntry.STORED, zf.getEntry("resources.arsc").method)
-                assertEquals(ZipEntry.STORED, zf.getEntry("lib/arm64-v8a/libfoo.so").method)
+                assertEquals(ZipEntry.DEFLATED, zf.getEntry("lib/arm64-v8a/libfoo.so").method)
                 assertEquals(ZipEntry.DEFLATED, zf.getEntry("assets/big_data.json").method)
                 assertNull(zf.getEntry("__MACOSX/._junk"))
                 assertNull(zf.getEntry(".DS_Store"))
@@ -724,7 +724,10 @@ class ApkToolAntiSplitAndCompressorTest {
                 apksBundle, workDir, mergedSigned, true,
                 buildAlignBridge(), buildSignerBridge(keysDir), null
             )
-            assertTrue(mergedSigned.exists() && mergedSigned.length() > 14L * 1024L * 1024L)
+            assertTrue(
+                "Merged APK should keep 10MB STORED media (>10MB) while compressing 4MB .so (<12MB), actual=${mergedSigned.length()}",
+                mergedSigned.exists() && mergedSigned.length() > 10L * 1024L * 1024L && mergedSigned.length() < 12L * 1024L * 1024L
+            )
             assertTrue(mergeRes.isSigned)
             assertTrue(mergeRes.isZipAligned)
             assertTrue("Merged multi-MB APK must carry APK Signature Scheme v2", ApkSignerEngine.hasV2SignatureBlock(mergedSigned))
@@ -766,7 +769,7 @@ class ApkToolAntiSplitAndCompressorTest {
             assertTrue("Compressed APK must carry APK Sig v2", ApkSignerEngine.hasV2SignatureBlock(compressedSigned))
             ZipFile(compressedSigned).use { zf ->
                 assertEquals(ZipEntry.STORED, zf.getEntry("resources.arsc").method)
-                assertEquals(ZipEntry.STORED, zf.getEntry("lib/arm64-v8a/libengine.so").method)
+                assertEquals(ZipEntry.DEFLATED, zf.getEntry("lib/arm64-v8a/libengine.so").method)
                 assertEquals(ZipEntry.STORED, zf.getEntry("res/raw/promo_video.mp4").method)
                 assertEquals(ZipEntry.DEFLATED, zf.getEntry("assets/bloated_config.json").method)
                 assertNull(zf.getEntry("__MACOSX/._extra"))
@@ -1039,5 +1042,443 @@ class ApkToolAntiSplitAndCompressorTest {
             tempDir.deleteRecursively()
         }
     }
+
+    private fun buildBinaryAxmlWithResIds(
+        strings: List<String>,
+        resIds: IntArray,
+        elements: List<Triple<String, List<IntArray>, Boolean>> // tagName, list of [nsIdx, nameIdx, rawStrIdx, valType, valData], isEnd
+    ): ByteArray {
+        val strData = ByteArrayOutputStream()
+        val offsets = IntArray(strings.size)
+        for (i in strings.indices) {
+            offsets[i] = strData.size()
+            val s = strings[i]
+            val utf16 = s.toByteArray(StandardCharsets.UTF_16LE)
+            strData.write(s.length and 0xFF)
+            strData.write((s.length ushr 8) and 0xFF)
+            strData.write(utf16)
+            strData.write(0)
+            strData.write(0)
+        }
+        while (strData.size() % 4 != 0) strData.write(0)
+        val rawStrBytes = strData.toByteArray()
+        val poolHeaderSize = 28
+        val stringsStart = poolHeaderSize + strings.size * 4
+        val poolTotalSize = stringsStart + rawStrBytes.size
+        val poolBuf = java.nio.ByteBuffer.allocate(poolTotalSize).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(0x0001)
+            putShort(poolHeaderSize.toShort())
+            putInt(poolTotalSize)
+            putInt(strings.size)
+            putInt(0)
+            putInt(0)
+            putInt(stringsStart)
+            putInt(0)
+            offsets.forEach { putInt(it) }
+            put(rawStrBytes)
+        }.array()
+
+        val resChunkSize = 8 + resIds.size * 4
+        val resBuf = java.nio.ByteBuffer.allocate(resChunkSize).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(0x0180)
+            putShort(8)
+            putInt(resChunkSize)
+            resIds.forEach { putInt(it) }
+        }.array()
+
+        val body = ByteArrayOutputStream()
+        val androidPrefixIdx = strings.indexOf("android").let { if (it >= 0) it else -1 }
+        val androidUriIdx = strings.indexOf("http://schemas.android.com/apk/res/android").let { if (it >= 0) it else -1 }
+        if (androidPrefixIdx >= 0 && androidUriIdx >= 0) {
+            val startNs = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0x0100); putShort(16); putInt(24)
+                putInt(1); putInt(-1)
+                putInt(androidPrefixIdx); putInt(androidUriIdx)
+            }.array()
+            body.write(startNs)
+        }
+        for ((tagName, attrs, isEnd) in elements) {
+            val tagIdx = strings.indexOf(tagName)
+            if (!isEnd) {
+                val chunkSize = 36 + attrs.size * 20
+                val bb = java.nio.ByteBuffer.allocate(chunkSize).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                bb.putShort(0x0102); bb.putShort(16); bb.putInt(chunkSize)
+                bb.putInt(1); bb.putInt(-1)
+                bb.putInt(-1); bb.putInt(tagIdx)
+                bb.putShort(20); bb.putShort(20); bb.putShort(attrs.size.toShort())
+                bb.putShort(0); bb.putShort(0); bb.putShort(0)
+                for (a in attrs) {
+                    bb.putInt(a[0]); bb.putInt(a[1]); bb.putInt(a[2])
+                    bb.putShort(8); bb.put(0); bb.put(a[3].toByte()); bb.putInt(a[4])
+                }
+                body.write(bb.array())
+            } else {
+                val bb = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                bb.putShort(0x0103); bb.putShort(16); bb.putInt(24)
+                bb.putInt(1); bb.putInt(-1)
+                bb.putInt(-1); bb.putInt(tagIdx)
+                body.write(bb.array())
+            }
+        }
+        if (androidPrefixIdx >= 0 && androidUriIdx >= 0) {
+            val nsEnd = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0x0101); putShort(16); putInt(24)
+                putInt(1); putInt(-1)
+                putInt(androidPrefixIdx); putInt(androidUriIdx)
+            }.array()
+            body.write(nsEnd)
+        }
+        val bodyBytes = body.toByteArray()
+        val totalSize = 8 + poolBuf.size + resBuf.size + bodyBytes.size
+        return java.nio.ByteBuffer.allocate(totalSize).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(0x0003); putShort(8); putInt(totalSize)
+            put(poolBuf)
+            put(resBuf)
+            put(bodyBytes)
+        }.array()
+    }
+
+    private fun buildDensitySplitArsc(packageName: String, densityDpi: Int, valueString: String): ByteArray {
+        val base = Aapt2ResourceEngine.buildMinimalResourcesArsc(packageName, valueString, valueString)
+        // Patch density (offset 20 + 20 = 40 inside ResTable_config, which starts at offset 20 of ResTable_type chunk -> header offset 84 - 64 + 16 = ? Wait: search ResTable_type 0x0201)
+        val bb = java.nio.ByteBuffer.wrap(base).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        var pos = 12
+        while (pos + 8 <= base.size) {
+            val type = bb.getShort(pos).toInt() and 0xFFFF
+            val chunkSize = bb.getInt(pos + 4)
+            if (type == 0x0200) {
+                var sub = pos + (bb.getShort(pos + 2).toInt() and 0xFFFF)
+                while (sub + 8 <= pos + chunkSize) {
+                    val st = bb.getShort(sub).toInt() and 0xFFFF
+                    val ss = bb.getInt(sub + 4)
+                    if (st == 0x0201 && sub + 38 <= pos + chunkSize) {
+                        // ResTable_config starts at sub + 20; density is at config offset 16 (short) => sub + 36
+                        bb.putShort(sub + 36, densityDpi.toShort())
+                    }
+                    if (ss <= 0) break
+                    sub += ss
+                }
+            }
+            if (chunkSize <= 0) break
+            pos += chunkSize
+        }
+        return base
+    }
+
+    @Test
+    fun binaryXmlSplitCleanerHandlesEmptyAttrNamesViaResIdsAndStreamsLiveNotes() {
+        // String pool intentionally puts "" at indices 0..5 for attribute names resolved solely via CHUNK_RESOURCE_IDS
+        val strings = listOf(
+            "", "", "", "", "", "", // 0..5 empty attr names matching resIds
+            "http://schemas.android.com/apk/res/android", // 6
+            "android", // 7
+            "manifest", // 8
+            "package", // 9
+            "com.tkofficial.residsplit", // 10
+            "abi", // 11
+            "base", // 12
+            "application", // 13
+            "meta-data", // 14
+            "com.android.vending.splits", // 15
+            "com.android.stamp.source", // 16
+            "https://play.google.com/store", // 17
+            "com.tkofficial.keep" // 18
+        )
+        val resIds = intArrayOf(
+            0x01010003, // 0: name
+            0x01010025, // 1: resource
+            0x010104ea, // 2: extractNativeLibs
+            0x0101055c, // 3: isSplitRequired
+            0x0101064e, // 4: requiredSplitTypes
+            0x0101064f  // 5: splitTypes
+        )
+        val ns = 6
+        val manifestBytes = buildBinaryAxmlWithResIds(
+            strings = strings,
+            resIds = resIds,
+            elements = listOf(
+                Triple("manifest", listOf(
+                    intArrayOf(-1, 9, 10, 0x03, 10),
+                    intArrayOf(ns, 3, -1, 0x12, -1),
+                    intArrayOf(ns, 4, 11, 0x03, 11),
+                    intArrayOf(ns, 5, 12, 0x03, 12)
+                ), false),
+                Triple("application", listOf(
+                    intArrayOf(ns, 2, -1, 0x12, 0), // extractNativeLibs="false"
+                    intArrayOf(ns, 3, -1, 0x12, -1) // isSplitRequired="true"
+                ), false),
+                Triple("meta-data", listOf(
+                    intArrayOf(ns, 0, 15, 0x03, 15),
+                    intArrayOf(ns, 1, -1, 0x01, 0x7f130001)
+                ), false),
+                Triple("meta-data", listOf(), true),
+                Triple("meta-data", listOf(
+                    intArrayOf(ns, 0, 16, 0x03, 16),
+                    intArrayOf(ns, 0, 17, 0x03, 17)
+                ), false),
+                Triple("meta-data", listOf(), true),
+                Triple("meta-data", listOf(
+                    intArrayOf(ns, 0, 18, 0x03, 18)
+                ), false),
+                Triple("meta-data", listOf(), true),
+                Triple("application", listOf(), true),
+                Triple("manifest", listOf(), true)
+            )
+        )
+
+        assertEquals(java.lang.Boolean.FALSE, BinaryXmlSplitCleaner.readExtractNativeLibs(manifestBytes))
+        val cleanResult = BinaryXmlSplitCleaner.cleanManifest(manifestBytes)
+        assertTrue("extractNativeLibs must be detected & stripped", cleanResult.isRemovedExtractNativeLibs())
+        assertEquals(0x7f130001, cleanResult.splitsXmlResId)
+        assertTrue("All 5 split attributes must be stripped", cleanResult.removedAttributes >= 5)
+        assertEquals(2, cleanResult.strippedMetaTags)
+        assertNull("extractNativeLibs must no longer exist on cleaned <application>", BinaryXmlSplitCleaner.readExtractNativeLibs(cleanResult.cleanedBytes))
+        assertTrue(cleanResult.notes.any { it.contains("Attributes on <application> removed") && it.contains("extractNativeLibs") })
+        assertTrue(cleanResult.notes.any { it.contains("Removed-element : <meta-data> name=\"com.android.vending.splits\"") })
+
+        val decoded = Aapt2ResourceEngine.decodeBinaryManifest(cleanResult.cleanedBytes)
+        assertNotNull(decoded)
+        assertEquals("com.tkofficial.residsplit", decoded!!.packageName)
+        assertFalse(decoded.reconstructedXml.contains("isSplitRequired"))
+        assertFalse(decoded.reconstructedXml.contains("extractNativeLibs"))
+        assertTrue(decoded.reconstructedXml.contains("com.tkofficial.keep"))
+    }
+
+    @Test
+    fun antiSplitMergeEngineMergesSplitArscConfigChunksAndEmitsLiveProgressLogs() {
+        val tempDir = createTempDirectory("tk_arsc_merge_test").toFile()
+        try {
+            val workDir = File(tempDir, "work").apply { mkdirs() }
+            val keysDir = File(tempDir, "keys").apply { mkdirs() }
+            val pkg = "com.tkofficial.arscmerge"
+            val baseManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(buildSplitManifestXml(pkg, includeSplitAttrs = true))
+            val splitManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(
+                """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                    package="$pkg"
+                    android:split="config.xhdpi">
+                </manifest>
+                """.trimIndent().trimStart()
+            )
+            val baseDex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/arscmerge/MainActivity;")
+            val baseArsc = Aapt2ResourceEngine.buildMinimalResourcesArsc(pkg, "ArscBaseApp", "res/mipmap-mdpi-v4/ic_launcher.png")
+            val xhdpiSplitArsc = buildDensitySplitArsc(pkg, 320, "res/mipmap-xhdpi-v4/ic_launcher.png")
+            val xxhdpiSplitArsc = buildDensitySplitArsc(pkg, 480, "res/mipmap-xxhdpi-v4/ic_launcher.png")
+
+            val baseApk = createApkFile(File(tempDir, "base.apk"), baseManifest, baseDex, baseArsc)
+            val xhdpiSplit = createApkFile(
+                File(tempDir, "split_config.xhdpi.apk"),
+                splitManifest,
+                null,
+                xhdpiSplitArsc,
+                mapOf("res/mipmap-xhdpi-v4/ic_launcher.png" to (byteArrayOf(1, 2, 3, 4) to true))
+            )
+            val xxhdpiSplit = createApkFile(
+                File(tempDir, "split_config.xxhdpi.apk"),
+                splitManifest,
+                null,
+                xxhdpiSplitArsc,
+                mapOf("res/mipmap-xxhdpi-v4/ic_launcher.png" to (byteArrayOf(5, 6, 7, 8) to true))
+            )
+
+            val bundle = File(tempDir, "arsc_bundle.apks")
+            ZipOutputStream(FileOutputStream(bundle)).use { zos ->
+                listOf(baseApk, xhdpiSplit, xxhdpiSplit).forEach { f ->
+                    zos.putNextEntry(ZipEntry(f.name))
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+
+            val capturedLogs = mutableListOf<Pair<String, String>>()
+            val callback = object : ApkToolDiagnosticException.ProgressCallback {
+                override fun onProgress(stageLabel: String, progressFraction: Float) {}
+                override fun onLog(level: String, message: String) {
+                    capturedLogs.add(level to message)
+                }
+            }
+
+            val outApk = File(tempDir, "merged_arsc.apk")
+            val result = AntiSplitMergeEngine.mergeBundleArchive(
+                bundle, workDir, outApk, true,
+                buildAlignBridge(), buildSignerBridge(keysDir), callback
+            )
+            assertEquals(2, result.mergedSplitCount)
+            assertTrue(result.isSigned)
+
+            ZipFile(outApk).use { zf ->
+                val mergedArscEntry = zf.getEntry("resources.arsc")
+                assertEquals(ZipEntry.STORED, mergedArscEntry.method)
+                val mergedArscBytes = zf.getInputStream(mergedArscEntry).readBytes()
+                assertTrue(
+                    "Merged resources.arsc (${mergedArscBytes.size} B) must include chunks from split APKs beyond base (${baseArsc.size} B)",
+                    mergedArscBytes.size > baseArsc.size
+                )
+            }
+
+            val mergeMsgs = capturedLogs.map { it.second }
+            assertTrue("Expected AntiSplit-Y 'Searching apk files...'", mergeMsgs.any { it.contains("Searching apk files") })
+            assertTrue("Expected 'Found modules:' log", mergeMsgs.any { it.contains("Found modules:") })
+            assertTrue("Expected 'Sanitizing manifest...' log", mergeMsgs.any { it.contains("Sanitizing manifest") })
+            assertTrue("Expected 'File saved successfully' log", mergeMsgs.any { it.contains("File saved successfully") })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun compressorPreservesStoredSoOnlyWhenExtractNativeLibsIsFalse() {
+        val tempDir = createTempDirectory("tk_comp_so_flag").toFile()
+        try {
+            val manifestXmlWithFalse = """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                    package="com.tkofficial.nativelibfalse"
+                    android:versionCode="1"
+                    android:versionName="1.0">
+                    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+                    <application android:label="NativeFalse" android:extractNativeLibs="false">
+                        <activity android:name=".MainActivity" android:exported="true" />
+                    </application>
+                </manifest>
+            """.trimIndent().trimStart()
+            val binManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(manifestXmlWithFalse)
+            val dex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/nativelibfalse/MainActivity;")
+            val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc("com.tkofficial.nativelibfalse", "NativeFalse")
+            val soBytes = ByteArray(16384) { (it and 0xFF).toByte() }.apply {
+                this[0] = 0x7F; this[1] = 'E'.code.toByte(); this[2] = 'L'.code.toByte(); this[3] = 'F'.code.toByte()
+            }
+            val apk = createApkFile(
+                File(tempDir, "in_false.apk"), binManifest, dex, arsc,
+                mapOf("lib/arm64-v8a/libkeepstored.so" to (soBytes to true))
+            )
+            val outApk = File(tempDir, "out_false.apk")
+            val res = ApkSizeCompressorEngine.compressApk(
+                apk, outApk, false, true, buildAlignBridge(), null, null
+            )
+            assertTrue(res.isIntegrityVerified)
+            assertTrue(res.isZipAligned)
+            ZipFile(outApk).use { zf ->
+                assertEquals(
+                    "When extractNativeLibs=\"false\", .so must stay STORED",
+                    ZipEntry.STORED,
+                    zf.getEntry("lib/arm64-v8a/libkeepstored.so").method
+                )
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cloneApkStripsSharedUserIdRewritesCustomPermissionsExpandsRelativeClassesAndMultiAuthorities() {
+        val tempDir = createTempDirectory("tk_clone_hardening").toFile()
+        try {
+            val keysDir = File(tempDir, "keys").apply { mkdirs() }
+            val origPkg = "com.tkofficial.orig"
+            val clonePkg = "com.tkofficial.cloned"
+            val strings = listOf(
+                "", "", "", "", "", "", // 0..5 empty attr names resolved by CHUNK_RESOURCE_IDS
+                "http://schemas.android.com/apk/res/android", // 6
+                "android", // 7
+                "manifest", // 8
+                "package", // 9
+                origPkg, // 10
+                "android.uid.system", // 11 (sharedUserId)
+                "permission", // 12 tag
+                "$origPkg.PERM_SYNC", // 13
+                "uses-permission", // 14 tag
+                "application", // 15 tag
+                "OrigApp", // 16
+                "activity", // 17 tag
+                ".MainActivity", // 18
+                "provider", // 19 tag
+                ".SyncProvider", // 20
+                "$origPkg.fileprovider;$origPkg.sync" // 21
+            )
+            val resIds = intArrayOf(
+                0x0101000b, // 0: sharedUserId
+                0x01010261, // 1: sharedUserLabel
+                0x01010003, // 2: name
+                0x01010006, // 3: permission
+                0x01010001, // 4: label
+                0x01010018  // 5: authorities
+            )
+            val ns = 6
+            val rawManifest = buildBinaryAxmlWithResIds(
+                strings = strings,
+                resIds = resIds,
+                elements = listOf(
+                    Triple("manifest", listOf(
+                        intArrayOf(-1, 9, 10, 0x03, 10),
+                        intArrayOf(ns, 0, 11, 0x03, 11),      // android:sharedUserId="android.uid.system"
+                        intArrayOf(ns, 1, -1, 0x01, 0x7f010001) // android:sharedUserLabel="@0x7f010001"
+                    ), false),
+                    Triple("permission", listOf(
+                        intArrayOf(ns, 2, 13, 0x03, 13)
+                    ), false),
+                    Triple("permission", listOf(), true),
+                    Triple("uses-permission", listOf(
+                        intArrayOf(ns, 2, 13, 0x03, 13)
+                    ), false),
+                    Triple("uses-permission", listOf(), true),
+                    Triple("application", listOf(
+                        intArrayOf(ns, 4, 16, 0x03, 16)
+                    ), false),
+                    Triple("activity", listOf(
+                        intArrayOf(ns, 2, 18, 0x03, 18), // .MainActivity
+                        intArrayOf(ns, 3, 13, 0x03, 13)  // android:permission="$origPkg.PERM_SYNC"
+                    ), false),
+                    Triple("activity", listOf(), true),
+                    Triple("provider", listOf(
+                        intArrayOf(ns, 2, 20, 0x03, 20), // .SyncProvider
+                        intArrayOf(ns, 5, 21, 0x03, 21)  // multi-authority
+                    ), false),
+                    Triple("provider", listOf(), true),
+                    Triple("application", listOf(), true),
+                    Triple("manifest", listOf(), true)
+                )
+            )
+            val dex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/orig/MainActivity;")
+            val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc(origPkg, "OrigApp")
+            val inputApk = createApkFile(File(tempDir, "orig.apk"), rawManifest, dex, arsc)
+            val clonedApk = File(tempDir, "cloned.apk")
+
+            val cloneSpec = com.example.data.apktool.java.BinaryXmlEditorEngine.QuickEditSpec().apply {
+                appName = "ClonedApp"
+                packageName = clonePkg
+                originalPackageName = origPkg
+                rewriteAuthoritiesForClone = true
+            }
+            com.example.data.apktool.java.ApkModOperationsEngine.applyQuickEditAndPackage(
+                inputApk, clonedApk, cloneSpec, null, true,
+                buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+
+            ZipFile(clonedApk).use { zf ->
+                val patchedManifest = zf.getInputStream(zf.getEntry("AndroidManifest.xml")).readBytes()
+                val decoded = Aapt2ResourceEngine.decodeBinaryManifest(patchedManifest)
+                assertNotNull(decoded)
+                val xml = decoded!!.reconstructedXml
+                assertEquals(clonePkg, decoded.packageName)
+                assertFalse("sharedUserId must be stripped on Clone APK", xml.contains("sharedUserId"))
+                assertFalse("sharedUserLabel must be stripped on Clone APK", xml.contains("sharedUserLabel"))
+                assertTrue("Custom permission must be rewritten for clone", xml.contains("$clonePkg.PERM_SYNC"))
+                assertFalse("Old custom permission must not linger", xml.contains("$origPkg.PERM_SYNC"))
+                assertTrue("Relative .MainActivity must expand to $origPkg.MainActivity", xml.contains("$origPkg.MainActivity"))
+                assertTrue("Relative .SyncProvider must expand to $origPkg.SyncProvider", xml.contains("$origPkg.SyncProvider"))
+                assertTrue(
+                    "Semicolon multi-authorities must rewrite all matching segments",
+                    xml.contains("$clonePkg.fileprovider;$clonePkg.sync")
+                )
+            }
+            assertTrue(ApkSignerEngine.hasV2SignatureBlock(clonedApk))
+            assertTrue(ZipAlignEngine.verifyAlignment(clonedApk).isFullyAligned)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }
+
 
