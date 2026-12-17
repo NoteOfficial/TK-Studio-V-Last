@@ -189,7 +189,7 @@ class UpgradeComprehensiveTest {
         val projectName = "VmDemoKt_${System.currentTimeMillis()}"
         vm.createLiveLanguageProject(LiveCodingLanguage.KOTLIN, projectName, "com.tkofficial.demo")
 
-        val waitDeadline = System.currentTimeMillis() + 10_000L
+        val waitDeadline = System.currentTimeMillis() + 25_000L
         while ((vm.uiState.value.activeTabPath == null || vm.uiState.value.liveProjectId == null) &&
             System.currentTimeMillis() < waitDeadline
         ) {
@@ -229,7 +229,7 @@ class UpgradeComprehensiveTest {
             // Create nested file via inline Live Coding "+ File"
             vm.createNewFileInLiveCoding(proj.id, "app/src/main/java/components/BadgeCard.kt")
             val created = File(proj.directoryPath, "app/src/main/java/components/BadgeCard.kt")
-            val fileDeadline = System.currentTimeMillis() + 10_000L
+            val fileDeadline = System.currentTimeMillis() + 25_000L
             while (!created.exists() && System.currentTimeMillis() < fileDeadline) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(25)

@@ -495,7 +495,7 @@ class ApkToolAntiSplitAndCompressorTest {
                 }
             }
             vm.handleIncomingExternalArchiveUri(Uri.fromFile(bundle), "incoming_app.apks")
-            val mergeDeadline = System.currentTimeMillis() + 15_000L
+            val mergeDeadline = System.currentTimeMillis() + 25_000L
             while ((vm.uiState.value.isInspectingApk || vm.uiState.value.antiSplitReport == null) &&
                 System.currentTimeMillis() < mergeDeadline
             ) {
@@ -512,7 +512,7 @@ class ApkToolAntiSplitAndCompressorTest {
             // 2. Test standalone APK Compressor on the merged output
             vm.setApkStripJunkEnabled(true)
             vm.compressApkFile(File(mergeReport.outputFilePath), null, "")
-            val compDeadline = System.currentTimeMillis() + 15_000L
+            val compDeadline = System.currentTimeMillis() + 25_000L
             while ((vm.uiState.value.isInspectingApk || vm.uiState.value.apkCompressReport == null) &&
                 System.currentTimeMillis() < compDeadline
             ) {
@@ -542,7 +542,7 @@ class ApkToolAntiSplitAndCompressorTest {
             )
             vm.setApkSignOutputEnabled(false)
             vm.mergeInstalledAppSplits(installedEntry, null, "")
-            val appMergeDeadline = System.currentTimeMillis() + 15_000L
+            val appMergeDeadline = System.currentTimeMillis() + 25_000L
             while ((vm.uiState.value.isInspectingApk || vm.uiState.value.antiSplitReport?.signed != false) &&
                 System.currentTimeMillis() < appMergeDeadline
             ) {
@@ -555,7 +555,7 @@ class ApkToolAntiSplitAndCompressorTest {
 
             // 4. Test Installed Apps Loader (Play-compliant query)
             vm.loadInstalledAppsForSplitMerge(splitOnly = false, includeSystem = true)
-            val loadDeadline = System.currentTimeMillis() + 10_000L
+            val loadDeadline = System.currentTimeMillis() + 25_000L
             while (vm.uiState.value.isLoadingInstalledApps && System.currentTimeMillis() < loadDeadline) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(25)

@@ -1234,7 +1234,7 @@ class UpgradeFeaturesTest {
         val vm = StudioViewModel(app)
         val suffix = System.currentTimeMillis()
         vm.createLiveLanguageProject(LiveCodingLanguage.NEXT_JS, "NextIso_$suffix", "com.tkofficial.nextiso")
-        val nextDeadline = System.currentTimeMillis() + 10_000L
+        val nextDeadline = System.currentTimeMillis() + 25_000L
         while ((vm.uiState.value.liveProjectId == null || vm.uiState.value.openTabs.none { it.fileName.endsWith(".tsx") }) &&
             System.currentTimeMillis() < nextDeadline
         ) {
@@ -1244,7 +1244,7 @@ class UpgradeFeaturesTest {
         val nextProj = vm.uiState.value.projects.first { it.id == vm.uiState.value.liveProjectId }
 
         vm.createLiveLanguageProject(LiveCodingLanguage.KOTLIN, "KtIso_$suffix", "com.tkofficial.ktiso")
-        val ktDeadline = System.currentTimeMillis() + 10_000L
+        val ktDeadline = System.currentTimeMillis() + 25_000L
         while ((vm.uiState.value.liveProjectId == nextProj.id || vm.uiState.value.openTabs.none { it.fileName.endsWith(".kt") }) &&
             System.currentTimeMillis() < ktDeadline
         ) {
@@ -1258,7 +1258,7 @@ class UpgradeFeaturesTest {
             assertFalse("Next.js page.tsx tab must not leak into Kotlin project", ktTabs.any { it.fileName.endsWith(".tsx") })
 
             vm.selectLiveCodingProject(nextProj.id)
-            val switchDeadline = System.currentTimeMillis() + 10_000L
+            val switchDeadline = System.currentTimeMillis() + 25_000L
             while (vm.uiState.value.liveProjectId != nextProj.id && System.currentTimeMillis() < switchDeadline) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(25)

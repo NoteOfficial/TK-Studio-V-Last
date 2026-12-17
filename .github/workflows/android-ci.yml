@@ -186,16 +186,22 @@ jobs:
       - name: Run JVM Unit & Robolectric Tests
         run: >
           gradle :app:testDebugUnitTest
-          "-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
-          -Dorg.gradle.workers.max=2
+          "-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=640m -Dfile.encoding=UTF-8"
+          -Dorg.gradle.workers.max=1
           --no-daemon
           --no-configuration-cache
+          --console=plain
           --stacktrace
 
       - name: Summarize Failed Tests (if any)
         if: failure()
         run: |
-          grep -rnE 'failures="[1-9]|errors="[1-9]|<failure |<error ' app/build/test-results/testDebugUnitTest/ || true
+          {
+            echo "### Failed Unit / Robolectric Tests"
+            echo '```'
+            grep -rnE -A 6 'failures="[1-9]|errors="[1-9]|<failure |<error ' app/build/test-results/testDebugUnitTest/ || echo "No XML failure entries found; check Gradle console output above."
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Unit Test Reports
         if: always()
