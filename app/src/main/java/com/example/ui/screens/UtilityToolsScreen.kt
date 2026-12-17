@@ -71,7 +71,7 @@ fun UtilityToolsScreen(
     val clipboard = LocalClipboardManager.current
     BackHandler { onBack() }
 
-    val tools = listOf("JSON / XML", "Color", "Hashes", "Regex", "Text Diff", "Base64 / URL", "ZIP Explorer")
+    val tools = listOf("JSON / XML", "Color", "Hashes", "Regex", "Text Diff", "Base64 / URL / Hex", "JWT / UUID / Time", "ZIP Explorer")
     var activeTool by remember { mutableIntStateOf(0) }
 
     var primaryInput by remember { mutableStateOf("{\"studio\":\"TK Studio\",\"version\":\"0.6.8\"}") }
@@ -115,7 +115,7 @@ fun UtilityToolsScreen(
                 StudioIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("Back"), onClick = onBack)
                 Column {
                     Text(tr("Developer Utilities"), style = MaterialTheme.typography.headlineSmall, color = p.text)
-                    Text(tr("JSON • XML • Color • Hash • Regex • Diff • Base64 • ZIP Explorer"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Text(tr("JSON • XML • Color • HMAC • Regex • Diff • JWT • UUID • ZIP"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                 }
             }
         }
@@ -198,6 +198,7 @@ fun UtilityToolsScreen(
                         })
                     }
                     2 -> {
+                        var hmacKey by remember { mutableStateOf("tk-studio-secret") }
                         OutlinedTextField(
                             value = primaryInput,
                             onValueChange = { primaryInput = it },
@@ -205,10 +206,24 @@ fun UtilityToolsScreen(
                             minLines = 3,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = hmacKey,
+                            onValueChange = { hmacKey = it },
+                            label = { Text(tr("HMAC Secret Key (optional)")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         Spacer(Modifier.height(8.dp))
-                        StudioPrimaryButton(text = "Compute SHA-256 / SHA-1 / MD5", onClick = {
-                            outputText = UtilityToolsEngine.computeHashes(primaryInput)
-                        })
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            StudioPrimaryButton(text = "SHA-256 / SHA-1 / MD5", onClick = {
+                                outputText = UtilityToolsEngine.computeHashes(primaryInput)
+                            })
+                            StudioSecondaryButton(text = "HMAC-SHA256", onClick = {
+                                outputText = UtilityToolsEngine.computeHmacSha256(hmacKey, primaryInput)
+                                    .getOrElse { "HMAC Error: ${it.message}" }
+                            })
+                        }
                     }
                     3 -> {
                         var pattern by remember { mutableStateOf("\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b") }
@@ -242,9 +257,44 @@ fun UtilityToolsScreen(
                             StudioSecondaryButton(text = "URL Decode", onClick = {
                                 outputText = UtilityToolsEngine.urlDecode(primaryInput).getOrElse { "Decode error: ${it.message}" }
                             })
+                            StudioSecondaryButton(text = "Hex Encode", onClick = { outputText = UtilityToolsEngine.hexEncode(primaryInput) })
+                            StudioSecondaryButton(text = "Hex Decode", onClick = {
+                                outputText = UtilityToolsEngine.hexDecode(primaryInput).getOrElse { "Hex decode error: ${it.message}" }
+                            })
                         }
                     }
                     6 -> {
+                        var jwtInput by remember {
+                            mutableStateOf("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0a19zdHVkaW8iLCJyb2xlIjoiZGV2ZWxvcGVyIn0.signature")
+                        }
+                        var timeInput by remember { mutableStateOf("") }
+                        OutlinedTextField(
+                            value = jwtInput,
+                            onValueChange = { jwtInput = it },
+                            label = { Text(tr("JWT Token (header.payload.signature)")) },
+                            minLines = 3,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = timeInput,
+                            onValueChange = { timeInput = it },
+                            label = { Text(tr("Epoch (s/ms) or YYYY-MM-DD HH:MM:SS (blank = Now)")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            StudioPrimaryButton(text = "Decode JWT", onClick = {
+                                outputText = UtilityToolsEngine.decodeJwt(jwtInput).getOrElse { "JWT Error: ${it.message}" }
+                            })
+                            StudioSecondaryButton(text = "New UUIDv4 + Time", onClick = {
+                                outputText = UtilityToolsEngine.generateUuidAndConvertTimestamp(timeInput)
+                                    .getOrElse { "Time Error: ${it.message}" }
+                            })
+                        }
+                    }
+                    7 -> {
                         Text(tr("Inspect any ZIP archive safely in memory without writing extracted files to disk."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
                         Spacer(Modifier.height(10.dp))
                         StudioPrimaryButton(

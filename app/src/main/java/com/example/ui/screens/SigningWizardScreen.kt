@@ -133,6 +133,12 @@ fun SigningWizardScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = p.textSecondary
                         )
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusPill(text = "v1 JAR", color = p.cyan)
+                            StatusPill(text = "v2 Block", color = p.primary)
+                            StatusPill(text = "v3 Rotation", color = p.success)
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -224,6 +230,7 @@ fun SigningWizardScreen(
                         Text("${tr("Alias")}: $alias", style = MaterialTheme.typography.bodySmall, color = p.text)
                         Text("${tr("Subject")}: CN=$cn, OU=$ou, O=$org, L=$locality, ST=$stateName, C=$country", style = MaterialTheme.typography.bodySmall, color = p.text)
                         Text("${tr("Algorithm")}: $algorithm (${if (algorithm == "EC") 256 else keySize}-bit) • ${tr("$validityYears years")}", style = MaterialTheme.typography.bodySmall, color = p.text)
+                        Text("${tr("Signature Schemes")}: APK v1 (JAR) + v2 (Block) + v3 (Key Rotation)", style = MaterialTheme.typography.bodySmall, color = p.cyan)
                         Text("${tr("Encryption")}: PBKDF2-HMAC-SHA256 + AES-256-GCM", style = MaterialTheme.typography.bodySmall, color = p.success)
                     }
                     4 -> {

@@ -10,6 +10,11 @@ import com.example.model.GitHubDeviceCodeResponse
 import com.example.model.GitHubRemoteRepo
 import com.example.model.GitRepoConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -433,13 +438,8 @@ class GitHubRepository {
                 throw IllegalStateException("GitHub owner, repository, and access token are required.")
             }
 
-            val ignoredDirs = setOf(".git", ".tkstudio_git", ".tkstudio_repair_backups", ".gradle", "build", "builds", ".idea", "node_modules", ".next")
-            val effectiveRoot = unwrapSingleTopDirectory(rootDir)
-            val files = effectiveRoot.walkTopDown()
-                .onEnter { dir -> dir.name !in ignoredDirs }
-                .filter { it.isFile }
-                .take(400)
-                .toList()
+            val effectiveRoot = resolveProjectPushRoot(rootDir)
+            val files = collectPushableFiles(effectiveRoot)
             if (files.isEmpty()) {
                 throw IllegalArgumentException("Extracted archive contains no pushable files.")
             }
@@ -480,34 +480,55 @@ class GitHubRepository {
             val parentCommit = getJsonObject("$baseApi/git/commits/$parentCommitSha", token)
             val baseTreeSha = parentCommit.getJSONObject("tree").getString("sha")
 
-            // 2. Upload blobs and collect tree entries
-            val treeArray = JSONArray()
-            files.forEachIndexed { idx, file ->
-                val rel = file.relativeTo(effectiveRoot).path.replace('\\', '/')
-                val safeRel = LocalGitEngine.requireConfinedRelativePath(effectiveRoot, rel)
-                val blobPayload = JSONObject().apply {
-                    put("content", KeyVaultCrypto.encodeBase64(file.readBytes()))
-                    put("encoding", "base64")
-                }.toString()
-                val blobObj = postJsonObject("$baseApi/git/blobs", token, blobPayload)
-                val blobSha = blobObj.getString("sha")
-                treeArray.put(
-                    JSONObject().apply {
-                        put("path", safeRel)
-                        put("mode", "100644")
-                        put("type", "blob")
-                        put("sha", blobSha)
+            // 2. Upload blobs with bounded parallelism and preserve executable bit (100755) for gradlew/scripts
+            val semaphore = Semaphore(6)
+            val completedCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val treeEntries = coroutineScope {
+                files.map { file ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val rel = file.relativeTo(effectiveRoot).path.replace('\\', '/')
+                            val safeRel = LocalGitEngine.requireConfinedRelativePath(effectiveRoot, rel)
+                            val blobPayload = JSONObject().apply {
+                                put("content", KeyVaultCrypto.encodeBase64(file.readBytes()))
+                                put("encoding", "base64")
+                            }.toString()
+                            val blobObj = postJsonObject("$baseApi/git/blobs", token, blobPayload)
+                            val blobSha = blobObj.getString("sha")
+                            val mode = gitTreeModeForFile(file)
+                            val done = completedCount.incrementAndGet()
+                            onProgress(done, files.size, safeRel)
+                            JSONObject().apply {
+                                put("path", safeRel)
+                                put("mode", mode)
+                                put("type", "blob")
+                                put("sha", blobSha)
+                            }
+                        }
                     }
-                )
-                onProgress(idx + 1, files.size, safeRel)
+                }.awaitAll()
+            }
+            val treeArray = JSONArray().apply {
+                treeEntries.forEach { put(it) }
             }
 
-            // 3. Create tree
-            val treePayload = JSONObject().apply {
-                put("base_tree", baseTreeSha)
-                put("tree", treeArray)
-            }.toString()
-            val treeObj = postJsonObject("$baseApi/git/trees", token, treePayload)
+            // 3. Create tree (fallback gracefully if token lacks workflow scope when archive contains .github/workflows)
+            val treeObj = try {
+                val treePayload = JSONObject().apply {
+                    put("base_tree", baseTreeSha)
+                    put("tree", treeArray)
+                }.toString()
+                postJsonObject("$baseApi/git/trees", token, treePayload)
+            } catch (treeErr: Throwable) {
+                val errText = treeErr.message.orEmpty()
+                val hasWorkflowFiles = treeEntries.any { it.optString("path").startsWith(".github/workflows/") }
+                if (hasWorkflowFiles && (errText.contains("workflow", true) || errText.contains("403") || errText.contains("422"))) {
+                    throw IllegalStateException(
+                        "GitHub rejected '.github/workflows/' update: add the 'workflow' scope to your GitHub token (or re-authorize via OAuth) and retry."
+                    )
+                }
+                throw treeErr
+            }
             val newTreeSha = treeObj.getString("sha")
 
             // 4. Create commit
@@ -539,10 +560,58 @@ class GitHubRepository {
         }.recoverCatching { throw IllegalStateException(GitHubApiDiagnostics.classifyThrowable(it), it) }
     }
 
-    private fun unwrapSingleTopDirectory(dir: File): File {
+    internal fun gitTreeModeForFile(file: File): String {
+        val nameLower = file.name.lowercase()
+        if (nameLower == "gradlew" || nameLower.endsWith(".sh")) return "100755"
+        if (file.length() in 2L..65536L) {
+            val isShebang = runCatching {
+                file.inputStream().bufferedReader().use { it.readLine()?.startsWith("#!") == true }
+            }.getOrDefault(false)
+            if (isShebang) return "100755"
+        }
+        return "100644"
+    }
+
+    internal fun collectPushableFiles(effectiveRoot: File, maxFiles: Int = 2500): List<File> {
+        val ignoredDirs = setOf(
+            ".git", ".tkstudio_git", ".tkstudio_repair_backups",
+            ".gradle", "build", "builds", ".idea", "node_modules", ".next", "__MACOSX"
+        )
+        val ignoredFiles = setOf("local.properties", ".DS_Store", "Thumbs.db", "desktop.ini")
+        return effectiveRoot.walkTopDown()
+            .onEnter { dir -> dir.name !in ignoredDirs }
+            .filter { it.isFile && it.name !in ignoredFiles }
+            .take(maxFiles)
+            .toList()
+    }
+
+    internal fun resolveProjectPushRoot(dir: File): File {
+        val gradleRootMarkers = setOf("settings.gradle.kts", "settings.gradle", "gradlew")
+        val buildMarkers = setOf("build.gradle.kts", "build.gradle")
+        val fallbackMarkers = setOf("package.json", "index.html", "www/index.html", "AndroidManifest.xml", "app/src/main/AndroidManifest.xml")
+
+        val candidates = mutableListOf<Pair<Int, File>>()
+        fun walk(current: File, depth: Int) {
+            if (depth > 4) return
+            val score = when {
+                gradleRootMarkers.any { File(current, it).exists() } -> 100 - depth
+                buildMarkers.any { File(current, it).exists() } -> 80 - depth
+                fallbackMarkers.any { File(current, it).exists() } -> 60 - depth
+                else -> 0
+            }
+            if (score > 0) candidates.add(score to current)
+            current.listFiles()
+                ?.filter { it.isDirectory && it.name != "__MACOSX" && it.name != ".git" }
+                ?.forEach { sub -> walk(sub, depth + 1) }
+        }
+        walk(dir, 0)
+        candidates.maxByOrNull { it.first }?.let { return it.second }
+
         var current = dir
-        repeat(2) {
-            val children = current.listFiles()?.filter { it.name != "__MACOSX" } ?: return current
+        repeat(5) {
+            val children = current.listFiles()?.filter {
+                it.name != "__MACOSX" && !it.name.equals(".DS_Store", true) && !it.name.equals("Thumbs.db", true)
+            } ?: return current
             if (children.size == 1 && children[0].isDirectory) {
                 current = children[0]
             } else {

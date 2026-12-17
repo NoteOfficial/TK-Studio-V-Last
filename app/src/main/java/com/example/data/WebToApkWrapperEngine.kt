@@ -78,6 +78,17 @@ object WebToApkWrapperEngine {
         config: BuildConfigSpec,
         approvedPermissions: List<String> = emptyList()
     ): WebWrapperPreview {
+        val rawWap = config.wapUrl.trim()
+        val cleanWapUrl = rawWap.takeIf { it.startsWith("https://", ignoreCase = true) && it.length > "https://".length }
+        val wapHost = cleanWapUrl?.let { url ->
+            runCatching { java.net.URI(url).host?.lowercase()?.takeIf { h -> h.isNotBlank() } }.getOrNull()
+        }
+        val effectiveConfig = if (!wapHost.isNullOrBlank()) {
+            val mergedDomains = (config.allowlistDomains.split(",", ";", " ").map { it.trim() }.filter { it.isNotBlank() } + wapHost)
+                .distinct().joinToString(",")
+            config.copy(allowlistDomains = mergedDomains)
+        } else config
+
         val resolvedEntry = resolveHtmlEntryFile(projectDir, project.entryFile, project.type)
         val hasPrebuiltHtml = resolvedEntry != null
         var synthesizedEntry: Pair<String, String>? = null
@@ -86,7 +97,15 @@ object WebToApkWrapperEngine {
         val htmlText: String
         val entryDir: File
 
-        if (hasPrebuiltHtml) {
+        if (cleanWapUrl != null) {
+            entryRel = "tk_wap_bridge.html"
+            entryDir = projectDir
+            htmlText = buildWapRedirectHtml(
+                appName = effectiveConfig.appName.ifBlank { project.name },
+                wapUrl = cleanWapUrl
+            )
+            synthesizedEntry = entryRel to htmlText
+        } else if (hasPrebuiltHtml) {
             val ef = resolvedEntry!!
             entryDir = ef.parentFile ?: projectDir
             entryRel = runCatching { ef.relativeTo(projectDir).path.replace(File.separatorChar, '/') }
@@ -95,7 +114,7 @@ object WebToApkWrapperEngine {
         } else if (project.type == ProjectType.NEXT_JS || MultiLanguageLiveRuntime.resolveNextJsOrReactEntry(projectDir) != null) {
             val nextRes = MultiLanguageLiveRuntime.compileNextJsToHtmlBundle(
                 projectDir = projectDir,
-                appTitle = config.appName.ifBlank { project.name }
+                appTitle = effectiveConfig.appName.ifBlank { project.name }
             )
             entryRel = "tk_next_index.html"
             htmlText = nextRes.generatedHtml ?: ""
@@ -108,7 +127,7 @@ object WebToApkWrapperEngine {
                     .firstOrNull { it.isFile && it.extension.equals("py", true) }
             val pySource = pyFile?.let { runCatching { it.readText() }.getOrDefault("") }.orEmpty()
             val pyRes = MultiLanguageLiveRuntime.executePython(pySource)
-            val safeTitle = escapeXml(config.appName.ifBlank { project.name })
+            val safeTitle = escapeXml(effectiveConfig.appName.ifBlank { project.name })
             val scriptName = escapeXml(pyFile?.name ?: "main.py")
             val escapedErr = escapeXml(pyRes.diagnostics.joinToString("\n") { "Line ${it.line}: ${it.message}" })
             val encodedPySource = pySource
@@ -137,34 +156,42 @@ object WebToApkWrapperEngine {
         val assetRefs = mutableListOf<String>()
         val missingAssets = mutableListOf<String>()
         val suggestedPerms = linkedSetOf<String>()
+        if (cleanWapUrl != null) {
+            suggestedPerms.add("android.permission.INTERNET")
+            suggestedPerms.add("android.permission.ACCESS_NETWORK_STATE")
+        }
 
-        localAssetRefRegex.findAll(htmlText).forEach { m ->
-            val rawRef = m.groupValues[1].trim()
-            if (rawRef.isNotBlank() &&
-                !rawRef.startsWith("data:") &&
-                !rawRef.startsWith("blob:") &&
-                !rawRef.startsWith("javascript:")
-            ) {
-                assetRefs.add(rawRef)
-                if (rawRef.startsWith("https://") || rawRef.startsWith("http://") || rawRef.startsWith("//")) {
-                    suggestedPerms.add("android.permission.INTERNET")
-                    suggestedPerms.add("android.permission.ACCESS_NETWORK_STATE")
-                } else {
-                    val cleanRel = rawRef.substringBefore('?').substringBefore('#')
-                        .removePrefix("./").removePrefix("/")
-                    val candidates = listOf(
-                        File(entryDir, cleanRel),
-                        File(projectDir, cleanRel),
-                        File(projectDir, "public/$cleanRel"),
-                        File(projectDir, "out/$cleanRel"),
-                        File(projectDir, "dist/$cleanRel"),
-                        File(projectDir, "www/$cleanRel")
-                    )
-                    if (candidates.none { it.exists() }) {
-                        missingAssets.add(rawRef)
+        if (cleanWapUrl == null) {
+            localAssetRefRegex.findAll(htmlText).forEach { m ->
+                val rawRef = m.groupValues[1].trim()
+                if (rawRef.isNotBlank() &&
+                    !rawRef.startsWith("data:") &&
+                    !rawRef.startsWith("blob:") &&
+                    !rawRef.startsWith("javascript:")
+                ) {
+                    assetRefs.add(rawRef)
+                    if (rawRef.startsWith("https://") || rawRef.startsWith("http://") || rawRef.startsWith("//")) {
+                        suggestedPerms.add("android.permission.INTERNET")
+                        suggestedPerms.add("android.permission.ACCESS_NETWORK_STATE")
+                    } else {
+                        val cleanRel = rawRef.substringBefore('?').substringBefore('#')
+                            .removePrefix("./").removePrefix("/")
+                        val candidates = listOf(
+                            File(entryDir, cleanRel),
+                            File(projectDir, cleanRel),
+                            File(projectDir, "public/$cleanRel"),
+                            File(projectDir, "out/$cleanRel"),
+                            File(projectDir, "dist/$cleanRel"),
+                            File(projectDir, "www/$cleanRel")
+                        )
+                        if (candidates.none { it.exists() }) {
+                            missingAssets.add(rawRef)
+                        }
                     }
                 }
             }
+        } else {
+            assetRefs.add(cleanWapUrl)
         }
 
         // Scan JS/HTML for Web APIs that warrant Android permissions
@@ -190,22 +217,32 @@ object WebToApkWrapperEngine {
             suggestedPerms.add("android.permission.CAMERA")
         }
 
-        val effectivePermissions = (approvedPermissions.ifEmpty { suggestedPerms.toList() }).distinct().sorted()
-        val generatedKotlin = generateWrapperMainActivityKotlin(config, entryRel)
-        val generatedManifest = generateWrapperManifestXml(config, effectivePermissions)
-        val configJson = generateWrapperConfigJson(config, effectivePermissions, entryRel)
+        val customPerms = effectiveConfig.customPermissions.map { it.trim() }.filter { it.isNotBlank() }
+        val effectivePermissions = ((approvedPermissions.ifEmpty { suggestedPerms.toList() }) + customPerms)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+        val generatedKotlin = generateWrapperMainActivityKotlin(effectiveConfig, entryRel)
+        val generatedManifest = generateWrapperManifestXml(effectiveConfig, effectivePermissions)
+        val configJson = generateWrapperConfigJson(effectiveConfig, effectivePermissions, entryRel)
 
-        val limitations = detectWebFrameworkLimitations(projectDir, allWebText)
+        val limitations = detectWebFrameworkLimitations(projectDir, allWebText).toMutableList()
+        if (rawWap.isNotBlank() && cleanWapUrl == null) {
+            limitations.add(0, "Live Web URL (wapUrl) must use https:// for Android security compliance.")
+        } else if (cleanWapUrl != null) {
+            limitations.add(0, "Live Web-to-APK URL configured: $cleanWapUrl (HTTPS verified)")
+        }
         val securityDefaults = listOf(
             "HTTPS-only navigation enforced; MIXED_CONTENT_NEVER_ALLOW set",
             "onReceivedSslError strictly calls handler.cancel() (unsafe proceed disabled)",
             "allowFileAccess = false, allowFileAccessFromFileURLs = false, allowUniversalAccessFromFileURLs = false",
             "Local & root-relative assets served via WebViewAssetLoader (https://appassets.androidplatform.net/assets/)",
             "No unrestricted @JavascriptInterface bridge generated",
-            if (config.allowlistDomains.isBlank()) {
+            if (effectiveConfig.allowlistDomains.isBlank()) {
                 "Allowlist locked to local appassets origin only"
             } else {
-                "External navigation restricted to allowlisted hosts: ${config.allowlistDomains}"
+                "External navigation restricted to allowlisted hosts: ${effectiveConfig.allowlistDomains}"
             }
         )
 
@@ -217,7 +254,7 @@ object WebToApkWrapperEngine {
             missingAssets = missingAssets.distinct(),
             securityDefaults = securityDefaults,
             frameworkLimitations = limitations,
-            suggestedPermissions = suggestedPerms.toList(),
+            suggestedPermissions = effectivePermissions,
             synthesizedHtmlEntry = synthesizedEntry
         )
     }
@@ -266,14 +303,16 @@ object WebToApkWrapperEngine {
     fun generateWrapperMainActivityKotlin(config: BuildConfigSpec, entryFile: String): String {
         val pkg = config.packageId.ifBlank { "com.tkofficial.app" }
         val cleanEntry = entryFile.removePrefix("./").ifBlank { "index.html" }
-        val allowHostsList = config.allowlistDomains
+        val cleanWapUrl = config.wapUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+        val wapHost = cleanWapUrl?.let { runCatching { java.net.URI(it).host?.lowercase() }.getOrNull() }
+        val allowHostsList = (config.allowlistDomains
             .split(",", ";", " ")
             .map { it.trim().lowercase() }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() } + listOfNotNull(wapHost)).distinct()
         val allowHostsKotlin = if (allowHostsList.isEmpty()) {
             "setOf(\"appassets.androidplatform.net\")"
         } else {
-            "setOf(" + (listOf("appassets.androidplatform.net") + allowHostsList).joinToString(", ") { "\"${escapeKotlin(it)}\"" } + ")"
+            "setOf(" + (listOf("appassets.androidplatform.net") + allowHostsList).distinct().joinToString(", ") { "\"${escapeKotlin(it)}\"" } + ")"
         }
 
         val orientationCall = when (config.orientation.lowercase()) {
@@ -281,6 +320,9 @@ object WebToApkWrapperEngine {
             "landscape" -> "requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE"
             else -> "// Screen orientation follows manifest/system sensor"
         }
+
+        val startUrlLiteral = cleanWapUrl?.let { "\"${escapeKotlin(it)}\"" }
+            ?: "\"https://appassets.androidplatform.net/assets/${escapeKotlin(cleanEntry)}\""
 
         return """
 package $pkg
@@ -409,7 +451,7 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        webView.loadUrl("https://appassets.androidplatform.net/assets/$cleanEntry")
+        webView.loadUrl($startUrlLiteral)
     }
 
     private fun buildErrorView(): LinearLayout {
@@ -496,7 +538,12 @@ class MainActivity : ComponentActivity() {
             "landscape" -> """android:screenOrientation="landscape""""
             else -> """android:screenOrientation="unspecified""""
         }
-        val permsBlock = permissions.distinct().sorted().joinToString("\n") { perm ->
+        val mergedPermissions = (permissions + config.customPermissions)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+        val permsBlock = mergedPermissions.joinToString("\n") { perm ->
             """    <uses-permission android:name="${escapeXml(perm)}" />"""
         }
         return buildString {
@@ -534,14 +581,21 @@ class MainActivity : ComponentActivity() {
         permissions: List<String>,
         entryFile: String = "index.html"
     ): String {
-        val allowlist = config.allowlistDomains.split(",", ";", " ")
-            .map { it.trim() }.filter { it.isNotBlank() }
+        val cleanWapUrl = config.wapUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }.orEmpty()
+        val wapHost = cleanWapUrl.takeIf { it.isNotBlank() }?.let {
+            runCatching { java.net.URI(it).host?.lowercase() }.getOrNull()
+        }
+        val allowlist = (config.allowlistDomains.split(",", ";", " ")
+            .map { it.trim() }.filter { it.isNotBlank() } + listOfNotNull(wapHost)).distinct()
+        val mergedPerms = (permissions + config.customPermissions)
+            .map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
         val cleanEntry = entryFile.removePrefix("./").ifBlank { "index.html" }
         return """
 {
   "appName": "${escapeJson(config.appName)}",
   "packageId": "${escapeJson(config.packageId)}",
   "entryFile": "${escapeJson(cleanEntry)}",
+  "wapUrl": "${escapeJson(cleanWapUrl)}",
   "versionName": "${escapeJson(config.versionName)}",
   "versionCode": ${config.versionCode},
   "minSdk": ${config.minSdk},
@@ -558,8 +612,38 @@ class MainActivity : ComponentActivity() {
     "allowInsecureSslBypass": false,
     "allowlistDomains": [${allowlist.joinToString(", ") { "\"${escapeJson(it)}\"" }}]
   },
-  "permissions": [${permissions.joinToString(", ") { "\"${escapeJson(it)}\"" }}]
+  "permissions": [${mergedPerms.joinToString(", ") { "\"${escapeJson(it)}\"" }}]
 }
+        """.trimIndent()
+    }
+
+    private fun buildWapRedirectHtml(appName: String, wapUrl: String): String {
+        val safeTitle = escapeXml(appName)
+        val safeUrl = escapeXml(wapUrl)
+        val jsUrl = escapeJson(wapUrl)
+        return """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="refresh" content="0;url=$safeUrl" />
+  <title>$safeTitle</title>
+  <style>
+    body { margin: 0; background: #07131d; color: #eaf4ff; font-family: system-ui, sans-serif; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 20px; }
+    .box { max-width: 420px; text-align: center; background: #0f1c2e; border: 1px solid rgba(56,189,248,0.35); border-radius: 18px; padding: 24px; }
+    a.btn { display: inline-block; margin-top: 14px; padding: 12px 20px; border-radius: 12px; background: #0284c7; color: #fff; text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>$safeTitle</h2>
+    <p>Opening live HTTPS app...</p>
+    <a class="btn" href="$safeUrl">Open App</a>
+  </div>
+  <script>window.location.replace("$jsUrl");</script>
+</body>
+</html>
         """.trimIndent()
     }
 

@@ -214,7 +214,8 @@ data class TkGitBuildConfig(
     val overrideMinSdk: Int? = null,
     val overrideTargetSdk: Int? = null,
     val customFlags: String = "--offline",
-    val outputFormat: BuildOutputFormat = BuildOutputFormat.APK
+    val outputFormat: BuildOutputFormat = BuildOutputFormat.APK,
+    val signingSchemes: com.example.model.SigningSchemeSelection = com.example.model.SigningSchemeSelection()
 )
 
 data class TkGitBuildExecutionResult(
@@ -239,7 +240,8 @@ data class TkGitBuildExecutionResult(
     val gradleVersionUsed: String,
     val jdkRuntimeUsed: String,
     val summaryMessage: String,
-    val outputAabPath: String? = null
+    val outputAabPath: String? = null,
+    val outputDexZipPath: String? = null
 )
 
 data class TkGitTestMatrixEntry(

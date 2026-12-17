@@ -60,6 +60,7 @@ import com.example.data.tr
 import com.example.model.ApkToolDiagnostic
 import com.example.model.ApkToolLogLine
 import com.example.model.SigningKeyInfo
+import com.example.model.SigningSchemeSelection
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NeuSurfaceCard
 import com.example.ui.components.SoftChip
@@ -201,6 +202,7 @@ fun ApkToolOutputAndSigningCard(
     onSelectSigningKey: (SigningKeyInfo?) -> Unit,
     onSigningPasswordChange: (String) -> Unit,
     onToggleSignOutput: (Boolean) -> Unit,
+    onUpdateSigningSchemes: (SigningSchemeSelection) -> Unit = {},
     onFolderGranted: (Uri?) -> Unit,
     onRefreshPermissions: () -> Unit,
     modifier: Modifier = Modifier
@@ -216,6 +218,7 @@ fun ApkToolOutputAndSigningCard(
 
     val outputFolderText = state.activeDownloadFolderLabel
         ?: tr("Downloads/TK Studio & App Vault")
+    val schemes = state.apkSigningSchemes
 
     GlassCard(
         glowAccent = if (state.apkSignOutputEnabled) p.cyan else p.warning,
@@ -230,7 +233,11 @@ fun ApkToolOutputAndSigningCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(tr("Sign Output APK (v1 + v2)"), style = MaterialTheme.typography.titleSmall, color = p.text)
+                Text(
+                    "${tr("Sign Output APK")} (${schemes.summaryLabel()})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = p.text
+                )
                 Text(
                     tr(
                         if (state.apkSignOutputEnabled) {
@@ -251,6 +258,32 @@ fun ApkToolOutputAndSigningCard(
         }
 
         if (state.apkSignOutputEnabled) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SoftChip(
+                    label = "v1 JAR",
+                    selected = schemes.v1,
+                    onClick = { onUpdateSigningSchemes(schemes.copy(v1 = !schemes.v1)) },
+                    modifier = Modifier.testTag("apk_scheme_v1_chip")
+                )
+                SoftChip(
+                    label = "v2 Block",
+                    selected = schemes.v2,
+                    onClick = { onUpdateSigningSchemes(schemes.copy(v2 = !schemes.v2)) },
+                    modifier = Modifier.testTag("apk_scheme_v2_chip")
+                )
+                SoftChip(
+                    label = "v3 Rotation",
+                    selected = schemes.v3,
+                    onClick = { onUpdateSigningSchemes(schemes.copy(v3 = !schemes.v3)) },
+                    modifier = Modifier.testTag("apk_scheme_v3_chip")
+                )
+            }
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier

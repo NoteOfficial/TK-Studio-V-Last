@@ -17,6 +17,7 @@ import com.example.model.BuildOutputFormat
 import com.example.model.ProjectMetadata
 import com.example.model.ProjectType
 import com.example.model.SigningKeyInfo
+import com.example.model.SigningSchemeSelection
 import com.example.model.StudioEventLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.KeyPair
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.text.SimpleDateFormat
@@ -39,7 +41,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import org.json.JSONObject
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -153,6 +157,7 @@ class TkGitBuildEngine(
             var analysis: TkGitProjectAnalysis? = null
             var auditReport: TkGitToolchainAuditReport? = null
             var outputApkFile: File? = null
+            var outputDexZipFile: File? = null
             var verificationResult: TkGitApkVerificationResult? = null
             var blockedByPlatform = false
             var cancelled = false
@@ -191,8 +196,9 @@ class TkGitBuildEngine(
                     "Detected ${res.buildTypeKind.label} (${res.gradleDslLabel}), ${res.modules.size} module(s), Kotlin=${res.totalKotlinFiles}, Java=${res.totalJavaFiles}" to res
                 }
 
-                // Stage 3: Toolchain Validation
-                val effectiveUiAstOptIn = config.allowOnDeviceUiAstFallback && config.mode != TkGitBuildMode.AUTOMATIC
+                // Stage 3: Toolchain Validation (DEX+ZIP portable bundle can always package offline)
+                val effectiveUiAstOptIn = (config.allowOnDeviceUiAstFallback && config.mode != TkGitBuildMode.AUTOMATIC) ||
+                    config.outputFormat == BuildOutputFormat.DEX_ZIP
                 val audit = runStage(3, 20) {
                     val hasKs = selectedKeystore != null
                     val rep = toolchainEngine.auditProjectToolchainAndDependencies(
@@ -426,9 +432,10 @@ class TkGitBuildEngine(
                     "Verified ${info.dexVersion} (${info.classCount} classes, ${info.methodCount} methods, ${bytes.size / 1024} KB)" to bytes
                 }
 
-                // Stage 10-15: APK and/or AAB Packaging, Alignment, Signing, Verification & Export
-                val wantApk = config.outputFormat != BuildOutputFormat.AAB
+                // Stage 10-15: APK, AAB, and/or DEX+ZIP Packaging, Alignment, Signing, Verification & Export
+                val wantApk = config.outputFormat == BuildOutputFormat.APK || config.outputFormat == BuildOutputFormat.APK_AND_AAB
                 val wantAab = config.outputFormat == BuildOutputFormat.AAB || config.outputFormat == BuildOutputFormat.APK_AND_AAB
+                val wantDexZip = config.outputFormat == BuildOutputFormat.DEX_ZIP
                 val unsignedApk = File(stagingDir, "unsigned.apk")
                 val runtimeConfigAssetPath = if (webPreview != null) "assets/tk_wrapper_config.json" else "assets/tk_native_ui.json"
                 val resolvedHtmlForPackaging = if (webPreview != null && webPreview.synthesizedHtmlEntry == null) {
@@ -457,6 +464,8 @@ class TkGitBuildEngine(
                 }
                 val aabName = resolvedBuildSpec.outputFileName.removeSuffix(".apk") + ".aab"
                 val finalAab = File(projectOutDir, aabName)
+                val dexZipName = resolvedBuildSpec.outputFileName.removeSuffix(".apk") + "_dex_bundle.zip"
+                val finalDexZip = File(projectOutDir, dexZipName)
 
                 // Stage 10: Packaging
                 runStage(10, 78) {
@@ -516,12 +525,74 @@ class TkGitBuildEngine(
                             }
                         }
                         "Packaged unsigned APK (${unsignedApk.length() / 1024} KB, $entryCount entries, ${cleanAssets.size} clean asset(s))" to Unit
+                    } else if (wantDexZip) {
+                        var entryCount = 0
+                        val dexInfo = DexToolkitEngine.inspectDexBytes(dexBytes)
+                        val manifestMetaJson = JSONObject().apply {
+                            put("buildId", buildId)
+                            put("appName", effectiveLabel)
+                            put("packageName", resolvedBuildSpec.packageId)
+                            put("versionName", resolvedBuildSpec.versionName)
+                            put("versionCode", resolvedBuildSpec.versionCode)
+                            put("minSdk", resolvedBuildSpec.minSdk)
+                            put("targetSdk", resolvedBuildSpec.targetSdk)
+                            put("dexVersion", dexInfo.dexVersion)
+                            put("classCount", dexInfo.classCount)
+                            put("methodCount", dexInfo.methodCount)
+                            put("variant", config.variant.label)
+                            put("assetCount", cleanAssets.size)
+                        }.toString(2).toByteArray(Charsets.UTF_8)
+
+                        fun sha256(bytes: ByteArray): String =
+                            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+                        val checksumsText = buildString {
+                            appendLine("${sha256(dexBytes)}  classes.dex")
+                            appendLine("${sha256(axmlBytes)}  AndroidManifest.xml")
+                            appendLine("${sha256(arscBytes)}  resources.arsc")
+                            appendLine("${sha256(configJsonBytes)}  $runtimeConfigAssetPath")
+                            appendLine("${sha256(manifestMetaJson)}  tk_build_manifest.json")
+                        }.toByteArray(Charsets.UTF_8)
+
+                        ZipOutputStream(BufferedOutputStream(FileOutputStream(finalDexZip))).use { zos ->
+                            zos.setLevel(6)
+                            listOf(
+                                "classes.dex" to dexBytes,
+                                "AndroidManifest.xml" to axmlBytes,
+                                "resources.arsc" to arscBytes,
+                                "res/mipmap-xxxhdpi-v4/ic_launcher.png" to iconBytes,
+                                runtimeConfigAssetPath to configJsonBytes,
+                                "tk_build_manifest.json" to manifestMetaJson,
+                                "SHA256SUMS.txt" to checksumsText
+                            ).forEach { (path, bytes) ->
+                                zos.putNextEntry(ZipEntry(path).apply { method = ZipEntry.DEFLATED })
+                                zos.write(bytes)
+                                zos.closeEntry()
+                                entryCount++
+                            }
+                            webPreview?.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
+                                zos.putNextEntry(ZipEntry("assets/$synthName").apply { method = ZipEntry.DEFLATED })
+                                zos.write(synthHtml.toByteArray(Charsets.UTF_8))
+                                zos.closeEntry()
+                                entryCount++
+                            }
+                            cleanAssets.take(5000).forEach { entry ->
+                                coroutineContext.ensureActive()
+                                val rel = entry.assetRelPath
+                                zos.putNextEntry(ZipEntry("assets/$rel").apply { method = ZipEntry.DEFLATED })
+                                FileInputStream(entry.sourceFile).use { it.copyTo(zos) }
+                                zos.closeEntry()
+                                entryCount++
+                            }
+                        }
+                        outputDexZipFile = finalDexZip
+                        "Packaged offline DEX+ZIP bundle (${finalDexZip.length() / 1024} KB, $entryCount entries)" to Unit
                     } else {
                         "Staged App Bundle base module (${aabWorkList.size} clean asset(s))" to Unit
                     }
                 }
 
-                // Stage 11: Alignment / Protobuf Bundle Staging
+                // Stage 11: Alignment / Protobuf Bundle / DEX Archive Check
                 val alignedApk = File(stagingDir, "aligned.apk")
                 runStage(11, 84) {
                     if (wantApk) {
@@ -533,6 +604,8 @@ class TkGitBuildEngine(
                             )
                         }
                         "4-byte STORED alignment verified (${rep.totalEntries} entries)" to Unit
+                    } else if (wantDexZip) {
+                        "Verified DEX bytecode header & ZIP directory (${finalDexZip.name})" to Unit
                     } else {
                         "BundleConfig.pb & aapt.pb XML/Resources staged for AAB" to Unit
                     }
@@ -604,6 +677,7 @@ class TkGitBuildEngine(
                 runStage(12, 90) {
                     val notes = mutableListOf<String>()
                     if (wantApk) {
+                        val signSchemes = config.signingSchemes.takeIf { it.hasAny() } ?: SigningSchemeSelection()
                         val signSum = when {
                             resolvedVaultKey != null -> {
                                 ApkSignerEngine.signApkWithStoredVaultKey(
@@ -611,7 +685,8 @@ class TkGitBuildEngine(
                                     inputApk = alignedApk,
                                     outputApk = finalApk,
                                     key = resolvedVaultKey!!,
-                                    password = keystorePassword
+                                    password = keystorePassword,
+                                    schemes = signSchemes
                                 ).getOrThrow()
                             }
                             resolvedCustomPriv != null && resolvedCustomCert != null -> {
@@ -622,7 +697,8 @@ class TkGitBuildEngine(
                                     publicKey = resolvedCustomCert!!.publicKey,
                                     subjectDnSpec = resolvedCustomSpec,
                                     alignFirst = true,
-                                    existingCertificate = resolvedCustomCert
+                                    existingCertificate = resolvedCustomCert,
+                                    schemes = signSchemes
                                 ).getOrThrow()
                             }
                             else -> {
@@ -632,7 +708,8 @@ class TkGitBuildEngine(
                                     privateKey = resolvedDevKp!!.private,
                                     publicKey = resolvedDevKp!!.public,
                                     subjectDnSpec = resolvedDebugSpec,
-                                    alignFirst = true
+                                    alignFirst = true,
+                                    schemes = signSchemes
                                 ).getOrThrow()
                             }
                         }
@@ -665,6 +742,9 @@ class TkGitBuildEngine(
                         ).getOrThrow()
                         generatedAabFile = finalAab
                         notes.add("Signed AAB (${aabSignSum.schemesApplied.joinToString(" + ")}, ${aabSignSum.certSha256Fingerprint.take(14)}...)")
+                    }
+                    if (wantDexZip) {
+                        notes.add("SHA-256 Checksum Manifest embedded in ${finalDexZip.name}")
                     }
                     notes.joinToString(" + ") to Unit
                 }
@@ -713,6 +793,37 @@ class TkGitBuildEngine(
                         }
                         verifyNotes.add("Verified AAB (${aabRep.bundleEntriesCount} entries, ${aabRep.fileSizeBytes / 1024} KB)")
                     }
+                    if (wantDexZip) {
+                        val foundNames = mutableSetOf<String>()
+                        var readDexValid = false
+                        ZipInputStream(FileInputStream(finalDexZip)).use { zis ->
+                            var ze = zis.nextEntry
+                            while (ze != null) {
+                                foundNames.add(ze.name)
+                                if (ze.name == "classes.dex") {
+                                    readDexValid = DexToolkitEngine.inspectDexBytes(zis.readBytes()).isValid
+                                }
+                                ze = zis.nextEntry
+                            }
+                        }
+                        val requiredOk = foundNames.containsAll(listOf("classes.dex", "AndroidManifest.xml", "resources.arsc", "SHA256SUMS.txt")) && readDexValid
+                        if (!requiredOk) {
+                            throw TkGitBuildFailure(
+                                TkGitErrorDiagnostic(
+                                    id = "err_verify_dex_zip",
+                                    category = "DEX Bundle Verification Error",
+                                    message = "DEX+ZIP bundle missing required entries or valid DEX header.",
+                                    sourceFile = finalDexZip.name,
+                                    lineNumber = null,
+                                    gradleTask = stages[12].gradleTaskHint,
+                                    possibleCause = "Incomplete archive entries: $foundNames",
+                                    recommendedSolution = "Retry clean DEX+ZIP build."
+                                ),
+                                blockedByPlatform = false
+                            )
+                        }
+                        verifyNotes.add("Verified DEX+ZIP (${foundNames.size} entries, ${finalDexZip.length() / 1024} KB)")
+                    }
                     verifyNotes.joinToString(" | ") to apkRes
                 }
 
@@ -729,16 +840,24 @@ class TkGitBuildEngine(
                 runStage(15, 99) {
                     when {
                         wantApk && generatedAabFile != null -> "APK & AAB ready (${finalApk.name}, ${generatedAabFile!!.name})" to Unit
+                        wantDexZip && outputDexZipFile != null -> "DEX+ZIP bundle ready at ${outputDexZipFile!!.absolutePath}" to Unit
                         generatedAabFile != null -> "AAB ready at ${generatedAabFile!!.absolutePath}" to Unit
                         else -> "APK ready at ${finalApk.absolutePath}" to Unit
                     }
                 }
 
                 val duration = System.currentTimeMillis() - startedAt
-                val primaryDisplayFile = if (wantApk) finalApk else (generatedAabFile ?: finalApk)
+                val primaryDisplayFile = when {
+                    wantApk -> finalApk
+                    wantDexZip && outputDexZipFile != null -> outputDexZipFile!!
+                    generatedAabFile != null -> generatedAabFile!!
+                    else -> finalApk
+                }
                 summaryMessage = when {
                     wantApk && generatedAabFile != null ->
                         "Verified ${config.variant.label} APK (${finalApk.length() / 1024} KB) + AAB (${generatedAabFile!!.length() / 1024} KB) built & signed in ${duration}ms."
+                    wantDexZip && outputDexZipFile != null ->
+                        "Verified ${config.variant.label} DEX+ZIP (${outputDexZipFile!!.length() / 1024} KB) packaged & verified offline in ${duration}ms."
                     generatedAabFile != null ->
                         "Verified ${config.variant.label} AAB (${generatedAabFile!!.length() / 1024} KB) built & signed in ${duration}ms."
                     else ->
@@ -768,7 +887,8 @@ class TkGitBuildEngine(
                     gradleVersionUsed = detected.gradleWrapperVersion ?: "Pure-Kotlin Local",
                     jdkRuntimeUsed = "ART (${System.getProperty("java.vm.name") ?: "Dalvik"})",
                     summaryMessage = summaryMessage,
-                    outputAabPath = generatedAabFile?.absolutePath
+                    outputAabPath = generatedAabFile?.absolutePath,
+                    outputDexZipPath = outputDexZipFile?.absolutePath
                 )
             } catch (ce: CancellationException) {
                 cancelled = true

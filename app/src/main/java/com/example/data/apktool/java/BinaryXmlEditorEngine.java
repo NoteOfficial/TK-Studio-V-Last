@@ -397,7 +397,7 @@ public final class BinaryXmlEditorEngine {
                         expandRelativeClassAttr(axml, c, androidNsIdx, "name", RES_NAME, oldPkg);
                         rewritePermissionRefAttr(axml, c, androidNsIdx, "permission", RES_PERMISSION, customPermissionRewrites);
                     }
-                    if (spec.appName != null && !spec.appName.trim().isEmpty()) {
+                    if (spec.appName != null && !spec.appName.trim().isEmpty() && !spec.appName.trim().startsWith("@0x")) {
                         setStringAttr(axml, c, androidNsIdx, "label", spec.appName.trim(), RES_LABEL);
                     }
                     if (spec.debuggable != null) {
@@ -517,20 +517,18 @@ public final class BinaryXmlEditorEngine {
             }
         }
 
-        // Handle DocumentsProvider toggle if requested
+        // Handle DocumentsProvider safely: only configure existing DocumentsProvider tags or strip fake ones.
+        // Never inject a non-existent TkDocumentsProvider class into third-party DEXs (prevents ClassNotFoundException).
         if (spec.enableDocumentsProvider != null) {
-            if (spec.enableDocumentsProvider && !sawDocsProvider) {
-                int appEnd = findTagEndIndex(axml, "application");
-                if (appEnd > 0) {
-                    String authPkg = (targetPkg != null && !targetPkg.isEmpty()) ? targetPkg : "com.tkstudio.app";
-                    RawChunk pStart = createStartTag(axml, "provider", 50);
-                    setStringAttr(axml, pStart, androidNsIdx, "name", authPkg + ".TkDocumentsProvider", RES_NAME);
-                    setStringAttr(axml, pStart, androidNsIdx, "authorities", authPkg + ".documents", RES_AUTHORITIES);
-                    setBoolAttr(axml, pStart, androidNsIdx, "exported", true, RES_EXPORTED);
-                    setBoolAttr(axml, pStart, androidNsIdx, "grantUriPermissions", true, RES_GRANT_URI_PERMISSIONS);
-                    RawChunk pEnd = createEndTag(axml, "provider", 50);
-                    axml.bodyChunks.add(appEnd, pEnd);
-                    axml.bodyChunks.add(appEnd, pStart);
+            if (spec.enableDocumentsProvider && sawDocsProvider) {
+                for (RawChunk c : axml.bodyChunks) {
+                    if (c.type == CHUNK_START_TAG && "provider".equals(str(axml.strings, c.nameIdx))) {
+                        RawAttr nameAttr = findAttr(axml, c, "name", RES_NAME);
+                        if (nameAttr != null && attrAsString(axml.strings, nameAttr).contains("DocumentsProvider")) {
+                            setBoolAttr(axml, c, androidNsIdx, "exported", true, RES_EXPORTED);
+                            setBoolAttr(axml, c, androidNsIdx, "grantUriPermissions", true, RES_GRANT_URI_PERMISSIONS);
+                        }
+                    }
                 }
             } else if (!spec.enableDocumentsProvider && sawDocsProvider) {
                 removeConditionalTagBlocks(axml, "provider", "name", "TkDocumentsProvider");

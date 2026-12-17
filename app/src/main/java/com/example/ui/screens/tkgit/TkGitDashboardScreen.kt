@@ -442,15 +442,12 @@ fun TkGitDashboardScreen(
                                             .testTag("tk_git_build_ci_button")
                                     )
                                 }
-                                val canOfferUiAstSwitch = !tkGitState.buildConfig.allowOnDeviceUiAstFallback &&
-                                    (tkGitState.analysis?.isOnDeviceUiAstSupported == true) &&
-                                    (readiness == TkGitOfflineReadiness.MISSING_REQUIRED_COMPONENTS ||
-                                        readiness == TkGitOfflineReadiness.PARTIALLY_READY ||
-                                        tkGitState.lastResult?.blockedByPlatformLimit == true)
-                                if (canOfferUiAstSwitch) {
+                                val canOfferOfflinePackage = !tkGitState.buildConfig.allowOnDeviceUiAstFallback ||
+                                    tkGitState.buildConfig.mode == TkGitBuildMode.AUTOMATIC
+                                if (canOfferOfflinePackage && (tkGitState.analysis?.isOnDeviceUiAstSupported == true || tkGitState.analysis?.isOnDeviceWebApkSupported == true || tkGitState.buildConfig.outputFormat == com.example.model.BuildOutputFormat.DEX_ZIP)) {
                                     Spacer(Modifier.height(8.dp))
                                     StudioSecondaryButton(
-                                        text = "Build UI-AST Layout Preview Only",
+                                        text = "Build Offline Package (${tkGitState.buildConfig.outputFormat.label})",
                                         icon = Icons.Rounded.Build,
                                         onClick = { controller.enableOnDeviceUiAstAndBuild(ciProject, keystorePasswordInput) },
                                         modifier = Modifier
@@ -637,7 +634,69 @@ fun TkGitDashboardScreen(
                                     SoftChip(
                                         label = fmt.label,
                                         selected = cfg.outputFormat == fmt,
-                                        onClick = { controller.updateBuildConfig { it.copy(outputFormat = fmt) } }
+                                        onClick = { controller.updateBuildConfig { it.copy(outputFormat = fmt) } },
+                                        modifier = Modifier.testTag("tk_git_format_${fmt.name.lowercase()}")
+                                    )
+                                }
+                            }
+                            Text(
+                                text = tr(
+                                    when (cfg.outputFormat) {
+                                        com.example.model.BuildOutputFormat.APK -> "Signed & ZipAligned Android APK package."
+                                        com.example.model.BuildOutputFormat.AAB -> "Signed Android App Bundle (.aab) with protobuf base module."
+                                        com.example.model.BuildOutputFormat.APK_AND_AAB -> "Builds both signed APK and signed AAB together."
+                                        com.example.model.BuildOutputFormat.DEX_ZIP -> "Offline classes.dex + AXML + ARSC + SHA256SUMS ZIP bundle."
+                                    }
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.textSecondary
+                            )
+
+                            if (cfg.outputFormat != com.example.model.BuildOutputFormat.DEX_ZIP) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(tr("APK Signature Schemes (v1 / v2 / v3)"), style = MaterialTheme.typography.labelLarge, color = p.text)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SoftChip(
+                                        label = "v1 JAR",
+                                        selected = cfg.signingSchemes.v1,
+                                        onClick = {
+                                            controller.updateBuildConfig { cur ->
+                                                val nextV1 = !cur.signingSchemes.v1
+                                                val updated = cur.signingSchemes.copy(v1 = nextV1)
+                                                cur.copy(signingSchemes = if (updated.hasAny()) updated else cur.signingSchemes)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("tk_git_scheme_v1")
+                                    )
+                                    SoftChip(
+                                        label = "v2 Block",
+                                        selected = cfg.signingSchemes.v2,
+                                        onClick = {
+                                            controller.updateBuildConfig { cur ->
+                                                val nextV2 = !cur.signingSchemes.v2
+                                                val updated = cur.signingSchemes.copy(v2 = nextV2)
+                                                cur.copy(signingSchemes = if (updated.hasAny()) updated else cur.signingSchemes)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("tk_git_scheme_v2")
+                                    )
+                                    SoftChip(
+                                        label = "v3 Rotation",
+                                        selected = cfg.signingSchemes.v3,
+                                        onClick = {
+                                            controller.updateBuildConfig { cur ->
+                                                val nextV3 = !cur.signingSchemes.v3
+                                                val updated = cur.signingSchemes.copy(v3 = nextV3)
+                                                cur.copy(signingSchemes = if (updated.hasAny()) updated else cur.signingSchemes)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("tk_git_scheme_v3")
                                     )
                                 }
                             }
@@ -754,8 +813,14 @@ fun TkGitDashboardScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 if (!tkGitState.isBuilding) {
+                                    val primaryBuildLabel = when (cfg.outputFormat) {
+                                        com.example.model.BuildOutputFormat.APK -> str.buildApkLabel.uppercase()
+                                        com.example.model.BuildOutputFormat.AAB -> "BUILD AAB"
+                                        com.example.model.BuildOutputFormat.APK_AND_AAB -> "BUILD APK + AAB"
+                                        com.example.model.BuildOutputFormat.DEX_ZIP -> "BUILD DEX + ZIP"
+                                    }
                                     StudioPrimaryButton(
-                                        text = str.buildApkLabel.uppercase(),
+                                        text = primaryBuildLabel,
                                         icon = Icons.Rounded.PlayArrow,
                                         enabled = selectedProject != null,
                                         onClick = {

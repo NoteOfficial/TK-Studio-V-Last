@@ -61,6 +61,7 @@ import com.example.model.ApkToolkitTool
 import com.example.model.AppSettingsState
 import com.example.model.InstalledAppEntry
 import com.example.model.SigningKeyInfo
+import com.example.model.SigningSchemeSelection
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.GlassCard
@@ -99,6 +100,7 @@ fun ApkToolScreen(
     onNavigateBuildCenter: () -> Unit,
     onSelectSection: (ApkToolSubSection) -> Unit = {},
     onToggleSignOutput: (Boolean) -> Unit = {},
+    onUpdateSigningSchemes: (SigningSchemeSelection) -> Unit = {},
     onToggleStripJunk: (Boolean) -> Unit = {},
     onMergeSplitArchiveUri: (Uri, SigningKeyInfo?, String) -> Unit = { _, _, _ -> },
     onLoadInstalledApps: (Boolean, Boolean) -> Unit = { _, _ -> },
@@ -269,6 +271,7 @@ fun ApkToolScreen(
                     onSelectSigningKey = { selectedVaultKey = it },
                     onSigningPasswordChange = { keyPassword = it },
                     onToggleSignOutput = onToggleSignOutput,
+                    onUpdateSigningSchemes = onUpdateSigningSchemes,
                     onFolderGranted = onFolderPermissionGranted,
                     onRefreshPermissions = onRefreshPermissions
                 )
@@ -613,8 +616,9 @@ fun ApkToolScreen(
     }
 
     if (showSignDialog && report != null) {
+        val schemes = state.apkSigningSchemes
         StudioDialog(
-            title = "Sign APK (v1 JAR + v2 Block)",
+            title = "Sign APK (${schemes.summaryLabel()})",
             onDismiss = { showSignDialog = false },
             confirmText = "Sign & Align",
             onConfirm = {
@@ -629,10 +633,21 @@ fun ApkToolScreen(
             }
         ) {
             Text(
-                tr("ZipAligns and signs with v1 JAR + APK Signature Scheme v2."),
+                tr("ZipAligns (4B/4KB) and signs using your selected schemes:"),
                 style = MaterialTheme.typography.bodySmall,
                 color = p.textSecondary
             )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SoftChip(label = "v1 JAR", selected = schemes.v1, onClick = { onUpdateSigningSchemes(schemes.copy(v1 = !schemes.v1)) })
+                SoftChip(label = "v2 Block", selected = schemes.v2, onClick = { onUpdateSigningSchemes(schemes.copy(v2 = !schemes.v2)) })
+                SoftChip(label = "v3 Rotation", selected = schemes.v3, onClick = { onUpdateSigningSchemes(schemes.copy(v3 = !schemes.v3)) })
+            }
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier

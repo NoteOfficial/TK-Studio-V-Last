@@ -8,7 +8,14 @@ import java.io.StringReader
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
 import java.util.zip.ZipInputStream
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.roundToInt
 
@@ -147,6 +154,111 @@ object UtilityToolsEngine {
 
     fun urlEncode(text: String): String = URLEncoder.encode(text, "UTF-8")
     fun urlDecode(text: String): Result<String> = runCatching { URLDecoder.decode(text, "UTF-8") }
+
+    fun hexEncode(text: String): String =
+        text.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+
+    fun hexDecode(hexInput: String): Result<String> = runCatching {
+        val clean = hexInput.trim().replace(Regex("\\s+"), "").removePrefix("0x").removePrefix("0X")
+        require(clean.isNotEmpty() && clean.length % 2 == 0) { "Hex input must have an even number of hex digits." }
+        val bytes = ByteArray(clean.length / 2) { idx ->
+            clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+        }
+        String(bytes, Charsets.UTF_8)
+    }
+
+    fun computeHmacSha256(secretKey: String, payload: String): Result<String> = runCatching {
+        require(secretKey.isNotEmpty()) { "HMAC secret key cannot be empty." }
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secretKey.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        val digest = mac.doFinal(payload.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        val b64 = KeyVaultCrypto.encodeBase64(digest)
+        "HMAC-SHA256 (Hex):\n$hex\n\nHMAC-SHA256 (Base64):\n$b64"
+    }
+
+    fun decodeJwt(tokenInput: String): Result<String> = runCatching {
+        val parts = tokenInput.trim().split(".")
+        require(parts.size in 2..3 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+            "Expected JWT format: header.payload[.signature]"
+        }
+        fun decodeB64Url(seg: String): String {
+            val std = seg.replace('-', '+').replace('_', '/')
+            val padLen = (4 - (std.length % 4)) % 4
+            val padded = std + "=".repeat(padLen)
+            return String(KeyVaultCrypto.decodeBase64(padded), Charsets.UTF_8)
+        }
+        val headerRaw = decodeB64Url(parts[0])
+        val payloadRaw = decodeB64Url(parts[1])
+        val headerPretty = runCatching { JSONObject(headerRaw).toString(2) }.getOrDefault(headerRaw)
+        val payloadObj = runCatching { JSONObject(payloadRaw) }.getOrNull()
+        val payloadPretty = payloadObj?.toString(2) ?: payloadRaw
+        val expSec = payloadObj?.optLong("exp", -1L)?.takeIf { it > 0L }
+        val iatSec = payloadObj?.optLong("iat", -1L)?.takeIf { it > 0L }
+        val utcFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        buildString {
+            appendLine("=== HEADER ===")
+            appendLine(headerPretty)
+            appendLine()
+            appendLine("=== PAYLOAD ===")
+            appendLine(payloadPretty)
+            if (iatSec != null || expSec != null) {
+                appendLine()
+                appendLine("=== TIMESTAMPS ===")
+                iatSec?.let { appendLine("iat: ${utcFmt.format(Date(it * 1000L))}") }
+                expSec?.let {
+                    val nowSec = System.currentTimeMillis() / 1000L
+                    val state = if (nowSec > it) "EXPIRED" else "ACTIVE (${it - nowSec}s remaining)"
+                    appendLine("exp: ${utcFmt.format(Date(it * 1000L))} [$state]")
+                }
+            }
+            if (parts.size == 3 && parts[2].isNotBlank()) {
+                appendLine()
+                append("Signature segment: ${parts[2].length} chars (not verified offline without JWK/secret)")
+            }
+        }.trimEnd()
+    }
+
+    fun generateUuidAndConvertTimestamp(input: String = ""): Result<String> = runCatching {
+        val uuid = UUID.randomUUID().toString()
+        val trimmed = input.trim()
+        val utcFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS 'UTC'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val localFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US)
+
+        val epochMillis: Long = when {
+            trimmed.isEmpty() -> System.currentTimeMillis()
+            trimmed.toLongOrNull() != null -> {
+                val n = trimmed.toLong()
+                if (kotlin.math.abs(n) < 10_000_000_000L) n * 1000L else n
+            }
+            else -> {
+                val patterns = listOf(
+                    "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                    "yyyy-MM-dd HH:mm:ss",
+                    "yyyy-MM-dd"
+                )
+                patterns.firstNotNullOfOrNull { pat ->
+                    runCatching {
+                        SimpleDateFormat(pat, Locale.US).apply {
+                            timeZone = TimeZone.getTimeZone("UTC")
+                        }.parse(trimmed)?.time
+                    }.getOrNull()
+                } ?: throw IllegalArgumentException("Enter epoch seconds/millis or YYYY-MM-DD HH:MM:SS")
+            }
+        }
+        val d = Date(epochMillis)
+        buildString {
+            appendLine("Generated UUIDv4: $uuid")
+            appendLine("Epoch (ms):       $epochMillis")
+            appendLine("Epoch (s):        ${epochMillis / 1000L}")
+            appendLine("UTC ISO:          ${utcFmt.format(d)}")
+            append("Local Time:       ${localFmt.format(d)}")
+        }
+    }
 
     /**
      * Inspects a ZIP archive stream safely without writing extracted bytes to disk.

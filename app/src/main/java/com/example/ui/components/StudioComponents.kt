@@ -141,8 +141,9 @@ fun GlassCard(
     val p = StudioTheme.palette
     val motion = StudioTheme.motion
     val shape: Shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val borderAlpha = (0.35f * motion.glowIntensity).coerceIn(0.15f, 0.75f)
-    val borderColor = glowAccent?.copy(alpha = borderAlpha) ?: p.border
+    val borderAlpha = ((if (p.isDark) 0.42f else 0.36f) * motion.glowIntensity).coerceIn(0.18f, 0.78f)
+    val borderColor = glowAccent?.copy(alpha = borderAlpha)
+        ?: if (p.isDark) p.border else p.primary.copy(alpha = 0.18f)
     val bgBrush = remember(p.glassSurface, p.card, p.isDark, motion.glassOpacity) {
         val topAlpha = if (p.isDark) motion.glassOpacity.coerceIn(0.55f, 1f) else (motion.glassOpacity + 0.08f).coerceIn(0.65f, 1f)
         val bottomAlpha = (topAlpha - 0.10f).coerceIn(0.5f, 0.98f)
@@ -150,6 +151,18 @@ fun GlassCard(
             colors = listOf(
                 p.glassSurface.copy(alpha = topAlpha),
                 p.card.copy(alpha = bottomAlpha)
+            )
+        )
+    }
+    val topHighlightBrush = remember(glowAccent, p.primary, p.highlight, p.isDark) {
+        val accentEdge = (glowAccent ?: p.primary).copy(alpha = if (p.isDark) 0.38f else 0.24f)
+        Brush.horizontalGradient(
+            colors = listOf(
+                Color.Transparent,
+                accentEdge,
+                p.highlight,
+                accentEdge,
+                Color.Transparent
             )
         )
     }
@@ -162,8 +175,11 @@ fun GlassCard(
         val pressed by interactionSource.collectIsPressedAsState()
         val scaleMod = if (!motion.reduceMotion && !motion.lowPerformanceMode) {
             val scale by animateFloatAsState(
-                targetValue = if (pressed) 0.982f else 1f,
-                animationSpec = tween(durationMillis = 120),
+                targetValue = if (pressed) 0.980f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
                 label = "glassScale"
             )
             Modifier.graphicsLayer {
@@ -180,11 +196,11 @@ fun GlassCard(
         )
     } else Modifier
 
-    val shadowMod = if (p.isDark && glowAccent != null && !motion.lowPerformanceMode) {
+    val shadowMod = if (!motion.lowPerformanceMode && (p.isDark && glowAccent != null || !p.isDark)) {
         Modifier.shadow(
-            elevation = 6.dp,
+            elevation = if (glowAccent != null) 7.dp else 4.dp,
             shape = shape,
-            ambientColor = glowAccent,
+            ambientColor = (glowAccent ?: p.primary).copy(alpha = if (p.isDark) 0.45f else 0.14f),
             spotColor = p.neuShadowDark
         )
     } else Modifier
@@ -197,12 +213,12 @@ fun GlassCard(
             .border(width = 1.dp, color = borderColor, shape = shape)
             .then(interactiveMod)
     ) {
-        // Subtle top glass specular highlight
+        // Subtle top glass specular highlight blended with theme accent
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(p.highlight)
+                .background(topHighlightBrush)
                 .align(Alignment.TopCenter)
         )
         Column(
@@ -288,8 +304,11 @@ fun SoftControl(
     val pressed by interactionSource.collectIsPressedAsState()
     val scaleMod = if (!motion.reduceMotion && !motion.lowPerformanceMode) {
         val scale by animateFloatAsState(
-            targetValue = if (pressed) 0.965f else 1f,
-            animationSpec = tween(durationMillis = 110),
+            targetValue = if (pressed) 0.960f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
             label = "softScale"
         )
         Modifier.graphicsLayer {
@@ -299,9 +318,14 @@ fun SoftControl(
     } else Modifier
 
     val effectiveInset = inset || pressed
-    val bg = if (effectiveInset) p.elevated else p.raised
+    val bg = when {
+        effectiveInset && accent != null -> accent.copy(alpha = if (p.isDark) 0.18f else 0.14f)
+        effectiveInset -> p.elevated
+        else -> p.raised
+    }
     val borderTopLeft = if (effectiveInset) p.neuShadowDark else p.neuShadowLight
-    val borderColor = accent?.copy(alpha = 0.4f) ?: borderTopLeft.copy(alpha = 0.65f)
+    val borderColor = accent?.copy(alpha = if (p.isDark) 0.62f else 0.55f)
+        ?: if (p.isDark) borderTopLeft.copy(alpha = 0.65f) else p.primary.copy(alpha = 0.22f)
     val shadowMod = if (p.isDark && !motion.lowPerformanceMode && !effectiveInset) {
         Modifier.shadow(
             elevation = 4.dp,
@@ -424,10 +448,29 @@ fun StudioPrimaryButton(
     enabled: Boolean = true
 ) {
     val p = StudioTheme.palette
+    val motion = StudioTheme.motion
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scaleMod = if (!motion.reduceMotion && !motion.lowPerformanceMode && enabled) {
+        val scale by animateFloatAsState(
+            targetValue = if (pressed) 0.970f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "primaryBtnScale"
+        )
+        Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+    } else Modifier
     Button(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, p.cyan.copy(alpha = if (enabled) (if (p.isDark) 0.35f else 0.25f) else 0.10f)),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = p.primary,
@@ -435,7 +478,9 @@ fun StudioPrimaryButton(
             disabledContainerColor = p.raised,
             disabledContentColor = p.textSecondary
         ),
-        modifier = modifier.defaultMinSize(minHeight = 48.dp)
+        modifier = modifier
+            .then(scaleMod)
+            .defaultMinSize(minHeight = 48.dp)
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -454,17 +499,37 @@ fun StudioSecondaryButton(
     enabled: Boolean = true
 ) {
     val p = StudioTheme.palette
+    val motion = StudioTheme.motion
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scaleMod = if (!motion.reduceMotion && !motion.lowPerformanceMode && enabled) {
+        val scale by animateFloatAsState(
+            targetValue = if (pressed) 0.975f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "secondaryBtnScale"
+        )
+        Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+    } else Modifier
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, p.border),
+        border = BorderStroke(1.dp, p.primary.copy(alpha = if (p.isDark) 0.32f else 0.26f)),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = p.raised.copy(alpha = 0.65f),
+            containerColor = p.raised.copy(alpha = if (p.isDark) 0.72f else 0.85f),
             contentColor = p.text
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        modifier = modifier.defaultMinSize(minHeight = 48.dp)
+        modifier = modifier
+            .then(scaleMod)
+            .defaultMinSize(minHeight = 48.dp)
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, tint = p.cyan, modifier = Modifier.size(18.dp))
@@ -706,7 +771,7 @@ fun StudioSearchBar(
                 )
             }
             if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.minimumInteractiveComponentSize()) {
                     Icon(Icons.Rounded.Close, contentDescription = tr("Clear search"), tint = p.textSecondary, modifier = Modifier.size(18.dp))
                 }
             }

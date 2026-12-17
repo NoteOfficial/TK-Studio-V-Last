@@ -341,7 +341,21 @@ enum class BuildStage(val label: String) {
 enum class BuildOutputFormat(val label: String, val extLabel: String) {
     APK("Signed APK (.apk)", ".apk"),
     AAB("App Bundle (.aab)", ".aab"),
-    APK_AND_AAB("APK + AAB Both", ".apk + .aab")
+    APK_AND_AAB("APK + AAB Both", ".apk + .aab"),
+    DEX_ZIP("DEX + ZIP Package", ".zip")
+}
+
+data class SigningSchemeSelection(
+    val v1: Boolean = true,
+    val v2: Boolean = true,
+    val v3: Boolean = true
+) {
+    fun hasAny(): Boolean = v1 || v2 || v3
+    fun summaryLabel(): String = listOfNotNull(
+        if (v1) "v1" else null,
+        if (v2) "v2" else null,
+        if (v3) "v3" else null
+    ).joinToString("+").ifBlank { "Unsigned" }
 }
 
 data class BuildConfigSpec(
@@ -357,6 +371,10 @@ data class BuildConfigSpec(
     val enableJs: Boolean = true,
     val domStorage: Boolean = true,
     val allowlistDomains: String = "",
+    val wapUrl: String = "",
+    val customIconPath: String = "",
+    val customPermissions: List<String> = listOf("android.permission.INTERNET"),
+    val signingSchemes: SigningSchemeSelection = SigningSchemeSelection(),
     val signingAlias: String = "",
     val outputFileName: String = "",
     val compressionLevel: Int = 6,

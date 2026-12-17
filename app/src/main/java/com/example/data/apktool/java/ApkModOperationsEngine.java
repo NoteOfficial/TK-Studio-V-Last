@@ -325,7 +325,14 @@ public final class ApkModOperationsEngine {
                             "Select a valid .apk package."
                     );
                 }
-                byte[] patchedManifest = BinaryXmlEditorEngine.applyQuickEdit(readAll(zip.getInputStream(manifestEntry)), spec);
+                byte[] rawManifestBytes = readAll(zip.getInputStream(manifestEntry));
+                if (Boolean.TRUE.equals(spec.enableDocumentsProvider) && callback != null) {
+                    BinaryXmlEditorEngine.QuickEditInfo checkInfo = BinaryXmlEditorEngine.inspectManifestQuickEdit(rawManifestBytes);
+                    if (!checkInfo.hasDocumentsProvider) {
+                        callback.onLog("WARN", "No DocumentsProvider class in DEX — skipped injecting stub <provider> to keep APK launch crash-free.");
+                    }
+                }
+                byte[] patchedManifest = BinaryXmlEditorEngine.applyQuickEdit(rawManifestBytes, spec);
                 boolean requireStoredSo = Boolean.FALSE.equals(BinaryXmlSplitCleaner.readExtractNativeLibs(patchedManifest));
                 ZipEntry mOut = new ZipEntry("AndroidManifest.xml");
                 mOut.setMethod(ZipEntry.DEFLATED);
@@ -754,7 +761,7 @@ public final class ApkModOperationsEngine {
 
     private static boolean isLauncherIconEntry(String name) {
         String l = name.toLowerCase(Locale.US);
-        return (l.contains("ic_launcher") && !l.contains("ic_launcher_round")) &&
+        return (l.contains("ic_launcher") && !l.contains("ic_launcher_background") && !l.contains("ic_launcher_monochrome")) &&
                 (l.endsWith(".png") || l.endsWith(".webp"));
     }
 

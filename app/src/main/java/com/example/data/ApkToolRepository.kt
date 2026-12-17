@@ -12,6 +12,7 @@ import com.example.model.ApkComparisonResult
 import com.example.model.ApkEntryInfo
 import com.example.model.ApkInspectionReport
 import com.example.model.ApkSigningCertInfo
+import com.example.model.SigningSchemeSelection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -269,8 +270,12 @@ class ApkToolRepository(private val context: Context) {
 
             val sigSchemes = mutableListOf<String>()
             if (hasMetaInfSig) sigSchemes.add("v1 (JAR Signature)")
-            val hasV2Block = detectApkSigBlockV2(file)
-            if (hasV2Block) sigSchemes.add("v2/v3 (APK Signature Block)")
+            val blockProbe = ApkSignerEngine.detectSignatureSchemes(file)
+            if (blockProbe.hasV2) sigSchemes.add("v2 (APK Signature Block)")
+            if (blockProbe.hasV3) sigSchemes.add("v3 (Key Rotation Block)")
+            if (blockProbe.hasSigningBlockMagic && !blockProbe.hasV2 && !blockProbe.hasV3) {
+                sigSchemes.add("APK Sig Block 42 (Custom)")
+            }
 
             val certs = extractSigningCertificates(pkgInfo).ifEmpty {
                 extractFallbackCertificatesFromBlobs(metaInfCertBlocks)
@@ -340,17 +345,35 @@ class ApkToolRepository(private val context: Context) {
     suspend fun signApkFile(
         sourceFile: File,
         key: com.example.model.SigningKeyInfo?,
-        password: String
+        password: String,
+        schemes: SigningSchemeSelection = SigningSchemeSelection()
     ): Result<ApkSignSummary> = withContext(Dispatchers.IO) {
         runCatching {
             val base = sourceFile.nameWithoutExtension.removeSuffix("_signed")
             val outFile = File(cacheApkDir, "${base}_signed.apk")
             if (key != null) {
                 require(password.isNotBlank()) { "Keystore password required for '${key.alias}'." }
-                ApkSignerEngine.signApkWithStoredVaultKey(context.filesDir, sourceFile, outFile, key, password).getOrThrow()
+                ApkSignerEngine.signApkWithStoredVaultKey(
+                    contextFilesDir = context.filesDir,
+                    inputApk = sourceFile,
+                    outputApk = outFile,
+                    key = key,
+                    password = password,
+                    schemes = schemes
+                ).getOrThrow()
             } else {
-                val kp = ApkSignerEngine.generateQuickDevKeyPair("EC")
-                ApkSignerEngine.signApk(sourceFile, outFile, kp.private, kp.public, null, alignFirst = true).getOrThrow()
+                val (kp, _) = ApkSignerEngine.loadOrCreatePersistentDebugKeyPair(
+                    File(context.filesDir, "tkstudio/keys")
+                )
+                ApkSignerEngine.signApk(
+                    inputApk = sourceFile,
+                    outputApk = outFile,
+                    privateKey = kp.private,
+                    publicKey = kp.public,
+                    subjectDnSpec = null,
+                    alignFirst = true,
+                    schemes = schemes
+                ).getOrThrow()
             }
         }
     }

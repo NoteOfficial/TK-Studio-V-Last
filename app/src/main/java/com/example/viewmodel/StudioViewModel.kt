@@ -94,6 +94,7 @@ import com.example.model.ProjectType
 import com.example.model.ResourceAuditItem
 import com.example.model.SecurityFinding
 import com.example.model.SigningKeyInfo
+import com.example.model.SigningSchemeSelection
 import com.example.model.StudioEventLogger
 import com.example.model.ToolchainEnvironmentReport
 import com.example.model.ToolchainItem
@@ -179,6 +180,7 @@ data class StudioUiState(
     val apkError: String? = null,
     val apkToolSection: ApkToolSubSection = ApkToolSubSection.INSPECTOR,
     val apkSignOutputEnabled: Boolean = true,
+    val apkSigningSchemes: SigningSchemeSelection = SigningSchemeSelection(),
     val apkStripJunkEnabled: Boolean = true,
     val apkExecutionLogs: List<ApkToolLogLine> = emptyList(),
     val apkDiagnostic: ApkToolDiagnostic? = null,
@@ -1778,16 +1780,17 @@ run_module()
 
     fun signPrimaryApk(key: SigningKeyInfo?, password: String) {
         val path = _uiState.value.primaryApkReport?.filePath ?: return
+        val schemes = _uiState.value.apkSigningSchemes
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isInspectingApk = true,
-                    apkTaskLabel = "Signing APK (v1 JAR + v2 Block)",
+                    apkTaskLabel = "Signing APK (${schemes.summaryLabel()})",
                     apkTaskProgress = null,
                     apkError = null
                 )
             }
-            apkRepo.signApkFile(File(path), key, password).onSuccess { summary ->
+            apkRepo.signApkFile(File(path), key, password, schemes).onSuccess { summary ->
                 appendApkLog("SIGN", "Signed ${summary.outputFile.name} (${summary.schemesApplied.joinToString(" + ")})")
                 inspectApkFile(summary.outputFile, isSecondary = false)
                 showMessage("Signed ${summary.outputFile.name} (${summary.schemesApplied.joinToString(" + ")})")
@@ -1807,6 +1810,14 @@ run_module()
     fun setApkSignOutputEnabled(enabled: Boolean) {
         _uiState.update { it.copy(apkSignOutputEnabled = enabled) }
         updateSettings { it.copy(antiSplitSignAfterMerge = enabled) }
+    }
+
+    fun setApkSigningSchemes(schemes: SigningSchemeSelection) {
+        if (!schemes.hasAny()) {
+            showMessage("Keep at least one APK signature scheme enabled (v1, v2, or v3).", isError = true)
+            return
+        }
+        _uiState.update { it.copy(apkSigningSchemes = schemes) }
     }
 
     fun setApkStripJunkEnabled(enabled: Boolean) {
@@ -1982,6 +1993,7 @@ run_module()
                 signOutput = signEnabled,
                 signingKey = key,
                 signingPassword = password,
+                schemes = _uiState.value.apkSigningSchemes,
                 selectedSplitNames = effectiveSelected,
                 forceMergeMismatched = cfg.antiSplitForceMismatched,
                 customSuffix = cfg.antiSplitSuffix,
@@ -2035,6 +2047,7 @@ run_module()
                 signOutput = signEnabled,
                 signingKey = key,
                 signingPassword = password,
+                schemes = _uiState.value.apkSigningSchemes,
                 forceMergeMismatched = cfg.antiSplitForceMismatched,
                 customSuffix = cfg.antiSplitSuffix,
                 onLog = { lvl, msg -> appendApkLog(lvl, msg) },
@@ -2110,6 +2123,7 @@ run_module()
                 stripJunk = stripJunk,
                 signingKey = key,
                 signingPassword = password,
+                schemes = _uiState.value.apkSigningSchemes,
                 onLog = { lvl, msg -> appendApkLog(lvl, msg) },
                 onProgress = { label, frac ->
                     _uiState.update { it.copy(apkTaskLabel = label, apkTaskProgress = frac) }
@@ -2187,9 +2201,9 @@ run_module()
 
     fun pickQuickEditCustomIcon(uri: Uri) {
         viewModelScope.launch {
-            apkAdvancedBridge.copyIncomingUriToWorkFile(uri, "custom_icon_${System.currentTimeMillis()}.png").onSuccess { f ->
+            apkAdvancedBridge.copyAndTranscodeIconToPng(uri).onSuccess { f ->
                 _uiState.update { it.copy(quickEditCustomIconFile = f) }
-                appendApkLog("INFO", "Selected custom launcher icon: ${f.name}")
+                appendApkLog("INFO", "Prepared PNG launcher icon: ${f.name}")
             }.onFailure { err ->
                 showMessage("Icon read failed: ${err.message}", isError = true)
             }
@@ -2227,6 +2241,7 @@ run_module()
                 signOutput = signOutput,
                 signingKey = signingKey,
                 signingPassword = signingPassword,
+                schemes = _uiState.value.apkSigningSchemes,
                 outputTag = outputTag,
                 onLog = { lvl, msg -> appendApkLog(lvl, msg) },
                 onProgress = { lbl, frac -> _uiState.update { it.copy(apkTaskLabel = lbl, apkTaskProgress = frac) } }
@@ -2288,6 +2303,7 @@ run_module()
                 signOutput = signOutput,
                 signingKey = signingKey,
                 signingPassword = signingPassword,
+                schemes = _uiState.value.apkSigningSchemes,
                 onLog = { lvl, msg -> appendApkLog(lvl, msg) },
                 onProgress = { lbl, frac -> _uiState.update { it.copy(apkTaskLabel = lbl, apkTaskProgress = frac) } }
             ).onSuccess { modReport ->
@@ -2343,6 +2359,7 @@ run_module()
                 signOutput = signOutput,
                 signingKey = signingKey,
                 signingPassword = signingPassword,
+                schemes = _uiState.value.apkSigningSchemes,
                 onLog = { lvl, msg -> appendApkLog(lvl, msg) },
                 onProgress = { lbl, frac -> _uiState.update { it.copy(apkTaskLabel = lbl, apkTaskProgress = frac) } }
             ).onSuccess { modReport ->
@@ -2373,6 +2390,7 @@ run_module()
                 signOutput = signOutput,
                 signingKey = signingKey,
                 signingPassword = signingPassword,
+                schemes = _uiState.value.apkSigningSchemes,
                 onLog = { lvl, msg -> appendApkLog(lvl, msg) },
                 onProgress = { lbl, frac -> _uiState.update { it.copy(apkTaskLabel = lbl, apkTaskProgress = frac) } }
             ).onSuccess { modReport ->
@@ -2433,6 +2451,52 @@ run_module()
     fun updateBuildConfigSpec(spec: BuildConfigSpec) {
         _uiState.update { it.copy(buildConfigSpec = spec) }
         refreshBuildDiagnostics(_uiState.value.selectedBuildProjectId)
+    }
+
+    fun copyCustomBuildIcon(uri: Uri) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val iconDir = File(ctx.filesDir, "tkstudio/build_icons").apply { mkdirs() }
+                    val outFile = File(iconDir, "icon_${System.currentTimeMillis()}.png")
+                    val decoded = ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                        android.graphics.BitmapFactory.decodeStream(stream)
+                    } ?: throw IllegalArgumentException("Unable to decode selected image")
+                    val size = 512
+                    val scaled = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(scaled)
+                    val srcW = decoded.width.coerceAtLeast(1)
+                    val srcH = decoded.height.coerceAtLeast(1)
+                    val scale = maxOf(size.toFloat() / srcW, size.toFloat() / srcH)
+                    val drawW = srcW * scale
+                    val drawH = srcH * scale
+                    val left = (size - drawW) / 2f
+                    val top = (size - drawH) / 2f
+                    canvas.drawBitmap(
+                        decoded,
+                        null,
+                        android.graphics.RectF(left, top, left + drawW, top + drawH),
+                        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+                    )
+                    java.io.FileOutputStream(outFile).use { fos ->
+                        scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos)
+                    }
+                    decoded.recycle()
+                    scaled.recycle()
+                    outFile
+                }
+            }
+            savedPath.onSuccess { file ->
+                _uiState.update { st ->
+                    st.copy(buildConfigSpec = st.buildConfigSpec.copy(customIconPath = file.absolutePath))
+                }
+                refreshBuildDiagnostics(_uiState.value.selectedBuildProjectId)
+                showMessage("Custom app icon ready (${file.length() / 1024} KB)")
+            }.onFailure { err ->
+                showMessage("Custom icon failed: ${err.message}", isError = true)
+            }
+        }
     }
 
     fun refreshPreflight(projectId: String? = _uiState.value.selectedBuildProjectId) {

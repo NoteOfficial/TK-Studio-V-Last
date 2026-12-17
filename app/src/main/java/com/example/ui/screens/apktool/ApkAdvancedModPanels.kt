@@ -79,7 +79,15 @@ fun ApkCloneToolPanel(
 ) {
     val p = StudioTheme.palette
     var newPkg by remember(data.packageName) { mutableStateOf("${data.packageName}.clone") }
-    var newLabel by remember(data.appName) { mutableStateOf("${data.appName} Clone") }
+    var newLabel by remember(data.appName) {
+        mutableStateOf(
+            if (data.appName.isBlank() || data.appName.trim().startsWith("@0x")) {
+                "Cloned App"
+            } else {
+                "${data.appName} Clone"
+            }
+        )
+    }
     var rewriteProviders by remember { mutableStateOf(true) }
     var selectedKey by remember { mutableStateOf<SigningKeyInfo?>(null) }
     var password by remember { mutableStateOf("") }
@@ -597,7 +605,15 @@ fun ApkManifestFlagsPanel(
         FlagToggleRow("android:allowBackup", allowBackup) { allowBackup = it }
         FlagToggleRow("android:usesCleartextTraffic", cleartext) { cleartext = it }
         FlagToggleRow(tr("Adapt for Android TV"), androidTv) { androidTv = it }
-        FlagToggleRow(tr("Inject DocumentsProvider (File Storage Bridge)"), docsProvider) { docsProvider = it }
+        FlagToggleRow(tr("Export DocumentsProvider (If present in DEX)"), docsProvider) { docsProvider = it }
+        if (docsProvider && !data.hasDocumentsProvider) {
+            Text(
+                tr("Exports existing DocumentsProvider tags safely without injecting missing DEX classes."),
+                style = MaterialTheme.typography.labelSmall,
+                color = p.warning,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+        }
         Spacer(Modifier.height(10.dp))
         SigningKeyRowPicker(signingKeys, selectedKey, password, { selectedKey = it }, { password = it })
         Spacer(Modifier.height(12.dp))

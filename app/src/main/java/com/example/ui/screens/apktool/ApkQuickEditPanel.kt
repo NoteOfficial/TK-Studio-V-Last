@@ -253,6 +253,9 @@ fun ApkQuickEditPanel(
             value = appName,
             onValueChange = { appName = it },
             label = { Text(tr("App name")) },
+            supportingText = if (appName.trim().startsWith("@0x")) {
+                { Text(tr("Resource reference preserved — type custom name to replace"), color = p.cyan) }
+            } else null,
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()

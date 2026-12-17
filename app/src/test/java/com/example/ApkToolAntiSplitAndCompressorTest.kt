@@ -923,7 +923,7 @@ class ApkToolAntiSplitAndCompressorTest {
             assertFalse(editedInfo.allowBackup)
             assertTrue(editedInfo.usesCleartextTraffic)
             assertTrue(editedInfo.androidTvAdapted)
-            assertTrue(editedInfo.hasDocumentsProvider)
+            assertFalse("Must not inject phantom TkDocumentsProvider into third-party APK", editedInfo.hasDocumentsProvider)
             assertTrue(editedInfo.permissions.contains("android.permission.VIBRATE"))
             assertTrue(editedInfo.providerAuthorities.contains("com.tkofficial.demoapp.clone.fileprovider"))
 

@@ -70,14 +70,15 @@ object ZipAlignEngine {
 
                     val nameBytesLen = srcEntry.name.toByteArray(StandardCharsets.UTF_8).size
                     val isSo = srcEntry.name.endsWith(".so", ignoreCase = true)
-                    val isUncompressed = srcEntry.method == ZipEntry.STORED
+                    val isUncompressed = srcEntry.method == ZipEntry.STORED ||
+                        srcEntry.name.equals("resources.arsc", ignoreCase = true)
 
                     val outEntry = ZipEntry(srcEntry.name)
                     if (srcEntry.time > 0L) outEntry.time = srcEntry.time
 
                     if (isUncompressed) {
-                        var entrySize = srcEntry.size
-                        var entryCrc = srcEntry.crc
+                        var entrySize = if (srcEntry.method == ZipEntry.STORED) srcEntry.size else -1L
+                        var entryCrc = if (srcEntry.method == ZipEntry.STORED) srcEntry.crc else -1L
                         if (entrySize < 0L || entryCrc < 0L) {
                             val crcCalc = CRC32()
                             var total = 0L

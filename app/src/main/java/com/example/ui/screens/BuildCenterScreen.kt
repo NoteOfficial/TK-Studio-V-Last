@@ -1,10 +1,15 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,19 +20,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -47,6 +56,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -63,6 +75,7 @@ import com.example.model.BuildProfile
 import com.example.model.BuildRecord
 import com.example.model.BuildReportFormat
 import com.example.model.ProjectType
+import com.example.model.SigningSchemeSelection
 import com.example.ui.components.BuildDiagnosticsCard
 import com.example.ui.components.CircuitBuildLoader
 import com.example.ui.components.EmptyStateView
@@ -88,6 +101,7 @@ fun BuildCenterScreen(
     onSelectMode: (BuildMode) -> Unit,
     onSelectProfile: (BuildProfile) -> Unit,
     onUpdateConfig: (BuildConfigSpec) -> Unit,
+    onPickCustomIconUri: (Uri) -> Unit = {},
     onApplyAutoConfig: () -> Unit,
     onApplyNativeSafeRepair: (String) -> Unit,
     onSetupAndroidCiWorkflow: (String) -> Unit,
@@ -112,6 +126,13 @@ fun BuildCenterScreen(
     BackHandler { onBack() }
 
     var pendingSaveFile by remember { mutableStateOf<File?>(null) }
+    val pickCustomIconLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onPickCustomIconUri(uri)
+        }
+    }
     val saveApkLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
     ) { destUri ->
@@ -284,6 +305,7 @@ fun BuildCenterScreen(
                         BuildOutputFormat.APK -> "Signed installable Android .apk package"
                         BuildOutputFormat.AAB -> "Signed Android App Bundle (.aab) with BundleConfig.pb, proto manifest & resources"
                         BuildOutputFormat.APK_AND_AAB -> "Builds both signed .apk + signed .aab together"
+                        BuildOutputFormat.DEX_ZIP -> "Offline classes.dex + binary AXML + resources.arsc + SHA256SUMS ZIP bundle"
                     }
                 ),
                 style = MaterialTheme.typography.bodySmall,
@@ -443,12 +465,142 @@ fun BuildCenterScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     OutlinedTextField(
+                        value = cfg.wapUrl,
+                        onValueChange = { onUpdateConfig(cfg.copy(wapUrl = it)) },
+                        label = { Text(tr("Live HTTPS Website URL (Web-to-APK, optional)")) },
+                        placeholder = { Text("https://example.com") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("build_wap_url_input")
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
                         value = cfg.outputFileName,
                         onValueChange = { onUpdateConfig(cfg.copy(outputFileName = it)) },
                         label = { Text(tr("Custom Output Filename (optional)")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Text(tr("Custom App Icon (512px PNG)"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+                    Spacer(Modifier.height(4.dp))
+                    val customIconBitmap = remember(cfg.customIconPath) {
+                        cfg.customIconPath.takeIf { it.isNotBlank() }?.let { path ->
+                            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (customIconBitmap != null) {
+                            Image(
+                                bitmap = customIconBitmap,
+                                contentDescription = tr("Custom launcher icon preview"),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, p.cyan, RoundedCornerShape(12.dp))
+                            )
+                        }
+                        SoftChip(
+                            label = if (customIconBitmap != null) "Change Icon" else "Pick Icon",
+                            selected = customIconBitmap != null,
+                            icon = Icons.Rounded.Image,
+                            onClick = {
+                                pickCustomIconLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.testTag("build_pick_custom_icon_button")
+                        )
+                        if (cfg.customIconPath.isNotBlank()) {
+                            SoftChip(
+                                label = "Reset Icon",
+                                selected = false,
+                                icon = Icons.Rounded.Clear,
+                                onClick = { onUpdateConfig(cfg.copy(customIconPath = "")) },
+                                modifier = Modifier.testTag("build_reset_custom_icon_button")
+                            )
+                        }
+                    }
+                    if (cfg.outputFormat != BuildOutputFormat.DEX_ZIP) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(tr("APK Signature Schemes (v1 / v2 / v3)"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SoftChip(
+                                label = "v1 JAR",
+                                selected = cfg.signingSchemes.v1,
+                                onClick = {
+                                    val next = cfg.signingSchemes.copy(v1 = !cfg.signingSchemes.v1)
+                                    if (next.hasAny()) onUpdateConfig(cfg.copy(signingSchemes = next))
+                                },
+                                modifier = Modifier.testTag("build_scheme_v1")
+                            )
+                            SoftChip(
+                                label = "v2 Block",
+                                selected = cfg.signingSchemes.v2,
+                                onClick = {
+                                    val next = cfg.signingSchemes.copy(v2 = !cfg.signingSchemes.v2)
+                                    if (next.hasAny()) onUpdateConfig(cfg.copy(signingSchemes = next))
+                                },
+                                modifier = Modifier.testTag("build_scheme_v2")
+                            )
+                            SoftChip(
+                                label = "v3 Rotation",
+                                selected = cfg.signingSchemes.v3,
+                                onClick = {
+                                    val next = cfg.signingSchemes.copy(v3 = !cfg.signingSchemes.v3)
+                                    if (next.hasAny()) onUpdateConfig(cfg.copy(signingSchemes = next))
+                                },
+                                modifier = Modifier.testTag("build_scheme_v3")
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(tr("Manifest Permissions"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+                    val availablePerms = remember {
+                        listOf(
+                            "android.permission.INTERNET" to "INTERNET",
+                            "android.permission.ACCESS_NETWORK_STATE" to "NETWORK_STATE",
+                            "android.permission.CAMERA" to "CAMERA",
+                            "android.permission.RECORD_AUDIO" to "RECORD_AUDIO",
+                            "android.permission.ACCESS_FINE_LOCATION" to "FINE_LOCATION",
+                            "android.permission.POST_NOTIFICATIONS" to "NOTIFICATIONS",
+                            "android.permission.VIBRATE" to "VIBRATE"
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        availablePerms.forEach { (permFull, shortLbl) ->
+                            val active = permFull in cfg.customPermissions
+                            SoftChip(
+                                label = shortLbl,
+                                selected = active,
+                                onClick = {
+                                    val nextList = if (active) {
+                                        cfg.customPermissions - permFull
+                                    } else {
+                                        (cfg.customPermissions + permFull).distinct()
+                                    }
+                                    onUpdateConfig(cfg.copy(customPermissions = nextList))
+                                },
+                                modifier = Modifier.testTag("build_perm_${shortLbl.lowercase()}")
+                            )
+                        }
+                    }
                     if (state.signingKeys.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text(tr("Signing Key Identity"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
@@ -819,6 +971,7 @@ fun BuildCenterScreen(
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val buttonText = when {
+                            cfg.outputFormat == BuildOutputFormat.DEX_ZIP -> "Build DEX + ZIP"
                             state.selectedBuildMode == BuildMode.AUTO && cfg.outputFormat == BuildOutputFormat.APK -> str.planAndBuildLabel
                             cfg.outputFormat == BuildOutputFormat.AAB -> "Build Signed AAB"
                             cfg.outputFormat == BuildOutputFormat.APK_AND_AAB -> "Build APK + AAB"

@@ -1302,45 +1302,166 @@ object MultiLanguageLiveRuntime {
 
     private fun checkJavaSemicolons(source: String): List<LanguageDiagnostic> {
         val out = mutableListOf<LanguageDiagnostic>()
+        val rawLines = source.lines()
+        val cleanedLines = Array(rawLines.size) { "" }
+        val lineParenDepthAfter = IntArray(rawLines.size)
+        val lineInTextBlockOrComment = BooleanArray(rawLines.size)
+
         var inBlockComment = false
-        source.lines().forEachIndexed { idx, raw ->
-            var line = raw
-            if (inBlockComment) {
-                val endIdx = line.indexOf("*/")
-                if (endIdx < 0) return@forEachIndexed
-                line = line.substring(endIdx + 2)
-                inBlockComment = false
+        var inTextBlock = false
+        var parenDepth = 0
+        var braceDepth = 0
+
+        for (lineIdx in rawLines.indices) {
+            val line = rawLines[lineIdx]
+            val sb = StringBuilder()
+            var i = 0
+            val n = line.length
+            var inString = false
+            var inChar = false
+
+            if (inBlockComment || inTextBlock) {
+                lineInTextBlockOrComment[lineIdx] = true
             }
-            while (line.contains("/*")) {
-                val s = line.indexOf("/*")
-                val e = line.indexOf("*/", s + 2)
-                if (e >= 0) {
-                    line = line.removeRange(s, e + 2)
-                } else {
-                    line = line.substring(0, s)
-                    inBlockComment = true
+
+            while (i < n) {
+                val c = line[i]
+                val next = if (i + 1 < n) line[i + 1] else '\u0000'
+                val next2 = if (i + 2 < n) line[i + 2] else '\u0000'
+
+                if (inBlockComment) {
+                    if (c == '*' && next == '/') {
+                        inBlockComment = false
+                        i += 2
+                    } else {
+                        i++
+                    }
+                    continue
+                }
+                if (inTextBlock) {
+                    if (c == '"' && next == '"' && next2 == '"') {
+                        inTextBlock = false
+                        sb.append("\"\"")
+                        i += 3
+                    } else {
+                        i++
+                    }
+                    continue
+                }
+                if (inString) {
+                    if (c == '\\' && i + 1 < n) {
+                        i += 2
+                    } else if (c == '"') {
+                        inString = false
+                        sb.append('"')
+                        i++
+                    } else {
+                        i++
+                    }
+                    continue
+                }
+                if (inChar) {
+                    if (c == '\\' && i + 1 < n) {
+                        i += 2
+                    } else if (c == '\'') {
+                        inChar = false
+                        sb.append('\'')
+                        i++
+                    } else {
+                        i++
+                    }
+                    continue
+                }
+
+                if (c == '/' && next == '/') {
                     break
                 }
+                if (c == '/' && next == '*') {
+                    inBlockComment = true
+                    i += 2
+                    continue
+                }
+                if (c == '"' && next == '"' && next2 == '"') {
+                    inTextBlock = true
+                    lineInTextBlockOrComment[lineIdx] = true
+                    sb.append("\"\"")
+                    i += 3
+                    continue
+                }
+                if (c == '"') {
+                    inString = true
+                    sb.append('"')
+                    i++
+                    continue
+                }
+                if (c == '\'') {
+                    inChar = true
+                    sb.append('\'')
+                    i++
+                    continue
+                }
+
+                when (c) {
+                    '(', '[' -> parenDepth++
+                    ')', ']' -> if (parenDepth > 0) parenDepth--
+                    '{' -> braceDepth++
+                    '}' -> if (braceDepth > 0) braceDepth--
+                }
+                sb.append(c)
+                i++
             }
-            val clean = line.substringBefore("//").trim()
-            if (clean.isEmpty() || clean.startsWith("@") || clean.startsWith("case ") || clean.startsWith("default:")) {
-                return@forEachIndexed
+            cleanedLines[lineIdx] = sb.toString().trim()
+            lineParenDepthAfter[lineIdx] = parenDepth
+        }
+
+        val continuationEndTokens = listOf("->", "::", "&&", "||", "<<", ">>", "==")
+        val continuationEndChars = setOf('{', '}', ';', ',', '(', '[', '+', '-', '*', '/', '%', '&', '|', '^', '.', '?', ':', '=', '<', '>', '!', '~')
+        val continuationStartPrefixes = listOf(".", "?", ":", "&&", "||", "+", "-", "*", "/", "%", "->", "::", ")", "]", "{", ",", "else", "catch", "finally", "while", "extends", "implements", "throws", "=")
+        val statementStarterRegex = Regex("""^(?:int|long|double|float|boolean|char|byte|short|String|var|final|return|break|continue|throw|System\.out\.|if\b|for\b|while\b|switch\b|try\b|do\b|public\b|private\b|protected\b|@|\})""")
+
+        for (idx in cleanedLines.indices) {
+            if (lineInTextBlockOrComment[idx] || lineParenDepthAfter[idx] > 0) continue
+            val clean = cleanedLines[idx]
+            if (clean.isEmpty() || clean.startsWith("@") || clean.startsWith("case ") || clean == "default:") continue
+            val lastCh = clean.last()
+            if (lastCh in continuationEndChars || continuationEndTokens.any { clean.endsWith(it) }) continue
+
+            val isHeader = Regex("""^(?:if|else\s+if|else|for|while|switch|try|catch|finally|class|interface|enum|record|public|private|protected|package|import)\b""").containsMatchIn(clean)
+            if (isHeader) continue
+
+            val looksLikeCompleteOrAssign =
+                clean.startsWith("System.out.") ||
+                    clean.startsWith("return ") ||
+                    clean == "return" ||
+                    clean == "break" ||
+                    clean == "continue" ||
+                    Regex("""^(?:int|long|double|float|boolean|char|byte|short|String|var)\s+[A-Za-z_][A-Za-z0-9_]*\s*=""").containsMatchIn(clean) ||
+                    Regex("""^[A-Za-z_][A-Za-z0-9_]*\s*(?:\+\+|--|[+\-*/]?=)""").containsMatchIn(clean)
+            if (!looksLikeCompleteOrAssign) continue
+
+            // Look ahead to next non-empty cleaned line to see if this expression continues across lines
+            var nextClean = ""
+            var j = idx + 1
+            while (j < cleanedLines.size) {
+                if (cleanedLines[j].isNotEmpty()) {
+                    nextClean = cleanedLines[j]
+                    break
+                }
+                j++
             }
-            val isBlockHeader = clean.endsWith("{") || clean.endsWith("}") || clean.endsWith(";") ||
-                clean.endsWith(",") || clean.endsWith("(") || clean.endsWith("+") || clean.endsWith(".") ||
-                Regex("""^(?:if|else\s+if|else|for|while|switch|try|catch|finally|class|interface|enum|public|private|protected)\b""").containsMatchIn(clean)
-            if (!isBlockHeader && (
-                    clean.startsWith("System.out.") ||
-                        clean.startsWith("return ") ||
-                        clean == "return" ||
-                        clean == "break" ||
-                        clean == "continue" ||
-                        Regex("""^(?:int|long|double|float|boolean|String|var)\s+[A-Za-z_][A-Za-z0-9_]*\s*=""").containsMatchIn(clean) ||
-                        Regex("""^[A-Za-z_][A-Za-z0-9_]*\s*(?:\+\+|--|[+\-*/]?=)""").containsMatchIn(clean)
-                    )
-            ) {
-                out.add(LanguageDiagnostic(idx + 1, "ERROR", "Missing ';' at end of statement"))
-            }
+            val nextContinues = nextClean.isNotEmpty() && (
+                continuationStartPrefixes.any { prefix ->
+                    if (prefix.length > 1 && prefix.all { it.isLetter() }) {
+                        nextClean == prefix || nextClean.startsWith("$prefix ") || nextClean.startsWith("$prefix(") || nextClean.startsWith("$prefix{")
+                    } else {
+                        nextClean.startsWith(prefix)
+                    }
+                } ||
+                    (clean == "return" && !statementStarterRegex.containsMatchIn(nextClean))
+                )
+            if (nextContinues) continue
+
+            out.add(LanguageDiagnostic(idx + 1, "ERROR", "Missing ';' at end of statement"))
         }
         return out
     }

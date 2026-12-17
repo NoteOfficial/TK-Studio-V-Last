@@ -302,13 +302,15 @@ class TkGitController(
                     else -> "FAILED"
                 }
                 val primaryArtifactPath = when {
+                    cfg.outputFormat == com.example.model.BuildOutputFormat.DEX_ZIP && res.outputDexZipPath != null -> res.outputDexZipPath
                     cfg.outputFormat == com.example.model.BuildOutputFormat.AAB && res.outputAabPath != null -> res.outputAabPath
-                    else -> res.outputApkPath ?: res.outputAabPath
+                    else -> res.outputApkPath ?: res.outputAabPath ?: res.outputDexZipPath
                 }
                 val secondaryArtifactPath = if (res.outputApkPath != null && res.outputAabPath != null &&
                     cfg.outputFormat != com.example.model.BuildOutputFormat.AAB
                 ) res.outputAabPath else null
                 val resolvedArtifactKind = when {
+                    cfg.outputFormat == com.example.model.BuildOutputFormat.DEX_ZIP && res.outputDexZipPath != null -> "DEX_ZIP"
                     res.outputApkPath != null && res.outputAabPath != null && cfg.outputFormat == com.example.model.BuildOutputFormat.APK_AND_AAB -> "SIGNED_APK_AND_AAB"
                     primaryArtifactPath?.endsWith(".aab", ignoreCase = true) == true -> "SIGNED_AAB"
                     else -> "SIGNED_APK"
@@ -332,9 +334,13 @@ class TkGitController(
                     packageName = res.apkVerification?.packageName?.ifBlank { project.packageId } ?: project.packageId,
                     versionName = res.apkVerification?.versionName?.ifBlank { "1.0.0" } ?: "1.0.0",
                     versionCode = res.apkVerification?.versionCode?.toInt() ?: 1,
-                    signingVerified = res.success && (res.apkVerification?.signingVerified ?: (res.outputAabPath != null)),
+                    signingVerified = res.success && (res.apkVerification?.signingVerified ?: (res.outputAabPath != null || res.outputDexZipPath != null)),
                     signingSchemes = res.apkVerification?.signingSchemes?.joinToString("+")
-                        ?: if (res.outputAabPath != null) "JAR v1 (PKCS#7)" else "",
+                        ?: when {
+                            res.outputAabPath != null -> "JAR v1 (PKCS#7)"
+                            res.outputDexZipPath != null -> "SHA-256 DEX+ZIP"
+                            else -> ""
+                        },
                     certFingerprint = res.apkVerification?.certFingerprints?.firstOrNull().orEmpty(),
                     errorReportLocation = res.reportFilePath.orEmpty(),
                     logLocation = res.logFilePath.orEmpty()
@@ -363,6 +369,7 @@ class TkGitController(
                 if (res.success && primaryArtifactPath != null) {
                     val outFile = File(primaryArtifactPath)
                     val title = when (resolvedArtifactKind) {
+                        "DEX_ZIP" -> "TK Git DEX+ZIP Ready"
                         "SIGNED_AAB" -> "TK Git AAB Verified"
                         "SIGNED_APK_AND_AAB" -> "TK Git APK & AAB Verified"
                         else -> "TK Git APK Verified"
@@ -427,6 +434,7 @@ class TkGitController(
             st.copy(
                 buildConfig = st.buildConfig.copy(
                     mode = TkGitBuildMode.ADVANCED,
+                    strictOfflineMode = false,
                     allowOnDeviceUiAstFallback = true
                 )
             )

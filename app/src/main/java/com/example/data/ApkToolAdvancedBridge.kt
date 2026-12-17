@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import com.example.data.apktool.java.AntiSplitMergeEngine
@@ -23,6 +25,7 @@ import com.example.model.DexStringFinding
 import com.example.model.DexToolkitReport
 import com.example.model.InstalledAppEntry
 import com.example.model.SigningKeyInfo
+import com.example.model.SigningSchemeSelection
 import com.example.model.SplitModuleEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -158,6 +161,36 @@ class ApkToolAdvancedBridge(
             }
         }
 
+    suspend fun copyAndTranscodeIconToPng(uri: Uri): Result<File> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val dest = File(tempWorkDir, "custom_icon_${System.currentTimeMillis()}.png")
+                val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Cannot open selected image URI.")
+                val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+                    ?: throw IllegalStateException("Unsupported image format; pick a valid PNG, JPEG, or WebP.")
+                val maxDim = 512
+                val finalBmp = if (decoded.width > maxDim || decoded.height > maxDim) {
+                    val scale = maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+                    Bitmap.createScaledBitmap(
+                        decoded,
+                        (decoded.width * scale).toInt().coerceAtLeast(1),
+                        (decoded.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else {
+                    decoded
+                }
+                FileOutputStream(dest).use { out ->
+                    finalBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    out.flush()
+                }
+                if (finalBmp !== decoded) finalBmp.recycle()
+                decoded.recycle()
+                dest
+            }
+        }
+
     suspend fun inspectSplitBundleModules(bundleFile: File): Result<List<SplitModuleEntry>> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -182,6 +215,7 @@ class ApkToolAdvancedBridge(
         signOutput: Boolean,
         signingKey: SigningKeyInfo?,
         signingPassword: String,
+        schemes: SigningSchemeSelection = SigningSchemeSelection(),
         selectedSplitNames: Set<String>? = null,
         forceMergeMismatched: Boolean = true,
         customSuffix: String = "_merged",
@@ -204,7 +238,7 @@ class ApkToolAdvancedBridge(
                 selectedSplitNames,
                 forceMergeMismatched,
                 createAlignBridge(),
-                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                if (signOutput) createSignerBridge(signingKey, signingPassword, schemes) else null,
                 createProgressCallback(onLog, onProgress)
             )
             buildMergeReport(result, onLog)
@@ -216,6 +250,7 @@ class ApkToolAdvancedBridge(
         signOutput: Boolean,
         signingKey: SigningKeyInfo?,
         signingPassword: String,
+        schemes: SigningSchemeSelection = SigningSchemeSelection(),
         forceMergeMismatched: Boolean = true,
         customSuffix: String = "_antisplit",
         onLog: (String, String) -> Unit,
@@ -247,7 +282,7 @@ class ApkToolAdvancedBridge(
                 signOutput,
                 forceMergeMismatched,
                 createAlignBridge(),
-                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                if (signOutput) createSignerBridge(signingKey, signingPassword, schemes) else null,
                 createProgressCallback(onLog, onProgress)
             )
             buildMergeReport(result, onLog)
@@ -260,6 +295,7 @@ class ApkToolAdvancedBridge(
         stripJunk: Boolean,
         signingKey: SigningKeyInfo?,
         signingPassword: String,
+        schemes: SigningSchemeSelection = SigningSchemeSelection(),
         onLog: (String, String) -> Unit,
         onProgress: (String, Float) -> Unit
     ): Result<ApkCompressReport> = withContext(Dispatchers.IO) {
@@ -279,7 +315,7 @@ class ApkToolAdvancedBridge(
                 signOutput,
                 stripJunk,
                 createAlignBridge(),
-                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                if (signOutput) createSignerBridge(signingKey, signingPassword, schemes) else null,
                 createProgressCallback(onLog, onProgress)
             )
 
@@ -333,6 +369,7 @@ class ApkToolAdvancedBridge(
         signOutput: Boolean,
         signingKey: SigningKeyInfo?,
         signingPassword: String,
+        schemes: SigningSchemeSelection = SigningSchemeSelection(),
         outputTag: String = "edited",
         onLog: (String, String) -> Unit,
         onProgress: (String, Float) -> Unit
@@ -350,7 +387,7 @@ class ApkToolAdvancedBridge(
                 customIconFile,
                 signOutput,
                 createAlignBridge(),
-                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                if (signOutput) createSignerBridge(signingKey, signingPassword, schemes) else null,
                 createProgressCallback(onLog, onProgress)
             )
             val savedPublic = tryMirrorToUserFolder(out, onLog)
@@ -407,6 +444,7 @@ class ApkToolAdvancedBridge(
         signOutput: Boolean,
         signingKey: SigningKeyInfo?,
         signingPassword: String,
+        schemes: SigningSchemeSelection = SigningSchemeSelection(),
         onLog: (String, String) -> Unit,
         onProgress: (String, Float) -> Unit
     ): Result<ApkModOperationReport> = withContext(Dispatchers.IO) {
@@ -421,7 +459,7 @@ class ApkToolAdvancedBridge(
                 repairChecksums,
                 signOutput,
                 createAlignBridge(),
-                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                if (signOutput) createSignerBridge(signingKey, signingPassword, schemes) else null,
                 createProgressCallback(onLog, onProgress)
             )
             val savedPublic = tryMirrorToUserFolder(res.outputFile, onLog)
@@ -451,6 +489,7 @@ class ApkToolAdvancedBridge(
         signOutput: Boolean,
         signingKey: SigningKeyInfo?,
         signingPassword: String,
+        schemes: SigningSchemeSelection = SigningSchemeSelection(),
         onLog: (String, String) -> Unit,
         onProgress: (String, Float) -> Unit
     ): Result<ApkModOperationReport> = withContext(Dispatchers.IO) {
@@ -465,7 +504,7 @@ class ApkToolAdvancedBridge(
                 exactMatch,
                 signOutput,
                 createAlignBridge(),
-                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                if (signOutput) createSignerBridge(signingKey, signingPassword, schemes) else null,
                 createProgressCallback(onLog, onProgress)
             )
             val savedPublic = tryMirrorToUserFolder(res.outputFile, onLog)
@@ -488,6 +527,7 @@ class ApkToolAdvancedBridge(
         signOutput: Boolean,
         signingKey: SigningKeyInfo?,
         signingPassword: String,
+        schemes: SigningSchemeSelection = SigningSchemeSelection(),
         onLog: (String, String) -> Unit,
         onProgress: (String, Float) -> Unit
     ): Result<ApkModOperationReport> = withContext(Dispatchers.IO) {
@@ -502,7 +542,7 @@ class ApkToolAdvancedBridge(
                 true,
                 signOutput,
                 createAlignBridge(),
-                if (signOutput) createSignerBridge(signingKey, signingPassword) else null,
+                if (signOutput) createSignerBridge(signingKey, signingPassword, schemes) else null,
                 createProgressCallback(onLog, onProgress)
             )
             val savedPublic = tryMirrorToUserFolder(res.outputFile, onLog)
@@ -579,7 +619,8 @@ class ApkToolAdvancedBridge(
 
     private fun createSignerBridge(
         signingKey: SigningKeyInfo?,
-        password: String
+        password: String,
+        schemes: SigningSchemeSelection = SigningSchemeSelection()
     ): ApkToolDiagnosticException.ApkSignerBridge {
         return ApkToolDiagnosticException.ApkSignerBridge { alignedInput, signedOutput ->
             if (signingKey != null) {
@@ -598,7 +639,8 @@ class ApkToolAdvancedBridge(
                     signedOutput,
                     signingKey,
                     password,
-                    alignFirst = false
+                    alignFirst = false,
+                    schemes = schemes
                 ).getOrElse { err ->
                     throw ApkToolDiagnosticException(
                         "APK Signing",
@@ -620,7 +662,8 @@ class ApkToolAdvancedBridge(
                     kp.private,
                     kp.public,
                     null,
-                    alignFirst = false
+                    alignFirst = false,
+                    schemes = schemes
                 ).getOrThrow().outputFile
             }
         }

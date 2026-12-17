@@ -24,7 +24,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 object WorkspaceSecurityCore {
-    const val MAX_ZIP_ENTRIES = 3000
+    const val MAX_ZIP_ENTRIES = 10000
     const val MAX_ZIP_BYTES = 100L * 1024L * 1024L
 
     fun sanitizeSingleSegmentName(rawName: String): String {
@@ -76,20 +76,23 @@ object WorkspaceSecurityCore {
                 if (entryCount > MAX_ZIP_ENTRIES) {
                     throw SecurityException("ZIP bomb protection: exceeded max entry limit ($MAX_ZIP_ENTRIES).")
                 }
-                val entryName = entry.name
-                val hasUnsafeSegment = entryName.startsWith("/") ||
-                    entryName.contains("\\") ||
-                    entryName.contains("\u0000") ||
-                    entryName.replace('\\', '/').split('/').any { it == ".." }
+                val rawEntryName = entry.name
+                val normalizedName = rawEntryName.replace('\\', '/')
+                val hasUnsafeSegment = rawEntryName.startsWith("/") ||
+                    rawEntryName.startsWith("\\") ||
+                    normalizedName.contains("\u0000") ||
+                    Regex("^[A-Za-z]:").containsMatchIn(normalizedName) ||
+                    normalizedName.split('/').any { it == ".." }
                 if (zipSlipGuard && hasUnsafeSegment) {
-                    throw SecurityException("Blocked unsafe ZIP path traversal entry: $entryName")
+                    throw SecurityException("Blocked unsafe ZIP path traversal entry: $rawEntryName")
                 }
+                val entryName = normalizedName
                 val outFile = File(targetDir, entryName)
                 if (zipSlipGuard &&
                     outFile.canonicalPath != canonicalTarget &&
                     !outFile.canonicalPath.startsWith(canonicalTarget + File.separator)
                 ) {
-                    throw SecurityException("Blocked unsafe ZIP path traversal entry: $entryName")
+                    throw SecurityException("Blocked unsafe ZIP path traversal entry: $rawEntryName")
                 }
                 if (entry.isDirectory) {
                     outFile.mkdirs()

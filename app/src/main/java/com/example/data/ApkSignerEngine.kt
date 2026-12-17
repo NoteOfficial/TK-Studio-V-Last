@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.model.SigningKeyInfo
+import com.example.model.SigningSchemeSelection
 import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -42,14 +43,24 @@ data class ApkSignSummary(
     val isZipAligned: Boolean
 )
 
+data class ApkSignatureBlockProbe(
+    val hasSigningBlockMagic: Boolean,
+    val hasV2: Boolean,
+    val hasV3: Boolean,
+    val blockIds: List<Int>
+)
+
 /**
- * Pure-Kotlin APK Signature Scheme v1 (JAR / PKCS#7 CMS) & v2 ("APK Sig Block 42") signer
+ * Pure-Kotlin APK Signature Scheme v1 (JAR / PKCS#7 CMS), v2 (0x7109871a), and v3 (0xf05368c0) signer
  * plus ASN.1 DER X.509 v3 self-signed certificate builder.
  * Uses constant-memory disk-streaming I/O (64KB/1MB chunks) so 100MB-500MB+ APKs sign cleanly without OOM.
  */
 object ApkSignerEngine {
 
     private const val V2_BLOCK_ID = 0x7109871a
+    private val V3_BLOCK_ID = 0xF05368C0L.toInt()
+    private const val V3_DEFAULT_MIN_SDK = 28
+    private const val V3_DEFAULT_MAX_SDK = Int.MAX_VALUE
     private const val V2_SIG_ALG_RSA_PKCS1_SHA256 = 0x0103
     private const val V2_SIG_ALG_ECDSA_SHA256 = 0x0201
     private const val STREAM_BUFFER_SIZE = 65536
@@ -75,9 +86,11 @@ object ApkSignerEngine {
         publicKey: PublicKey,
         subjectDnSpec: SigningKeyInfo? = null,
         alignFirst: Boolean = true,
-        existingCertificate: X509Certificate? = null
+        existingCertificate: X509Certificate? = null,
+        schemes: SigningSchemeSelection = SigningSchemeSelection()
     ): Result<ApkSignSummary> = runCatching {
         require(inputApk.exists() && inputApk.isFile) { "Input APK not found: ${inputApk.absolutePath}" }
+        require(schemes.hasAny()) { "Select at least one APK signature scheme (v1, v2, or v3)." }
 
         val cert = existingCertificate ?: generateSelfSignedX509Cert(
             privateKey = privateKey,
@@ -100,33 +113,41 @@ object ApkSignerEngine {
         val copyBuf = ByteArray(STREAM_BUFFER_SIZE)
 
         try {
-            // Pass 1: Stream each entry through SHA-256 without holding payloads in heap
-            val entryDigests = linkedMapOf<String, String>()
-            ZipFile(inputApk).use { zip ->
-                val enumEntries = zip.entries()
-                while (enumEntries.hasMoreElements()) {
-                    val ze = enumEntries.nextElement()
-                    if (ze.isDirectory) continue
-                    if (isStrippedSignatureEntry(ze.name)) continue
-                    if (ze.name.contains("..") || ze.name.startsWith("/") || ze.name.startsWith("\\")) continue
+            val manifestBytes: ByteArray?
+            val sfBytes: ByteArray?
+            val cmsDer: ByteArray?
+            if (schemes.v1) {
+                // Pass 1: Stream each entry through SHA-256 without holding payloads in heap
+                val entryDigests = linkedMapOf<String, String>()
+                ZipFile(inputApk).use { zip ->
+                    val enumEntries = zip.entries()
+                    while (enumEntries.hasMoreElements()) {
+                        val ze = enumEntries.nextElement()
+                        if (ze.isDirectory) continue
+                        if (isStrippedSignatureEntry(ze.name)) continue
+                        if (ze.name.contains("..") || ze.name.startsWith("/") || ze.name.startsWith("\\")) continue
 
-                    val md = MessageDigest.getInstance("SHA-256")
-                    zip.getInputStream(ze).use { input ->
-                        while (true) {
-                            val n = input.read(copyBuf)
-                            if (n == -1) break
-                            md.update(copyBuf, 0, n)
+                        val md = MessageDigest.getInstance("SHA-256")
+                        zip.getInputStream(ze).use { input ->
+                            while (true) {
+                                val n = input.read(copyBuf)
+                                if (n == -1) break
+                                md.update(copyBuf, 0, n)
+                            }
                         }
+                        entryDigests[ze.name] = KeyVaultCrypto.encodeBase64(md.digest())
                     }
-                    entryDigests[ze.name] = KeyVaultCrypto.encodeBase64(md.digest())
                 }
+                manifestBytes = buildManifestMf(entryDigests).toByteArray(StandardCharsets.UTF_8)
+                sfBytes = buildSignatureFile(manifestBytes, entryDigests).toByteArray(StandardCharsets.UTF_8)
+                cmsDer = buildPkcs7SignedData(sfBytes, cert, privateKey)
+            } else {
+                manifestBytes = null
+                sfBytes = null
+                cmsDer = null
             }
 
-            val manifestBytes = buildManifestMf(entryDigests).toByteArray(StandardCharsets.UTF_8)
-            val sfBytes = buildSignatureFile(manifestBytes, entryDigests).toByteArray(StandardCharsets.UTF_8)
-            val cmsDer = buildPkcs7SignedData(sfBytes, cert, privateKey)
-
-            // Pass 2: Stream entries into v1 JAR signed archive with inline 4B/4KB STORED ZipAlign
+            // Pass 2: Stream entries into aligned archive (and v1 JAR entries when enabled)
             ZipFile(inputApk).use { zip ->
                 val countingBos = object : java.io.FilterOutputStream(
                     BufferedOutputStream(FileOutputStream(v1AlignedZip), STREAM_BUFFER_SIZE)
@@ -155,9 +176,10 @@ object ApkSignerEngine {
 
                         val outEntry = ZipEntry(orig.name)
                         if (orig.time > 0L) outEntry.time = orig.time
-                        if (orig.method == ZipEntry.STORED) {
-                            var size = orig.size
-                            var crc = orig.crc
+                        val forceStored = orig.method == ZipEntry.STORED || orig.name.equals("resources.arsc", ignoreCase = true)
+                        if (forceStored) {
+                            var size = if (orig.method == ZipEntry.STORED) orig.size else -1L
+                            var crc = if (orig.method == ZipEntry.STORED) orig.crc else -1L
                             if (size < 0L || crc < 0L) {
                                 val crcCalc = CRC32()
                                 var total = 0L
@@ -198,7 +220,7 @@ object ApkSignerEngine {
                             zos.flush()
                         } else {
                             outEntry.method = ZipEntry.DEFLATED
-                            zos.setLevel(if (orig.name.endsWith(".arsc", ignoreCase = true)) 1 else java.util.zip.Deflater.BEST_COMPRESSION)
+                            zos.setLevel(java.util.zip.Deflater.BEST_COMPRESSION)
                             zos.putNextEntry(outEntry)
                             zip.getInputStream(orig).use { input ->
                                 while (true) {
@@ -211,33 +233,47 @@ object ApkSignerEngine {
                             zos.flush()
                         }
                     }
-                    listOf(
-                        "META-INF/MANIFEST.MF" to manifestBytes,
-                        "META-INF/TKSTUDIO.SF" to sfBytes,
-                        sfEntryName to cmsDer
-                    ).forEach { (name, payload) ->
-                        zos.putNextEntry(ZipEntry(name).apply { method = ZipEntry.DEFLATED })
-                        zos.write(payload)
-                        zos.closeEntry()
+                    if (schemes.v1 && manifestBytes != null && sfBytes != null && cmsDer != null) {
+                        listOf(
+                            "META-INF/MANIFEST.MF" to manifestBytes,
+                            "META-INF/TKSTUDIO.SF" to sfBytes,
+                            sfEntryName to cmsDer
+                        ).forEach { (name, payload) ->
+                            zos.putNextEntry(ZipEntry(name).apply { method = ZipEntry.DEFLATED })
+                            zos.write(payload)
+                            zos.closeEntry()
+                        }
                     }
                 }
             }
 
-            // Pass 3: Stream APK Signature Scheme v2 Signing Block before Central Directory
-            appendApkSignatureSchemeV2BlockToFile(
-                inputFile = v1AlignedZip,
-                outputFile = outputApk,
-                privateKey = privateKey,
-                certDer = certDer,
-                publicKeyEncoded = publicKey.encoded
-            )
+            // Pass 3: Stream APK Signature Scheme v2 / v3 Signing Block before Central Directory when requested
+            if (schemes.v2 || schemes.v3) {
+                appendApkSignatureSchemeBlocksToFile(
+                    inputFile = v1AlignedZip,
+                    outputFile = outputApk,
+                    privateKey = privateKey,
+                    certDer = certDer,
+                    publicKeyEncoded = publicKey.encoded,
+                    includeV2 = schemes.v2,
+                    includeV3 = schemes.v3
+                )
+            } else {
+                if (outputApk.exists()) outputApk.delete()
+                copyFileStreaming(v1AlignedZip, outputApk, copyBuf)
+            }
 
             val certFp = MessageDigest.getInstance("SHA-256").digest(certDer).joinToString(":") { "%02X".format(it) }
             val alignReport = ZipAlignEngine.verifyAlignment(outputApk)
+            val applied = buildList {
+                if (schemes.v1) add("v1 (JAR Signature)")
+                if (schemes.v2) add("v2 (APK Signature Block)")
+                if (schemes.v3) add("v3 (Key Rotation Block)")
+            }
 
             ApkSignSummary(
                 outputFile = outputApk,
-                schemesApplied = listOf("v1 (JAR Signature)", "v2 (APK Signature Block)"),
+                schemesApplied = applied,
                 signerSubject = cert.subjectX500Principal.name,
                 certSha256Fingerprint = certFp,
                 signatureAlgorithm = sigAlgName,
@@ -254,10 +290,19 @@ object ApkSignerEngine {
         outputApk: File,
         key: SigningKeyInfo,
         password: String,
-        alignFirst: Boolean = true
+        alignFirst: Boolean = true,
+        schemes: SigningSchemeSelection = SigningSchemeSelection()
     ): Result<ApkSignSummary> = runCatching {
         val (privateKey, publicKey) = loadVaultKeyPair(contextFilesDir, key, password)
-        signApk(inputApk, outputApk, privateKey, publicKey, key, alignFirst = alignFirst).getOrThrow()
+        signApk(
+            inputApk = inputApk,
+            outputApk = outputApk,
+            privateKey = privateKey,
+            publicKey = publicKey,
+            subjectDnSpec = key,
+            alignFirst = alignFirst,
+            schemes = schemes
+        ).getOrThrow()
     }
 
     /**
@@ -447,33 +492,77 @@ object ApkSignerEngine {
     }
 
     /**
-     * Checks whether the APK contains a valid APK Signature Scheme v2 ("APK Sig Block 42")
-     * immediately preceding the ZIP Central Directory using RandomAccessFile (zero full-file read).
+     * Inspects APK Signing Block 42 pairs immediately preceding the ZIP Central Directory
+     * and distinguishes v2 (0x7109871a) from v3 (0xf05368c0).
      */
-    fun hasV2SignatureBlock(file: File): Boolean {
-        if (!file.isFile || file.length() < 48L) return false
+    fun detectSignatureSchemes(file: File): ApkSignatureBlockProbe {
+        val empty = ApkSignatureBlockProbe(false, false, false, emptyList())
+        if (!file.isFile || file.length() < 48L) return empty
         return runCatching {
             RandomAccessFile(file, "r").use { raf ->
                 val eocdOffset = findEocdOffsetFromRaf(raf)
-                if (eocdOffset <= 0L) return@runCatching false
+                if (eocdOffset <= 0L) return@runCatching empty
                 val (_, cdOffset) = readEocdCdInfoFromRaf(raf, eocdOffset)
                 val magicOffset = cdOffset - APK_SIG_BLOCK_MAGIC.size
-                if (magicOffset < 8L || cdOffset > raf.length()) return@runCatching false
+                if (magicOffset < 24L || cdOffset > raf.length()) return@runCatching empty
                 val actualMagic = ByteArray(APK_SIG_BLOCK_MAGIC.size)
                 raf.seek(magicOffset)
                 raf.readFully(actualMagic)
-                actualMagic.contentEquals(APK_SIG_BLOCK_MAGIC)
+                if (!actualMagic.contentEquals(APK_SIG_BLOCK_MAGIC)) return@runCatching empty
+
+                val trailerBuf = ByteArray(8)
+                raf.seek(magicOffset - 8L)
+                raf.readFully(trailerBuf)
+                val blockSizeTrailer = ByteBuffer.wrap(trailerBuf).order(ByteOrder.LITTLE_ENDIAN).getLong(0)
+                val blockStartOffset = cdOffset - 8L - blockSizeTrailer
+                if (blockStartOffset < 0L || blockSizeTrailer < 24L || blockStartOffset >= cdOffset - 24L) {
+                    return@runCatching ApkSignatureBlockProbe(true, false, false, emptyList())
+                }
+                raf.seek(blockStartOffset)
+                val headerBuf = ByteArray(8)
+                raf.readFully(headerBuf)
+                val blockSizeHeader = ByteBuffer.wrap(headerBuf).order(ByteOrder.LITTLE_ENDIAN).getLong(0)
+                if (blockSizeHeader != blockSizeTrailer) {
+                    return@runCatching ApkSignatureBlockProbe(true, false, false, emptyList())
+                }
+
+                val pairsEndOffset = magicOffset - 8L
+                var pos = blockStartOffset + 8L
+                val ids = mutableListOf<Int>()
+                val pairHdr = ByteArray(12)
+                while (pos + 12L <= pairsEndOffset) {
+                    raf.seek(pos)
+                    raf.readFully(pairHdr)
+                    val bb = ByteBuffer.wrap(pairHdr).order(ByteOrder.LITTLE_ENDIAN)
+                    val pairLen = bb.getLong(0)
+                    val pairId = bb.getInt(8)
+                    if (pairLen < 4L || pos + 8L + pairLen > pairsEndOffset) break
+                    ids.add(pairId)
+                    pos += 8L + pairLen
+                }
+                ApkSignatureBlockProbe(
+                    hasSigningBlockMagic = true,
+                    hasV2 = ids.contains(V2_BLOCK_ID),
+                    hasV3 = ids.contains(V3_BLOCK_ID),
+                    blockIds = ids
+                )
             }
-        }.getOrDefault(false)
+        }.getOrDefault(empty)
     }
 
-    // --- Streaming APK v2 Signing Block ---
-    private fun appendApkSignatureSchemeV2BlockToFile(
+    fun hasV2SignatureBlock(file: File): Boolean = detectSignatureSchemes(file).hasV2
+
+    fun hasV3SignatureBlock(file: File): Boolean = detectSignatureSchemes(file).hasV3
+
+    // --- Streaming APK v2 & v3 Signing Block ---
+    private fun appendApkSignatureSchemeBlocksToFile(
         inputFile: File,
         outputFile: File,
         privateKey: PrivateKey,
         certDer: ByteArray,
-        publicKeyEncoded: ByteArray
+        publicKeyEncoded: ByteArray,
+        includeV2: Boolean,
+        includeV3: Boolean
     ) {
         val sigBlock: ByteArray
         val cdOffset: Long
@@ -495,7 +584,14 @@ object ApkSignerEngine {
             raf.readFully(eocdPatched)
 
             val contentDigest = computeApkV2DigestStreaming(raf, cdOffset, cdSize, eocdPatched)
-            sigBlock = buildV2SigBlockContainer(contentDigest, privateKey, certDer, publicKeyEncoded)
+            sigBlock = buildSigningBlockContainer(
+                contentDigest = contentDigest,
+                privateKey = privateKey,
+                certDer = certDer,
+                publicKeyEncoded = publicKeyEncoded,
+                includeV2 = includeV2,
+                includeV3 = includeV3
+            )
 
             val newCdOffset = (cdOffset + sigBlock.size).toInt()
             ByteBuffer.wrap(eocdPatched).order(ByteOrder.LITTLE_ENDIAN).putInt(16, newCdOffset)
@@ -512,18 +608,20 @@ object ApkSignerEngine {
         }
     }
 
-    private fun buildV2SigBlockContainer(
+    private fun buildSigningBlockContainer(
         contentDigest: ByteArray,
         privateKey: PrivateKey,
         certDer: ByteArray,
-        publicKeyEncoded: ByteArray
+        publicKeyEncoded: ByteArray,
+        includeV2: Boolean,
+        includeV3: Boolean
     ): ByteArray {
         val isEc = privateKey.algorithm.equals("EC", ignoreCase = true)
-        val v2AlgId = if (isEc) V2_SIG_ALG_ECDSA_SHA256 else V2_SIG_ALG_RSA_PKCS1_SHA256
+        val sigAlgId = if (isEc) V2_SIG_ALG_ECDSA_SHA256 else V2_SIG_ALG_RSA_PKCS1_SHA256
         val jcaSigAlg = if (isEc) "SHA256withECDSA" else "SHA256withRSA"
 
         val digestEntry = ByteBuffer.allocate(8 + contentDigest.size).order(ByteOrder.LITTLE_ENDIAN).apply {
-            putInt(v2AlgId)
+            putInt(sigAlgId)
             putInt(contentDigest.size)
             put(contentDigest)
         }.array()
@@ -531,36 +629,68 @@ object ApkSignerEngine {
         val certsSeq = lengthPrefixed(lengthPrefixed(certDer))
         val attrsSeq = lengthPrefixed(ByteArray(0))
 
-        val signedData = concat(digestsSeq, certsSeq, attrsSeq)
-        val signatureBytes = Signature.getInstance(jcaSigAlg).apply {
-            initSign(privateKey)
-            update(signedData)
-        }.sign()
+        val pairsList = mutableListOf<ByteArray>()
 
-        val sigPair = ByteBuffer.allocate(8 + signatureBytes.size).order(ByteOrder.LITTLE_ENDIAN).apply {
-            putInt(v2AlgId)
-            putInt(signatureBytes.size)
-            put(signatureBytes)
-        }.array()
-        val sigsSeq = lengthPrefixed(lengthPrefixed(sigPair))
+        if (includeV2) {
+            val signedDataV2 = concat(digestsSeq, certsSeq, attrsSeq)
+            val signatureBytesV2 = Signature.getInstance(jcaSigAlg).apply {
+                initSign(privateKey)
+                update(signedDataV2)
+            }.sign()
+            val sigPairV2 = ByteBuffer.allocate(8 + signatureBytesV2.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(sigAlgId)
+                putInt(signatureBytesV2.size)
+                put(signatureBytesV2)
+            }.array()
+            val signerBytesV2 = concat(
+                lengthPrefixed(signedDataV2),
+                lengthPrefixed(lengthPrefixed(sigPairV2)),
+                lengthPrefixed(publicKeyEncoded)
+            )
+            val v2SchemeValue = lengthPrefixed(lengthPrefixed(signerBytesV2))
+            val pairLenV2 = 4 + v2SchemeValue.size
+            pairsList += ByteBuffer.allocate(8 + pairLenV2).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putLong(pairLenV2.toLong())
+                putInt(V2_BLOCK_ID)
+                put(v2SchemeValue)
+            }.array()
+        }
 
-        val signerBytes = concat(
-            lengthPrefixed(signedData),
-            sigsSeq,
-            lengthPrefixed(publicKeyEncoded)
-        )
-        val v2SchemeValue = lengthPrefixed(lengthPrefixed(signerBytes))
+        if (includeV3) {
+            val sdkBounds = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(V3_DEFAULT_MIN_SDK)
+                putInt(V3_DEFAULT_MAX_SDK)
+            }.array()
+            val signedDataV3 = concat(digestsSeq, certsSeq, sdkBounds, attrsSeq)
+            val signatureBytesV3 = Signature.getInstance(jcaSigAlg).apply {
+                initSign(privateKey)
+                update(signedDataV3)
+            }.sign()
+            val sigPairV3 = ByteBuffer.allocate(8 + signatureBytesV3.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(sigAlgId)
+                putInt(signatureBytesV3.size)
+                put(signatureBytesV3)
+            }.array()
+            val signerBytesV3 = concat(
+                lengthPrefixed(signedDataV3),
+                sdkBounds,
+                lengthPrefixed(lengthPrefixed(sigPairV3)),
+                lengthPrefixed(publicKeyEncoded)
+            )
+            val v3SchemeValue = lengthPrefixed(lengthPrefixed(signerBytesV3))
+            val pairLenV3 = 4 + v3SchemeValue.size
+            pairsList += ByteBuffer.allocate(8 + pairLenV3).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putLong(pairLenV3.toLong())
+                putInt(V3_BLOCK_ID)
+                put(v3SchemeValue)
+            }.array()
+        }
 
-        val pairLen = 4 + v2SchemeValue.size
-        val pairBlock = ByteBuffer.allocate(8 + pairLen).order(ByteOrder.LITTLE_ENDIAN).apply {
-            putLong(pairLen.toLong())
-            putInt(V2_BLOCK_ID)
-            put(v2SchemeValue)
-        }.array()
-        val blockInnerSize = pairBlock.size.toLong() + 8L + APK_SIG_BLOCK_MAGIC.size.toLong()
+        val combinedPairs = concat(*pairsList.toTypedArray())
+        val blockInnerSize = combinedPairs.size.toLong() + 8L + APK_SIG_BLOCK_MAGIC.size.toLong()
         return ByteBuffer.allocate(8 + blockInnerSize.toInt()).order(ByteOrder.LITTLE_ENDIAN).apply {
             putLong(blockInnerSize)
-            put(pairBlock)
+            put(combinedPairs)
             putLong(blockInnerSize)
             put(APK_SIG_BLOCK_MAGIC)
         }.array()

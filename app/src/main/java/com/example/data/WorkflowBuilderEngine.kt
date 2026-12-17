@@ -83,11 +83,11 @@ object WorkflowBuilderEngine {
                 appendLine("      - uses: gradle/actions/setup-gradle@v4")
                 if (includeTests) {
                     appendLine("      - name: Run JVM Unit Tests")
-                    appendLine("        run: ./gradlew testDebugUnitTest")
+                    appendLine("        run: chmod +x gradlew && ./gradlew testDebugUnitTest")
                 }
                 if (aabOnly) {
                     appendLine("      - name: Build Android App Bundle (AAB Only)")
-                    appendLine("        run: ./gradlew :app:bundleDebug --stacktrace")
+                    appendLine("        run: chmod +x gradlew && ./gradlew :app:bundleDebug --stacktrace")
                     appendLine("      - name: Upload Debug AAB Artifact")
                     appendLine("        uses: actions/upload-artifact@v4")
                     appendLine("        with:")
@@ -95,11 +95,11 @@ object WorkflowBuilderEngine {
                     appendLine("          path: app/build/outputs/bundle/debug/*.aab")
                 } else {
                     appendLine("      - name: Assemble Debug APK & App Bundle (AAB)")
-                    appendLine("        run: ./gradlew assembleDebug bundleDebug")
+                    appendLine("        run: chmod +x gradlew && ./gradlew assembleDebug bundleDebug")
                     appendLine("      - name: Package Verified .DEX + Manifest Inspect ZIP")
                     appendLine("        run: |")
                     appendLine("          mkdir -p dex-bundle")
-                    appendLine("          APK_FILE=\$(ls -1 app/build/outputs/apk/debug/*.apk | head -n 1)")
+                    appendLine("          APK_FILE=\$(find app/build/outputs/apk/debug -name \"*.apk\" | head -n 1)")
                     appendLine("          unzip -o \"\$APK_FILE\" \"classes*.dex\" \"AndroidManifest.xml\" \"resources.arsc\" -d dex-bundle/")
                     appendLine("          (cd dex-bundle && sha256sum * > SHA256SUMS.txt && zip -r tk-debug-dex-bundle.zip .)")
                     appendLine("      - name: Upload Debug APK Artifact")
@@ -139,7 +139,7 @@ object WorkflowBuilderEngine {
                 appendLine("          java-version: $cleanJava")
                 appendLine("      - uses: gradle/actions/setup-gradle@v4")
                 appendLine("      - name: Run Unit Tests")
-                appendLine("        run: ./gradlew testDebugUnitTest")
+                appendLine("        run: chmod +x gradlew && ./gradlew testDebugUnitTest")
                 appendLine("      - name: Upload Test Reports")
                 appendLine("        if: always()")
                 appendLine("        uses: actions/upload-artifact@v4")
@@ -190,7 +190,7 @@ object WorkflowBuilderEngine {
                 appendLine("      - uses: gradle/actions/setup-gradle@v4")
                 if (includeTests) {
                     appendLine("      - name: Verify Tests Before Signing")
-                    appendLine("        run: ./gradlew testDebugUnitTest")
+                    appendLine("        run: chmod +x gradlew && ./gradlew testDebugUnitTest")
                 }
                 appendLine("      - name: Build Signed Release APK & App Bundle (AAB)")
                 if (includeSigningSecretsOnRelease) {
@@ -200,11 +200,11 @@ object WorkflowBuilderEngine {
                     appendLine("          SIGNING_KEY_ALIAS: \${{ secrets.SIGNING_KEY_ALIAS }}")
                     appendLine("          SIGNING_KEY_PASSWORD: \${{ secrets.SIGNING_KEY_PASSWORD }}")
                 }
-                appendLine("        run: ./gradlew assembleRelease bundleRelease")
+                appendLine("        run: chmod +x gradlew && ./gradlew assembleRelease bundleRelease")
                 appendLine("      - name: Package Verified Release .DEX Bundle ZIP")
                 appendLine("        run: |")
                 appendLine("          mkdir -p dex-bundle")
-                appendLine("          APK_FILE=\$(ls -1 app/build/outputs/apk/release/*.apk | head -n 1)")
+                appendLine("          APK_FILE=\$(find app/build/outputs/apk/release -name \"*.apk\" | head -n 1)")
                 appendLine("          unzip -o \"\$APK_FILE\" \"classes*.dex\" \"AndroidManifest.xml\" \"resources.arsc\" -d dex-bundle/")
                 appendLine("          (cd dex-bundle && sha256sum * > SHA256SUMS.txt && zip -r tk-release-dex-bundle.zip .)")
                 appendLine("      - name: Upload Release APK")

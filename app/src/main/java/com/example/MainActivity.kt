@@ -629,6 +629,7 @@ fun TKStudioAppRoot(
                                         onNavigateBuildCenter = { navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER) },
                                         onSelectSection = viewModel::setApkToolSection,
                                         onToggleSignOutput = viewModel::setApkSignOutputEnabled,
+                                        onUpdateSigningSchemes = viewModel::setApkSigningSchemes,
                                         onToggleStripJunk = viewModel::setApkStripJunkEnabled,
                                         onMergeSplitArchiveUri = viewModel::mergeSplitArchiveUri,
                                         onLoadInstalledApps = viewModel::loadInstalledAppsForSplitMerge,
@@ -751,6 +752,7 @@ fun TKStudioAppRoot(
                                         onSelectMode = viewModel::selectBuildMode,
                                         onSelectProfile = viewModel::selectBuildProfile,
                                         onUpdateConfig = viewModel::updateBuildConfigSpec,
+                                        onPickCustomIconUri = viewModel::copyCustomBuildIcon,
                                         onApplyAutoConfig = viewModel::applyProposedAutoConfig,
                                         onApplyNativeSafeRepair = viewModel::applyNativeSafeManifestRepair,
                                         onSetupAndroidCiWorkflow = { projId ->
