@@ -107,7 +107,6 @@ fun BuildCenterScreen(
     onSetupAndroidCiWorkflow: (String) -> Unit,
     onRefreshPreflight: () -> Unit,
     onStartBuild: (signingPassword: String) -> Unit,
-    onStartUiAstPreviewBuild: (signingPassword: String) -> Unit = { onStartBuild(it) },
     onCancelBuild: () -> Unit,
     onExportReport: (BuildRecord, BuildReportFormat) -> Unit,
     onSaveArtifactToUri: (File, Uri) -> Unit,
@@ -633,20 +632,6 @@ fun BuildCenterScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    if (state.nativeCompatReport != null && (state.nativeCompatReport.hasGradleFiles || state.nativeCompatReport.issues.any { it.severity == "BLOCKING" })) {
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(tr("Build UI-AST Layout Preview Only"), style = MaterialTheme.typography.bodySmall, color = p.cyan, modifier = Modifier.weight(1f))
-                            SoftSwitch(
-                                checked = cfg.allowOnDeviceUiAstPreview,
-                                onCheckedChange = { on -> onUpdateConfig(cfg.copy(allowOnDeviceUiAstPreview = on)) }
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -679,12 +664,8 @@ fun BuildCenterScreen(
 
         state.nativeCompatReport?.let { rep ->
             item {
-                val needsCiForRealApk = rep.hasGradleFiles || rep.issues.any { it.severity == "BLOCKING" }
-                val cardAccent = when {
-                    needsCiForRealApk -> p.warning
-                    !rep.isLocallyCompilable -> p.error
-                    else -> p.success
-                }
+                val needsCiForRealApk = rep.hasGradleFiles || !rep.isLocallyCompilable || rep.issues.any { it.severity == "BLOCKING" }
+                val cardAccent = if (needsCiForRealApk) p.warning else p.success
                 GlassCard(
                     onClick = { showNativeCompatDialog = true },
                     glowAccent = cardAccent,
@@ -698,24 +679,16 @@ fun BuildCenterScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.Shield, contentDescription = null, tint = cardAccent)
                             Column {
-                                Text(tr("Native Android & UI AST Compiler"), style = MaterialTheme.typography.titleSmall, color = p.text)
+                                Text(tr("Native Android Toolchain Check"), style = MaterialTheme.typography.titleSmall, color = p.text)
                                 Text(
-                                    if (needsCiForRealApk) {
-                                        tr("${rep.issues.size} diagnostic(s) • Gradle/Compose needs GitHub CI; local build creates UI Preview only")
-                                    } else {
-                                        tr("${rep.issues.size} diagnostic(s) • Native DEX APK ready")
-                                    },
+                                    tr("${rep.issues.size} diagnostic(s) • Native kotlinc/javac/d8/Gradle build requires GitHub Actions CI"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.textSecondary
                                 )
                             }
                         }
                         StatusPill(
-                            text = when {
-                                needsCiForRealApk -> "UI Preview / CI"
-                                !rep.isLocallyCompilable -> "Compat Report"
-                                else -> "APK Ready"
-                            },
+                            text = if (needsCiForRealApk) "CI Required" else "APK Ready",
                             color = cardAccent
                         )
                     }
@@ -725,13 +698,6 @@ fun BuildCenterScreen(
                             text = "Build Real APK via GitHub Actions CI",
                             icon = Icons.Rounded.CloudUpload,
                             onClick = { onSetupAndroidCiWorkflow(selectedProj.id) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        StudioSecondaryButton(
-                            text = "Build UI-AST Layout Preview Only",
-                            icon = Icons.Rounded.Build,
-                            onClick = { onStartUiAstPreviewBuild("") },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

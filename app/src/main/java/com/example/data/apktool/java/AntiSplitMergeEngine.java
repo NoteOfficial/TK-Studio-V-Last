@@ -310,11 +310,10 @@ public final class AntiSplitMergeEngine {
             List<File> orderedSplits = new ArrayList<File>();
             for (File f : apkFiles) {
                 if (!f.equals(baseApk)) {
-                    if (selectedSplitFileNames == null || selectedSplitFileNames.isEmpty() ||
-                            selectedSplitFileNames.contains(f.getName())) {
+                    if (selectedSplitFileNames == null || selectedSplitFileNames.contains(f.getName())) {
                         orderedSplits.add(f);
                     } else {
-                        log(callback, "INFO", "Skipped unchecked split module: " + f.getName());
+                        log(callback, "INFO", "Skipped unselected split module: " + f.getName());
                     }
                 }
             }
@@ -450,6 +449,10 @@ public final class AntiSplitMergeEngine {
                 );
             }
 
+            // Inspect extractNativeLibs BEFORE cleaning (cleaner strips 0x010104ea)
+            Boolean origExtractNativeLibs = BinaryXmlSplitCleaner.readExtractNativeLibs(rawBaseManifest);
+            boolean requireStoredSo = Boolean.FALSE.equals(origExtractNativeLibs);
+
             // 1. Clean binary AndroidManifest.xml
             progress(callback, "Sanitizing manifest...", 0.44f);
             log(callback, "MERGE", "Sanitizing manifest...");
@@ -470,7 +473,6 @@ public final class AntiSplitMergeEngine {
                 log(callback, "INFO", "Manifest cleaner: no blocking split attributes found in AndroidManifest.xml");
             }
             byte[] cleanedManifest = cleanRes.getCleanedBytes();
-            boolean requireStoredSo = Boolean.FALSE.equals(BinaryXmlSplitCleaner.readExtractNativeLibs(cleanedManifest));
 
             // Collect split resources.arsc tables before writing merged resources.arsc
             List<byte[]> splitArscList = new ArrayList<byte[]>();
@@ -485,11 +487,17 @@ public final class AntiSplitMergeEngine {
             }
             byte[] mergedArsc = baseArsc;
             if (baseArsc != null && !splitArscList.isEmpty()) {
+                log(callback, "MERGE", "Merging resources.arsc (" + splitArscList.size() + " split table(s))...");
+                progress(callback, "Merging resources.arsc...", 0.50f);
                 List<String> arscNotes = new ArrayList<String>();
                 ArscTableMerger.MergeResult arscMerge = ArscTableMerger.merge(baseArsc, splitArscList, arscNotes);
                 mergedArsc = arscMerge.mergedArsc;
-                for (String an : arscNotes) {
-                    log(callback, "MERGE", an);
+                if (arscNotes.isEmpty()) {
+                    log(callback, "INFO", "resources.arsc synchronized with base table (0 new chunks required)");
+                } else {
+                    for (String an : arscNotes) {
+                        log(callback, "MERGE", an);
+                    }
                 }
             }
 
@@ -558,34 +566,40 @@ public final class AntiSplitMergeEngine {
                 }
 
                 // 3. Stream each split APK into rawMergedTemp
+                BinaryXmlEditorEngine.QuickEditInfo cachedBaseInfo = null;
+                if (!forceMergeMismatchedSplits) {
+                    try {
+                        cachedBaseInfo = BinaryXmlEditorEngine.inspectManifestQuickEdit(rawBaseManifest);
+                    } catch (Exception ignored) {
+                    }
+                }
                 int splitIdx = 0;
                 for (File splitFile : validSplits) {
                     splitIdx++;
                     mergedSplitNames.add(splitFile.getName());
                     log(callback, "MERGE", "Merging split (" + splitIdx + "/" + validSplits.size() + "): " + splitFile.getName());
                     try (ZipFile splitZip = new ZipFile(splitFile)) {
-                        if (!forceMergeMismatchedSplits) {
+                        if (!forceMergeMismatchedSplits && cachedBaseInfo != null) {
                             ZipEntry splitMan = splitZip.getEntry("AndroidManifest.xml");
                             if (splitMan != null) {
                                 try {
-                                    BinaryXmlEditorEngine.QuickEditInfo baseInfo = BinaryXmlEditorEngine.inspectManifestQuickEdit(rawBaseManifest);
                                     BinaryXmlEditorEngine.QuickEditInfo splitInfo = BinaryXmlEditorEngine.inspectManifestQuickEdit(readEntryBytes(splitZip, splitMan));
-                                    if (!baseInfo.packageName.isEmpty() && !splitInfo.packageName.isEmpty() &&
-                                            !baseInfo.packageName.equals(splitInfo.packageName)) {
+                                    if (!cachedBaseInfo.packageName.isEmpty() && !splitInfo.packageName.isEmpty() &&
+                                            !cachedBaseInfo.packageName.equals(splitInfo.packageName)) {
                                         throw new ApkToolDiagnosticException(
                                                 "Split Package Verification",
                                                 splitFile.getName(),
-                                                "Split package '" + splitInfo.packageName + "' mismatches base '" + baseInfo.packageName + "'.",
+                                                "Split package '" + splitInfo.packageName + "' mismatches base '" + cachedBaseInfo.packageName + "'.",
                                                 "Force-merging mismatched splits is turned OFF in AntiSplit Settings.",
                                                 "Enable 'Force merging mismatched splits' in AntiSplit Settings or pick matching splits."
                                         );
                                     }
-                                    if (baseInfo.versionCode > 0 && splitInfo.versionCode > 0 &&
-                                            baseInfo.versionCode != splitInfo.versionCode) {
+                                    if (cachedBaseInfo.versionCode > 0 && splitInfo.versionCode > 0 &&
+                                            cachedBaseInfo.versionCode != splitInfo.versionCode) {
                                         throw new ApkToolDiagnosticException(
                                                 "Split Version Verification",
                                                 splitFile.getName(),
-                                                "Split versionCode (" + splitInfo.versionCode + ") mismatches base (" + baseInfo.versionCode + ").",
+                                                "Split versionCode (" + splitInfo.versionCode + ") mismatches base (" + cachedBaseInfo.versionCode + ").",
                                                 "Force-merging mismatched splits is turned OFF in AntiSplit Settings.",
                                                 "Enable 'Force merging mismatched splits' in AntiSplit Settings or update the bundle."
                                         );

@@ -899,7 +899,7 @@ data class AppSettingsState(
     val permissionsSetupDismissed: Boolean = false,
     val antiSplitEnableLogs: Boolean = true,
     val antiSplitSelectSplitsDialog: Boolean = false,
-    val antiSplitAutoMatchDevice: Boolean = false,
+    val antiSplitAutoMatchDevice: Boolean = true,
     val antiSplitSignAfterMerge: Boolean = true,
     val antiSplitForceMismatched: Boolean = false,
     val antiSplitAutoVerifyCompat: Boolean = true,

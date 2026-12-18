@@ -471,7 +471,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val activeBuildProj = _uiState.value.projects.firstOrNull { it.id == activeBuildId }
                 ?: _uiState.value.projects.firstOrNull()
             activeBuildProj?.let { proj ->
-                if (loaded.currentSettings.openLastProjectOnStartup && _uiState.value.liveProjectFiles.isEmpty()) {
+                if (loaded.currentSettings.openLastProjectOnStartup &&
+                    _uiState.value.liveProjectId == null &&
+                    _uiState.value.activeTabPath == null &&
+                    _uiState.value.liveProjectFiles.isEmpty()
+                ) {
                     selectLiveCodingProject(proj.id)
                 }
                 selectBuildProject(proj.id)
@@ -1882,8 +1886,26 @@ run_module()
                     )
                 }
                 if (isSplitBundle) {
-                    appendApkLog("MERGE", "Auto-starting AntiSplit Merger for ${file.name}")
-                    mergeSplitBundleFile(file, key = null, password = "")
+                    if (settings.value.antiSplitSelectSplitsDialog) {
+                        apkAdvancedBridge.inspectSplitBundleModules(file).onSuccess { mods ->
+                            val autoDevice = settings.value.antiSplitAutoMatchDevice
+                            val initializedMods = mods.map { m ->
+                                m.copy(selected = m.isBase || !autoDevice || m.matchesDevice)
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    pendingSplitBundleFile = file,
+                                    pendingSplitModules = initializedMods
+                                )
+                            }
+                        }.onFailure {
+                            appendApkLog("MERGE", "Auto-starting AntiSplit Merger for ${file.name}")
+                            mergeSplitBundleFile(file, key = null, password = "")
+                        }
+                    } else {
+                        appendApkLog("MERGE", "Auto-starting AntiSplit Merger for ${file.name}")
+                        mergeSplitBundleFile(file, key = null, password = "")
+                    }
                 } else {
                     inspectApkFile(file, isSecondary = false)
                 }
@@ -1905,6 +1927,7 @@ run_module()
                     apkTaskProgress = 0.05f,
                     apkDiagnostic = null,
                     apkError = null,
+                    apkExecutionLogs = emptyList(),
                     apkToolSection = ApkToolSubSection.ANTISPLIT
                 )
             }
@@ -1971,23 +1994,32 @@ run_module()
         viewModelScope.launch {
             val signEnabled = _uiState.value.apkSignOutputEnabled
             val cfg = settings.value
-            val effectiveSelected = selectedSplitNames ?: if (cfg.antiSplitAutoMatchDevice) {
-                apkAdvancedBridge.inspectSplitBundleModules(bundleFile).getOrNull()
-                    ?.filter { it.isBase || it.matchesDevice }
-                    ?.map { it.fileName }
-                    ?.toSet()
-            } else null
 
             _uiState.update {
                 it.copy(
                     isInspectingApk = true,
                     apkTaskLabel = "Running AntiSplit Merge",
-                    apkTaskProgress = 0.1f,
+                    apkTaskProgress = 0.06f,
                     apkDiagnostic = null,
                     apkError = null,
+                    antiSplitReport = null,
+                    apkExecutionLogs = emptyList(),
                     apkToolSection = ApkToolSubSection.ANTISPLIT
                 )
             }
+
+            val effectiveSelected = selectedSplitNames ?: if (cfg.antiSplitAutoMatchDevice) {
+                val inspectedMods = apkAdvancedBridge.inspectSplitBundleModules(bundleFile).getOrNull()
+                if (inspectedMods != null && inspectedMods.isNotEmpty()) {
+                    val matched = inspectedMods.filter { it.isBase || it.matchesDevice }.map { it.fileName }.toSet()
+                    appendApkLog(
+                        "INFO",
+                        "Auto device match: keeping ${matched.size}/${inspectedMods.size} module(s)"
+                    )
+                    matched
+                } else null
+            } else null
+
             apkAdvancedBridge.mergeSplitBundleFile(
                 bundleFile = bundleFile,
                 signOutput = signEnabled,
@@ -2036,9 +2068,11 @@ run_module()
                 it.copy(
                     isInspectingApk = true,
                     apkTaskLabel = "Extracting ${app.appName}",
-                    apkTaskProgress = 0.1f,
+                    apkTaskProgress = 0.08f,
                     apkDiagnostic = null,
                     apkError = null,
+                    antiSplitReport = null,
+                    apkExecutionLogs = emptyList(),
                     apkToolSection = ApkToolSubSection.ANTISPLIT
                 )
             }
@@ -2188,13 +2222,22 @@ run_module()
         }
     }
 
+    fun reloadToolkitQuickEdit() {
+        val path = _uiState.value.primaryApkReport?.filePath ?: run {
+            showMessage("Load an APK first using Inspect Self or Pick APK.", isError = true)
+            return
+        }
+        loadQuickEditFromFile(File(path))
+    }
+
     fun loadQuickEditFromFile(apkFile: File) {
         viewModelScope.launch {
+            _uiState.update { it.copy(apkError = null) }
             apkAdvancedBridge.inspectApkForQuickEdit(apkFile).onSuccess { qe ->
-                _uiState.update { it.copy(quickEditData = qe) }
+                _uiState.update { it.copy(quickEditData = qe, apkError = null) }
             }.onFailure { err ->
                 val diag = ApkToolAdvancedBridge.mapExceptionToDiagnostic(err, "Quick Edit Read", apkFile.name)
-                _uiState.update { it.copy(apkDiagnostic = diag, apkError = diag.whatWentWrong) }
+                _uiState.update { it.copy(quickEditData = null, apkDiagnostic = diag, apkError = diag.whatWentWrong) }
             }
         }
     }
@@ -2586,16 +2629,6 @@ run_module()
         }
     }
 
-    fun startUiAstPreviewBuild(signingPassword: String = "") {
-        _uiState.update { st ->
-            st.copy(
-                selectedBuildMode = BuildMode.MANUAL,
-                buildConfigSpec = st.buildConfigSpec.copy(allowOnDeviceUiAstPreview = true)
-            )
-        }
-        startBuild(signingPassword)
-    }
-
     fun quickBuildActiveProject() {
         val state = _uiState.value
         val targetId = state.selectedBuildProjectId ?: state.liveProjectId ?: state.projects.firstOrNull()?.id
@@ -2614,21 +2647,13 @@ run_module()
                 ProjectType.PYTHON
             ) || (proj.type != ProjectType.ANDROID_KOTLIN && proj.type != ProjectType.JAVA_ANDROID &&
                 withContext(Dispatchers.IO) { WebToApkWrapperEngine.resolveHtmlEntryFile(dir, proj.entryFile) != null })
-            val canBuildLocally = if (isWebApk) {
-                true
-            } else {
-                val tools = _uiState.value.toolchainItems.ifEmpty { toolchainRepo.inspectToolchain() }
-                withContext(Dispatchers.IO) {
-                    NativeCompatibilityAnalyzer.analyze(dir, proj, tools).isLocallyCompilable
-                }
-            }
-            if (canBuildLocally || _uiState.value.selectedBuildMode != BuildMode.AUTO) {
+            if (isWebApk) {
                 startBuild()
             } else {
                 refreshBuildDiagnostics(proj.id)
                 showMessage(
-                    "Gradle/Compose workspace loaded — use GitHub Actions CI or UI-AST Layout Preview.",
-                    title = "Build Options Ready"
+                    "Native Kotlin/Java/Gradle APK compilation requires GitHub Actions CI (no on-device kotlinc/javac/d8).",
+                    title = "GitHub CI Required"
                 )
             }
         }
@@ -4373,6 +4398,16 @@ run_module()
         }
     }
 
+    fun previewBackupBundle(snapshot: BackupSnapshot, password: String?) {
+        viewModelScope.launch {
+            backupRepo.inspectBundleSummary(snapshot, password).onSuccess { summary ->
+                _uiState.update { it.copy(backupDiffPreview = summary) }
+            }.onFailure {
+                showMessage("Bundle inspect failed: ${it.message}", isError = true)
+            }
+        }
+    }
+
     fun restoreBackup(snapshot: BackupSnapshot, project: ProjectMetadata, password: String?) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBackupBusy = true) }
@@ -4385,6 +4420,35 @@ run_module()
             }.onFailure {
                 _uiState.update { it.copy(isBackupBusy = false) }
                 showMessage("Restore failed: ${it.message}", isError = true)
+            }
+        }
+    }
+
+    fun restoreBackupAsNewProject(snapshot: BackupSnapshot, password: String?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackupBusy = true) }
+            backupRepo.restoreSnapshotAsNewProject(snapshot, password, workspaceRepo).onSuccess { (meta, count) ->
+                refreshProjectsOnly()
+                selectBuildProject(meta.id)
+                _uiState.update { it.copy(isBackupBusy = false, backupDiffPreview = null) }
+                showMessage("Restored '${meta.name}' ($count files) as new workspace")
+            }.onFailure {
+                _uiState.update { it.copy(isBackupBusy = false) }
+                showMessage("Restore failed: ${it.message}", isError = true)
+            }
+        }
+    }
+
+    fun restoreBackupBundle(snapshot: BackupSnapshot, password: String?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackupBusy = true) }
+            backupRepo.restoreStudioBundle(snapshot, password, workspaceRepo).onSuccess { (projCount, fileCount) ->
+                refreshProjectsOnly()
+                _uiState.update { it.copy(isBackupBusy = false, backupDiffPreview = null) }
+                showMessage("Restored $projCount project(s) ($fileCount files) from Studio bundle")
+            }.onFailure {
+                _uiState.update { it.copy(isBackupBusy = false) }
+                showMessage("Bundle restore failed: ${it.message}", isError = true)
             }
         }
     }

@@ -451,9 +451,10 @@ class GitHubRepository {
 
             val baseApi = "https://api.github.com/repos/$cleanOwner/$cleanRepo"
             // 1. Resolve current branch SHA (or initialize empty repo if needed)
-            var branchToUse = cleanBranch
+            val branchToUse = cleanBranch
             var refResp = runCatching { getJsonObject("$baseApi/git/ref/heads/$branchToUse", token) }.getOrNull()
             var branchExists = refResp != null
+            var parentCommitShaOverride: String? = null
             if (refResp == null) {
                 val repoMeta = getJsonObject(baseApi, token)
                 val defaultBranch = repoMeta.optString("default_branch").ifBlank { "main" }
@@ -470,44 +471,101 @@ class GitHubRepository {
                         put("content", KeyVaultCrypto.encodeBase64("# $cleanRepo\nInitialized by TK Studio\n".toByteArray(Charsets.UTF_8)))
                         put("branch", branchToUse)
                     }.toString()
-                    putJsonObject("$baseApi/contents/README.md", token, initBody)
-                    refResp = getJsonObject("$baseApi/git/ref/heads/$branchToUse", token)
-                    branchExists = true
+                    val initResp = putJsonObject("$baseApi/contents/README.md", token, initBody)
+                    refResp = runCatching { getJsonObject("$baseApi/git/ref/heads/$branchToUse", token) }.getOrNull()
+                    if (refResp != null) {
+                        branchExists = true
+                    } else {
+                        parentCommitShaOverride = initResp.optJSONObject("commit")?.optString("sha")?.takeIf { it.isNotBlank() }
+                    }
                 }
             }
 
-            val parentCommitSha = refResp!!.getJSONObject("object").getString("sha")
+            val parentCommitSha = parentCommitShaOverride
+                ?: refResp?.optJSONObject("object")?.optString("sha")?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Unable to resolve base commit SHA on branch '$branchToUse'.")
             val parentCommit = getJsonObject("$baseApi/git/commits/$parentCommitSha", token)
             val baseTreeSha = parentCommit.getJSONObject("tree").getString("sha")
 
-            // 2. Upload blobs with bounded parallelism and preserve executable bit (100755) for gradlew/scripts
-            val semaphore = Semaphore(6)
+            // Fetch existing remote tree so unchanged files skip redundant blob uploads and full-project sync can prune deleted files
+            val existingRemoteBlobs = mutableMapOf<String, Pair<String, String>>() // path -> (mode, sha)
+            var remoteTreeComplete = false
+            runCatching {
+                val treeListResp = getJsonObject("$baseApi/git/trees/$baseTreeSha?recursive=1", token)
+                val truncated = treeListResp.optBoolean("truncated", false)
+                val arr = treeListResp.optJSONArray("tree")
+                if (!truncated && arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        if (item.optString("type") == "blob") {
+                            val p = item.optString("path")
+                            val m = item.optString("mode", "100644")
+                            val s = item.optString("sha")
+                            if (p.isNotBlank() && s.isNotBlank()) {
+                                existingRemoteBlobs[p] = m to s
+                            }
+                        }
+                    }
+                    remoteTreeComplete = true
+                }
+            }
+
+            // 2. Upload changed blobs with bounded concurrency (4) and retry transient failures; reuse unchanged blob SHAs
+            val semaphore = Semaphore(4)
             val completedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val treeEntries = coroutineScope {
                 files.map { file ->
                     async(Dispatchers.IO) {
-                        semaphore.withPermit {
-                            val rel = file.relativeTo(effectiveRoot).path.replace('\\', '/')
-                            val safeRel = LocalGitEngine.requireConfinedRelativePath(effectiveRoot, rel)
-                            val blobPayload = JSONObject().apply {
-                                put("content", KeyVaultCrypto.encodeBase64(file.readBytes()))
-                                put("encoding", "base64")
-                            }.toString()
-                            val blobObj = postJsonObject("$baseApi/git/blobs", token, blobPayload)
-                            val blobSha = blobObj.getString("sha")
-                            val mode = gitTreeModeForFile(file)
-                            val done = completedCount.incrementAndGet()
-                            onProgress(done, files.size, safeRel)
-                            JSONObject().apply {
-                                put("path", safeRel)
-                                put("mode", mode)
-                                put("type", "blob")
-                                put("sha", blobSha)
+                        val rel = file.relativeTo(effectiveRoot).path.replace('\\', '/')
+                        val safeRel = LocalGitEngine.requireConfinedRelativePath(effectiveRoot, rel)
+                        val mode = gitTreeModeForFile(file)
+                        val bytes = file.readBytes()
+                        val localBlobSha = computeGitBlobSha1(bytes)
+                        val existing = existingRemoteBlobs[safeRel]
+                        val blobSha = if (existing != null && existing.second == localBlobSha) {
+                            existing.second
+                        } else {
+                            semaphore.withPermit {
+                                val blobPayload = JSONObject().apply {
+                                    put("content", KeyVaultCrypto.encodeBase64(bytes))
+                                    put("encoding", "base64")
+                                }.toString()
+                                postJsonObjectWithRetry("$baseApi/git/blobs", token, blobPayload).getString("sha")
                             }
+                        }
+                        val done = completedCount.incrementAndGet()
+                        onProgress(done, files.size, safeRel)
+                        JSONObject().apply {
+                            put("path", safeRel)
+                            put("mode", mode)
+                            put("type", "blob")
+                            put("sha", blobSha)
                         }
                     }
                 }.awaitAll()
+            }.toMutableList()
+
+            val zipHasWorkflowFiles = treeEntries.any { it.optString("path").startsWith(".github/") }
+            val isFullProjectRoot = isProjectRootDirectory(effectiveRoot)
+            val shouldReplaceFullTree = isFullProjectRoot && remoteTreeComplete
+
+            if (shouldReplaceFullTree && !zipHasWorkflowFiles) {
+                // Preserve existing remote .github/ workflows/configs when user pushes a source ZIP without .github/
+                val localPaths = treeEntries.mapTo(HashSet()) { it.optString("path") }
+                existingRemoteBlobs.forEach { (remotePath, pair) ->
+                    if (remotePath.startsWith(".github/") && remotePath !in localPaths) {
+                        treeEntries.add(
+                            JSONObject().apply {
+                                put("path", remotePath)
+                                put("mode", pair.first)
+                                put("type", "blob")
+                                put("sha", pair.second)
+                            }
+                        )
+                    }
+                }
             }
+
             val treeArray = JSONArray().apply {
                 treeEntries.forEach { put(it) }
             }
@@ -515,7 +573,9 @@ class GitHubRepository {
             // 3. Create tree (fallback gracefully if token lacks workflow scope when archive contains .github/workflows)
             val treeObj = try {
                 val treePayload = JSONObject().apply {
-                    put("base_tree", baseTreeSha)
+                    if (!shouldReplaceFullTree) {
+                        put("base_tree", baseTreeSha)
+                    }
                     put("tree", treeArray)
                 }.toString()
                 postJsonObject("$baseApi/git/trees", token, treePayload)
@@ -560,6 +620,37 @@ class GitHubRepository {
         }.recoverCatching { throw IllegalStateException(GitHubApiDiagnostics.classifyThrowable(it), it) }
     }
 
+    private fun computeGitBlobSha1(bytes: ByteArray): String {
+        val header = "blob ${bytes.size}\u0000".toByteArray(Charsets.UTF_8)
+        val digest = MessageDigest.getInstance("SHA-1")
+        digest.update(header)
+        digest.update(bytes)
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun postJsonObjectWithRetry(url: String, token: String, payload: String, maxAttempts: Int = 3): JSONObject {
+        var lastError: Throwable? = null
+        for (attempt in 1..maxAttempts) {
+            try {
+                return postJsonObject(url, token, payload)
+            } catch (t: Throwable) {
+                lastError = t
+                val msg = t.message.orEmpty()
+                val retryable = t is SocketTimeoutException ||
+                    msg.contains("500") ||
+                    msg.contains("502") ||
+                    msg.contains("503") ||
+                    msg.contains("429") ||
+                    msg.contains("secondary rate", ignoreCase = true) ||
+                    msg.contains("abuse", ignoreCase = true) ||
+                    msg.contains("timed out", ignoreCase = true)
+                if (!retryable || attempt == maxAttempts) throw t
+                Thread.sleep(500L * attempt)
+            }
+        }
+        throw lastError ?: IllegalStateException("GitHub API POST failed.")
+    }
+
     internal fun gitTreeModeForFile(file: File): String {
         val nameLower = file.name.lowercase()
         if (nameLower == "gradlew" || nameLower.endsWith(".sh")) return "100755"
@@ -572,7 +663,7 @@ class GitHubRepository {
         return "100644"
     }
 
-    internal fun collectPushableFiles(effectiveRoot: File, maxFiles: Int = 2500): List<File> {
+    internal fun collectPushableFiles(effectiveRoot: File, maxFiles: Int = 4000): List<File> {
         val ignoredDirs = setOf(
             ".git", ".tkstudio_git", ".tkstudio_repair_backups",
             ".gradle", "build", "builds", ".idea", "node_modules", ".next", "__MACOSX"
@@ -581,44 +672,71 @@ class GitHubRepository {
         return effectiveRoot.walkTopDown()
             .onEnter { dir -> dir.name !in ignoredDirs }
             .filter { it.isFile && it.name !in ignoredFiles }
+            .sortedBy { it.relativeTo(effectiveRoot).path.replace('\\', '/') }
             .take(maxFiles)
             .toList()
     }
 
+    private fun isProjectRootDirectory(dir: File): Boolean {
+        val rootMarkers = setOf(
+            "settings.gradle.kts", "settings.gradle", "gradlew",
+            "build.gradle.kts", "build.gradle",
+            "package.json", "app.config.json", "index.html", "www/index.html",
+            "AndroidManifest.xml", "app/src/main/AndroidManifest.xml"
+        )
+        return File(dir, ".github").isDirectory || rootMarkers.any { File(dir, it).exists() }
+    }
+
     internal fun resolveProjectPushRoot(dir: File): File {
+        val ignoredDirs = setOf(
+            ".git", ".tkstudio_git", ".tkstudio_repair_backups",
+            ".gradle", "build", "builds", ".idea", "node_modules", ".next", "__MACOSX"
+        )
+        val ignoredFiles = setOf(".DS_Store", "Thumbs.db", "desktop.ini")
+        val structuralDirs = setOf(".github", "app", "src", "gradle", "www", "res", "assets", "lib", "libs")
         val gradleRootMarkers = setOf("settings.gradle.kts", "settings.gradle", "gradlew")
         val buildMarkers = setOf("build.gradle.kts", "build.gradle")
-        val fallbackMarkers = setOf("package.json", "index.html", "www/index.html", "AndroidManifest.xml", "app/src/main/AndroidManifest.xml")
+        val fallbackMarkers = setOf("package.json", "app.config.json", "index.html", "www/index.html", "AndroidManifest.xml", "app/src/main/AndroidManifest.xml")
 
+        // Step 1: Unwrap single-directory archive wrappers (e.g., MyRepo-main/ or Archive/MyRepo-main/)
+        // without unwrapping real structural directories like .github/, app/, or src/.
+        var unwrapped = dir
+        repeat(6) {
+            if (isProjectRootDirectory(unwrapped)) return@repeat
+            val children = unwrapped.listFiles()
+                ?.filter { it.name !in ignoredDirs && it.name !in ignoredFiles }
+                ?: return@repeat
+            if (children.size == 1 && children[0].isDirectory && children[0].name !in structuralDirs) {
+                unwrapped = children[0]
+            } else {
+                return@repeat
+            }
+        }
+
+        if (isProjectRootDirectory(unwrapped)) {
+            return unwrapped
+        }
+
+        // Step 2: Fallback scored search ignoring build/node_modules/cache trees and never choosing sub-module folders like app/ over a parent with .github/
         val candidates = mutableListOf<Pair<Int, File>>()
         fun walk(current: File, depth: Int) {
             if (depth > 4) return
+            val hasGithub = File(current, ".github").isDirectory
             val score = when {
-                gradleRootMarkers.any { File(current, it).exists() } -> 100 - depth
-                buildMarkers.any { File(current, it).exists() } -> 80 - depth
-                fallbackMarkers.any { File(current, it).exists() } -> 60 - depth
+                gradleRootMarkers.any { File(current, it).exists() } -> 120 - depth * 2 + (if (hasGithub) 10 else 0)
+                hasGithub -> 105 - depth * 2
+                buildMarkers.any { File(current, it).exists() } -> 80 - depth * 2
+                fallbackMarkers.any { File(current, it).exists() } -> 65 - depth * 2
                 else -> 0
             }
             if (score > 0) candidates.add(score to current)
+            if (hasGithub || gradleRootMarkers.any { File(current, it).exists() }) return
             current.listFiles()
-                ?.filter { it.isDirectory && it.name != "__MACOSX" && it.name != ".git" }
+                ?.filter { it.isDirectory && it.name !in ignoredDirs && it.name !in structuralDirs }
                 ?.forEach { sub -> walk(sub, depth + 1) }
         }
-        walk(dir, 0)
-        candidates.maxByOrNull { it.first }?.let { return it.second }
-
-        var current = dir
-        repeat(5) {
-            val children = current.listFiles()?.filter {
-                it.name != "__MACOSX" && !it.name.equals(".DS_Store", true) && !it.name.equals("Thumbs.db", true)
-            } ?: return current
-            if (children.size == 1 && children[0].isDirectory) {
-                current = children[0]
-            } else {
-                return current
-            }
-        }
-        return current
+        walk(unwrapped, 0)
+        return candidates.maxByOrNull { it.first }?.second ?: unwrapped
     }
 
     suspend fun fetchRepoOverview(config: GitRepoConfig, token: String): Result<RepoOverview> =

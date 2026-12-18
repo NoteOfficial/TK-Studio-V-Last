@@ -56,12 +56,17 @@ import java.io.File
 fun ApkToolkitFolderScreen(
     state: StudioUiState,
     apkRepo: ApkToolRepository,
+    selectedVaultKey: SigningKeyInfo? = null,
+    keyPassword: String = "",
+    onSelectSigningKey: (SigningKeyInfo?) -> Unit = {},
+    onSigningPasswordChange: (String) -> Unit = {},
     onInspectSelfApk: () -> Unit,
     onLoadApkFromUri: (Uri) -> Unit,
     onSelectTool: (ApkToolkitTool?) -> Unit,
     onPickQuickEditIcon: (Uri) -> Unit,
     onClearQuickEditIcon: () -> Unit,
     onApplyQuickEdit: (BinaryXmlEditorEngine.QuickEditSpec, Boolean, SigningKeyInfo?, String, String) -> Unit,
+    onReloadQuickEdit: () -> Unit = {},
     onSignPrimaryApk: (SigningKeyInfo?, String) -> Unit,
     onToggleStripJunk: (Boolean) -> Unit,
     onOptimizeApk: (Boolean, Boolean, SigningKeyInfo?, String) -> Unit,
@@ -211,6 +216,11 @@ fun ApkToolkitFolderScreen(
                                 data = quickEditData,
                                 customIconFile = state.quickEditCustomIconFile,
                                 signingKeys = state.signingKeys,
+                                signEnabled = state.apkSignOutputEnabled,
+                                sharedSelectedKey = selectedVaultKey,
+                                sharedPassword = keyPassword,
+                                onSelectSharedKey = onSelectSigningKey,
+                                onSharedPasswordChange = onSigningPasswordChange,
                                 onPickCustomIcon = onPickQuickEditIcon,
                                 onClearCustomIcon = onClearQuickEditIcon,
                                 onNavigateSigningWizard = onNavigateSigningWizard,
@@ -221,7 +231,10 @@ fun ApkToolkitFolderScreen(
                                 onShowMessage = onShowMessage
                             )
                         } else {
-                            QuickEditLoadingCard(onRetry = { onSelectTool(ApkToolkitTool.QUICK_EDIT) })
+                            QuickEditLoadingCard(
+                                errorText = state.apkError,
+                                onRetry = onReloadQuickEdit
+                            )
                         }
                     }
 
@@ -231,13 +244,20 @@ fun ApkToolkitFolderScreen(
                                 data = quickEditData,
                                 signingKeys = state.signingKeys,
                                 signEnabled = state.apkSignOutputEnabled,
+                                selectedKey = selectedVaultKey,
+                                password = keyPassword,
+                                onSelectKey = onSelectSigningKey,
+                                onPasswordChange = onSigningPasswordChange,
                                 onCloneSave = { spec, sign, key, pwd ->
                                     onApplyQuickEdit(spec, sign, key, pwd, "cloned")
                                 },
                                 onShowMessage = onShowMessage
                             )
                         } else {
-                            QuickEditLoadingCard(onRetry = { onSelectTool(ApkToolkitTool.CLONE_APK) })
+                            QuickEditLoadingCard(
+                                errorText = state.apkError,
+                                onRetry = onReloadQuickEdit
+                            )
                         }
                     }
 
@@ -246,6 +266,10 @@ fun ApkToolkitFolderScreen(
                             loadedApkName = loadedReport.fileName,
                             isSigned = loadedReport.isVerifiedSignature,
                             signingKeys = state.signingKeys,
+                            selectedKey = selectedVaultKey,
+                            password = keyPassword,
+                            onSelectKey = onSelectSigningKey,
+                            onPasswordChange = onSigningPasswordChange,
                             onSignApk = onSignPrimaryApk,
                             onShowMessage = onShowMessage
                         )
@@ -257,8 +281,13 @@ fun ApkToolkitFolderScreen(
                             stripJunk = state.apkStripJunkEnabled,
                             signEnabled = state.apkSignOutputEnabled,
                             signingKeys = state.signingKeys,
+                            selectedKey = selectedVaultKey,
+                            password = keyPassword,
+                            onSelectKey = onSelectSigningKey,
+                            onPasswordChange = onSigningPasswordChange,
                             onToggleStripJunk = onToggleStripJunk,
-                            onOptimize = onOptimizeApk
+                            onOptimize = onOptimizeApk,
+                            onShowMessage = onShowMessage
                         )
                     }
 
@@ -267,7 +296,12 @@ fun ApkToolkitFolderScreen(
                             report = state.dexToolkitReport,
                             signEnabled = state.apkSignOutputEnabled,
                             signingKeys = state.signingKeys,
-                            onRedivide = onRedivideDex
+                            selectedKey = selectedVaultKey,
+                            password = keyPassword,
+                            onSelectKey = onSelectSigningKey,
+                            onPasswordChange = onSigningPasswordChange,
+                            onRedivide = onRedivideDex,
+                            onShowMessage = onShowMessage
                         )
                     }
 
@@ -284,6 +318,10 @@ fun ApkToolkitFolderScreen(
                             selectedStrings = state.selectedXmlEntryStrings,
                             signEnabled = state.apkSignOutputEnabled,
                             signingKeys = state.signingKeys,
+                            selectedKey = selectedVaultKey,
+                            password = keyPassword,
+                            onSelectKey = onSelectSigningKey,
+                            onPasswordChange = onSigningPasswordChange,
                             onLoadXmlEntry = onLoadXmlEntry,
                             onBatchPatch = onBatchPatchXml,
                             onShowMessage = onShowMessage
@@ -296,12 +334,20 @@ fun ApkToolkitFolderScreen(
                                 data = quickEditData,
                                 signEnabled = state.apkSignOutputEnabled,
                                 signingKeys = state.signingKeys,
+                                selectedKey = selectedVaultKey,
+                                password = keyPassword,
+                                onSelectKey = onSelectSigningKey,
+                                onPasswordChange = onSigningPasswordChange,
                                 onApplyFlags = { spec, sign, key, pwd ->
                                     onApplyQuickEdit(spec, sign, key, pwd, "flags")
-                                }
+                                },
+                                onShowMessage = onShowMessage
                             )
                         } else {
-                            QuickEditLoadingCard(onRetry = { onSelectTool(ApkToolkitTool.MANIFEST_FLAGS) })
+                            QuickEditLoadingCard(
+                                errorText = state.apkError,
+                                onRetry = onReloadQuickEdit
+                            )
                         }
                     }
                 }
@@ -328,18 +374,24 @@ fun ApkToolkitFolderScreen(
 
 @Composable
 private fun QuickEditLoadingCard(
+    errorText: String? = null,
     onRetry: () -> Unit
 ) {
     val p = StudioTheme.palette
-    GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(14.dp)) {
+    GlassCard(glowAccent = if (errorText.isNullOrBlank()) p.cyan else p.error, contentPadding = PaddingValues(14.dp)) {
         Text(
-            text = tr("Parsing AndroidManifest.xml for editing..."),
+            text = if (errorText.isNullOrBlank()) {
+                tr("Parsing AndroidManifest.xml for editing...")
+            } else {
+                tr("Manifest parse failed")
+            },
             style = MaterialTheme.typography.titleSmall,
-            color = p.text
+            color = if (errorText.isNullOrBlank()) p.text else p.error
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = tr("If manifest metadata did not finish loading, tap Reload Manifest below."),
+            text = errorText?.takeIf { it.isNotBlank() }
+                ?: tr("If manifest metadata did not finish loading, tap Reload Manifest below."),
             style = MaterialTheme.typography.bodySmall,
             color = p.textSecondary
         )
@@ -347,7 +399,8 @@ private fun QuickEditLoadingCard(
         StudioSecondaryButton(
             text = "Reload Manifest",
             icon = Icons.Rounded.Android,
-            onClick = onRetry
+            onClick = onRetry,
+            modifier = Modifier.testTag("toolkit_reload_manifest_btn")
         )
     }
 }

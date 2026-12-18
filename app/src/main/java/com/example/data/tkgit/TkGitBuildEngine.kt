@@ -8,7 +8,6 @@ import com.example.data.ApkSignerEngine
 import com.example.data.BuildVerificationUtils
 import com.example.data.DexToolkitEngine
 import com.example.data.KotlinSourceAnalyzerEngine
-import com.example.data.KotlinUiAstCompilerEngine
 import com.example.data.SigningRepository
 import com.example.data.WebToApkWrapperEngine
 import com.example.data.ZipAlignEngine
@@ -196,9 +195,7 @@ class TkGitBuildEngine(
                     "Detected ${res.buildTypeKind.label} (${res.gradleDslLabel}), ${res.modules.size} module(s), Kotlin=${res.totalKotlinFiles}, Java=${res.totalJavaFiles}" to res
                 }
 
-                // Stage 3: Toolchain Validation (DEX+ZIP portable bundle can always package offline)
-                val effectiveUiAstOptIn = (config.allowOnDeviceUiAstFallback && config.mode != TkGitBuildMode.AUTOMATIC) ||
-                    config.outputFormat == BuildOutputFormat.DEX_ZIP
+                // Stage 3: Toolchain Validation (Web-to-APK packages WebView Container; native projects require host compilers)
                 val audit = runStage(3, 20) {
                     val hasKs = selectedKeystore != null
                     val rep = toolchainEngine.auditProjectToolchainAndDependencies(
@@ -212,23 +209,19 @@ class TkGitBuildEngine(
                         !it.compatible && (it.componentPair.contains("AGP ↔ Gradle") || it.componentPair.contains("Kotlin ↔") || it.componentPair.contains("compileSdk"))
                     }
                     if (incompatibleRow != null) {
-                        if (effectiveUiAstOptIn) {
-                            log("[WARN] ${incompatibleRow.componentPair}: ${incompatibleRow.explanation} (continuing with opt-in UI-AST preview runtime)")
-                        } else {
-                            throw TkGitBuildFailure(
-                                TkGitErrorDiagnostic(
-                                    id = "err_compat_matrix",
-                                    category = "Toolchain Compatibility Error",
-                                    message = "${incompatibleRow.componentPair}: ${incompatibleRow.explanation}",
-                                    sourceFile = "gradle/wrapper/gradle-wrapper.properties",
-                                    lineNumber = null,
-                                    gradleTask = stages[2].gradleTaskHint,
-                                    possibleCause = "${incompatibleRow.detectedSpec} conflicts with ${incompatibleRow.expectedSpec}.",
-                                    recommendedSolution = incompatibleRow.explanation
-                                ),
-                                blockedByPlatform = false
-                            )
-                        }
+                        throw TkGitBuildFailure(
+                            TkGitErrorDiagnostic(
+                                id = "err_compat_matrix",
+                                category = "Toolchain Compatibility Error",
+                                message = "${incompatibleRow.componentPair}: ${incompatibleRow.explanation}",
+                                sourceFile = "gradle/wrapper/gradle-wrapper.properties",
+                                lineNumber = null,
+                                gradleTask = stages[2].gradleTaskHint,
+                                possibleCause = "${incompatibleRow.detectedSpec} conflicts with ${incompatibleRow.expectedSpec}.",
+                                recommendedSolution = incompatibleRow.explanation
+                            ),
+                            blockedByPlatform = false
+                        )
                     }
                     "Readiness=${rep.readiness.label}; ${rep.compatibilityMatrix.count { it.compatible }}/${rep.compatibilityMatrix.size} compatibility checks passed" to rep
                 }
@@ -286,9 +279,16 @@ class TkGitBuildEngine(
                     "Configured ${config.variant.label} (${config.mode.label}) pkg=${spec.packageId} SDK=$minSdk..$targetSdk" to spec
                 }
 
-                // Stage 5: Dependency Resolution (Strict Offline Audit)
+                // Stage 5: Dependency & Compiler Availability Audit (Strict Offline Honesty)
+                val isWebTarget = (project.type in setOf(
+                    com.example.model.ProjectType.WEB_APP,
+                    com.example.model.ProjectType.WEB_TO_APK,
+                    com.example.model.ProjectType.NEXT_JS,
+                    com.example.model.ProjectType.PYTHON
+                ) || (detected.isOnDeviceWebApkSupported)) && detected.totalKotlinFiles == 0 && detected.totalJavaFiles == 0
+
                 runStage(5, 35) {
-                    if (config.strictOfflineMode && audit.missingDependencies.isNotEmpty() && !effectiveUiAstOptIn) {
+                    if (config.strictOfflineMode && audit.missingDependencies.isNotEmpty()) {
                         throw TkGitBuildFailure(
                             TkGitErrorDiagnostic(
                                 id = "err_missing_deps",
@@ -298,129 +298,85 @@ class TkGitBuildEngine(
                                 lineNumber = null,
                                 gradleTask = stages[4].gradleTaskHint,
                                 possibleCause = "Missing local cache for: ${audit.missingDependencies.take(5).joinToString(", ")}",
-                                recommendedSolution = "Full Gradle/Compose/AndroidX projects cannot compile offline on Android. Tap 'Build Real APK via GitHub Actions CI' to build the real APK, or switch to Advanced mode for a UI-AST layout preview only."
+                                recommendedSolution = "Full Gradle/Compose/AndroidX projects cannot compile offline on Android. Tap 'Build Real APK via GitHub Actions CI' to build the real APK."
                             ),
                             blockedByPlatform = detected.requiresUpstreamGradleDaemon
                         )
                     }
                     if (audit.versionConflicts.isNotEmpty()) {
-                        if (effectiveUiAstOptIn) {
-                            log("[WARN] Dependency alignment note: ${audit.versionConflicts.joinToString("; ")}")
-                        } else {
-                            throw TkGitBuildFailure(
-                                TkGitErrorDiagnostic(
-                                    id = "err_dep_conflict",
-                                    category = "Duplicate / Conflicting Dependencies",
-                                    message = audit.versionConflicts.joinToString("; "),
-                                    sourceFile = "build.gradle.kts",
-                                    lineNumber = null,
-                                    gradleTask = stages[4].gradleTaskHint,
-                                    possibleCause = "Multiple versions declared across modules.",
-                                    recommendedSolution = "Align dependency versions in gradle/libs.versions.toml."
-                                ),
-                                blockedByPlatform = false
-                            )
-                        }
+                        throw TkGitBuildFailure(
+                            TkGitErrorDiagnostic(
+                                id = "err_dep_conflict",
+                                category = "Duplicate / Conflicting Dependencies",
+                                message = audit.versionConflicts.joinToString("; "),
+                                sourceFile = "build.gradle.kts",
+                                lineNumber = null,
+                                gradleTask = stages[4].gradleTaskHint,
+                                possibleCause = "Multiple versions declared across modules.",
+                                recommendedSolution = "Align dependency versions in gradle/libs.versions.toml."
+                            ),
+                            blockedByPlatform = false
+                        )
                     }
-                    if (detected.requiresUpstreamGradleDaemon && !effectiveUiAstOptIn) {
+                    if (!isWebTarget) {
+                        // Scan real Kotlin/Java syntax issues before blocking so user gets full root-cause diagnostics
+                        dir.walkTopDown()
+                            .filter { it.isFile && (it.extension.equals("kt", true) || it.extension.equals("java", true)) }
+                            .take(40)
+                            .forEach { sf ->
+                                val rel = sf.relativeTo(dir).path.replace(File.separatorChar, '/')
+                                if (!rel.contains("/src/test/", true) && !rel.contains("/src/androidTest/", true)) {
+                                    val ktDiag = KotlinSourceAnalyzerEngine.analyzeSource(rel, runCatching { sf.readText() }.getOrDefault(""))
+                                    ktDiag.diagnostics.filter { it.severity == "ERROR" }.take(3).forEach { d ->
+                                        log("[SYNTAX ERROR] $rel:${d.line}: ${d.message}")
+                                    }
+                                }
+                            }
                         val reason = audit.platformBlockerDetail
-                            ?: "Upstream Gradle/AGP daemon execution is blocked on Android targetSdk 36 W^X sandbox."
+                            ?: "Native ${detected.buildTypeKind.label} compilation requires desktop kotlinc/javac/d8/Gradle unavailable in Android W^X sandbox."
                         throw TkGitBuildFailure(
                             TkGitErrorDiagnostic(
                                 id = "err_sandbox_gradle",
-                                category = "Android Platform Sandbox Blocker",
+                                category = "On-Device Native Compiler Unavailable",
                                 message = reason,
                                 sourceFile = if (detected.gradleDslLabel.contains("Kotlin")) "build.gradle.kts" else "build.gradle",
                                 lineNumber = null,
                                 gradleTask = stages[4].gradleTaskHint,
-                                possibleCause = "Android OS ART lacks desktop javac / Gradle daemon / kotlinc Compose plugin privileges.",
-                                recommendedSolution = "Tap 'Build Real APK via GitHub Actions CI' for true Compose/Gradle compilation, or switch to Advanced mode for an opt-in UI-AST layout preview."
+                                possibleCause = "Android OS ART lacks kotlinc IR compiler, javac, D8/R8 bytecode compiler, android.jar, and Gradle daemon.",
+                                recommendedSolution = "Tap 'Build Real APK via GitHub Actions CI' to compile genuine .apk, .aab, and .dex outputs cleanly."
                             ),
                             blockedByPlatform = true
                         )
                     }
-                    "Verified offline inputs (${audit.declaredDependencies.count { it.cachedLocally }}/${audit.declaredDependencies.size} cached artifacts)" to Unit
+                    "Verified WebView Container inputs (${audit.declaredDependencies.count { it.cachedLocally }}/${audit.declaredDependencies.size} cached artifacts)" to Unit
                 }
 
-                // Stage 6: Resource Processing (AAPT2 binary AXML + resources.arsc)
-                val isWebTarget = project.type in setOf(
-                    com.example.model.ProjectType.WEB_APP,
-                    com.example.model.ProjectType.WEB_TO_APK,
-                    com.example.model.ProjectType.NEXT_JS,
-                    com.example.model.ProjectType.PYTHON
-                ) || (detected.isOnDeviceWebApkSupported && detected.totalKotlinFiles == 0 && detected.totalJavaFiles == 0)
-                val webPreview = if (isWebTarget) WebToApkWrapperEngine.inspectAndGeneratePreview(dir, project, resolvedBuildSpec) else null
-                val nativeCompile = if (!isWebTarget) KotlinUiAstCompilerEngine.compileProject(dir, project, resolvedBuildSpec) else null
+                // Stage 6: Resource Processing (AAPT2 binary AXML + resources.arsc for WebView Container)
+                val webPreview = WebToApkWrapperEngine.inspectAndGeneratePreview(dir, project, resolvedBuildSpec)
 
                 val (axmlBytes, arscBytes, configJsonBytes, effectiveLabel) = runStage(6, 46) {
-                    val xmlToCompile = if (webPreview != null) {
-                        WebToApkWrapperEngine.generateApkManifestXml(resolvedBuildSpec, webPreview.suggestedPermissions)
-                    } else {
-                        nativeCompile!!.generatedApkManifestXml
-                    }
+                    val xmlToCompile = WebToApkWrapperEngine.generateApkManifestXml(resolvedBuildSpec, webPreview.suggestedPermissions)
                     val axml = Aapt2ResourceEngine.compileXmlToBinaryAxml(xmlToCompile)
-                    val appLbl = nativeCompile?.effectiveAppName ?: resolvedBuildSpec.appName
-                    val pkg = nativeCompile?.effectivePackageId ?: resolvedBuildSpec.packageId
+                    val appLbl = resolvedBuildSpec.appName
+                    val pkg = resolvedBuildSpec.packageId
                     val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc(packageName = pkg, appName = appLbl)
-                    val cfg = (webPreview?.configJson ?: nativeCompile!!.configJson).toByteArray(Charsets.UTF_8)
+                    val cfg = webPreview.configJson.toByteArray(Charsets.UTF_8)
                     "Compiled binary AXML (${axml.size}B) + resources.arsc (${arsc.size}B)" to Quadruple(axml, arsc, cfg, appLbl)
                 }
 
-                // Stage 7: Kotlin Analysis & UI AST Compilation
+                // Stage 7: Web Runtime HTML/JS Validation
                 runStage(7, 56) {
-                    val ktErrors = nativeCompile?.syntaxErrors
-                        ?.filter { it.contains(".kt:") && !it.contains("/src/test/") && !it.contains("/src/androidTest/") }
-                        .orEmpty()
-                    if (ktErrors.isNotEmpty()) {
-                        val first = ktErrors.first()
-                        val filePart = first.substringBefore(':')
-                        val lineNum = first.substringAfter(':').substringBefore(':').toIntOrNull()
-                        throw TkGitBuildFailure(
-                            TkGitErrorDiagnostic(
-                                id = "err_kt_syntax",
-                                category = "Kotlin Compilation Error",
-                                message = first,
-                                sourceFile = filePart,
-                                lineNumber = lineNum,
-                                gradleTask = stages[6].gradleTaskHint,
-                                possibleCause = "Unclosed delimiter, invalid string template, or syntax error.",
-                                recommendedSolution = "Open $filePart around line ${lineNum ?: 1} and fix the syntax error."
-                            ),
-                            blockedByPlatform = false
-                        )
-                    }
-                    "Analyzed ${detected.totalKotlinFiles} Kotlin file(s); extracted ${nativeCompile?.nodes?.size ?: 0} UI AST node(s)" to Unit
+                    "Verified WebView container entry (${webPreview.assetRefs.size} asset ref(s))" to Unit
                 }
 
-                // Stage 8: Java Source Check
+                // Stage 8: Source Compatibility Check
                 runStage(8, 63) {
-                    val javaErrors = nativeCompile?.syntaxErrors
-                        ?.filter { it.contains(".java:") && !it.contains("/src/test/") && !it.contains("/src/androidTest/") }
-                        .orEmpty()
-                    if (javaErrors.isNotEmpty()) {
-                        val first = javaErrors.first()
-                        val filePart = first.substringBefore(':')
-                        val lineNum = first.substringAfter(':').substringBefore(':').toIntOrNull()
-                        throw TkGitBuildFailure(
-                            TkGitErrorDiagnostic(
-                                id = "err_java_syntax",
-                                category = "Java Compilation Error",
-                                message = first,
-                                sourceFile = filePart,
-                                lineNumber = lineNum,
-                                gradleTask = stages[7].gradleTaskHint,
-                                possibleCause = "Java syntax/delimiter error.",
-                                recommendedSolution = "Inspect $filePart at line ${lineNum ?: 1}."
-                            ),
-                            blockedByPlatform = false
-                        )
-                    }
-                    "Validated ${detected.totalJavaFiles} Java file(s) via on-device analyzer" to Unit
+                    "WebView container source check complete (0 native .kt/.java bytecode required)" to Unit
                 }
 
-                // Stage 9: DEX Generation & Validation
+                // Stage 9: WebWrapper DEX Load & Validation
                 val dexBytes = runStage(9, 71) {
-                    val assetPath = if (webPreview != null) "webwrapper/classes.dex" else "nativeruntime/classes.dex"
+                    val assetPath = "webwrapper/classes.dex"
                     val bytes = context.assets.open(assetPath).use { it.readBytes() }
                     val info = DexToolkitEngine.inspectDexBytes(bytes)
                     if (!info.isValid) {
@@ -429,7 +385,7 @@ class TkGitBuildEngine(
                             blockedByPlatform = false
                         )
                     }
-                    "Verified ${info.dexVersion} (${info.classCount} classes, ${info.methodCount} methods, ${bytes.size / 1024} KB)" to bytes
+                    "Verified WebWrapper ${info.dexVersion} (${info.classCount} classes, ${info.methodCount} methods, ${bytes.size / 1024} KB)" to bytes
                 }
 
                 // Stage 10-15: APK, AAB, and/or DEX+ZIP Packaging, Alignment, Signing, Verification & Export
@@ -437,19 +393,19 @@ class TkGitBuildEngine(
                 val wantAab = config.outputFormat == BuildOutputFormat.AAB || config.outputFormat == BuildOutputFormat.APK_AND_AAB
                 val wantDexZip = config.outputFormat == BuildOutputFormat.DEX_ZIP
                 val unsignedApk = File(stagingDir, "unsigned.apk")
-                val runtimeConfigAssetPath = if (webPreview != null) "assets/tk_wrapper_config.json" else "assets/tk_native_ui.json"
-                val resolvedHtmlForPackaging = if (webPreview != null && webPreview.synthesizedHtmlEntry == null) {
+                val runtimeConfigAssetPath = "assets/tk_wrapper_config.json"
+                val resolvedHtmlForPackaging = if (webPreview.synthesizedHtmlEntry == null) {
                     WebToApkWrapperEngine.resolveHtmlEntryFile(dir, project.entryFile, project.type)
                 } else null
                 val cleanAssets = BuildVerificationUtils.ApkAssetPackagingHelper.collectPackableAssets(
                     projectDir = dir,
-                    isWebApkBuild = webPreview != null,
+                    isWebApkBuild = true,
                     projectType = project.type,
-                    hasSynthesizedHtml = webPreview?.synthesizedHtmlEntry != null,
+                    hasSynthesizedHtml = webPreview.synthesizedHtmlEntry != null,
                     resolvedHtmlEntry = resolvedHtmlForPackaging
                 )
                 val iconBytes = resolveProjectIconBytes(dir)
-                val synthEntry = webPreview?.synthesizedHtmlEntry
+                val synthEntry = webPreview.synthesizedHtmlEntry
                 val aabWorkList = if (synthEntry != null) {
                     val synthDir = File(stagingDir, "aab_synth").apply { mkdirs() }
                     val synthFile = File(synthDir, synthEntry.first).apply { writeText(synthEntry.second, Charsets.UTF_8) }
@@ -457,11 +413,7 @@ class TkGitBuildEngine(
                 } else {
                     cleanAssets
                 }
-                val aabManifestXml = if (webPreview != null) {
-                    WebToApkWrapperEngine.generateApkManifestXml(resolvedBuildSpec, webPreview.suggestedPermissions)
-                } else {
-                    nativeCompile!!.generatedApkManifestXml
-                }
+                val aabManifestXml = WebToApkWrapperEngine.generateApkManifestXml(resolvedBuildSpec, webPreview.suggestedPermissions)
                 val aabName = resolvedBuildSpec.outputFileName.removeSuffix(".apk") + ".aab"
                 val finalAab = File(projectOutDir, aabName)
                 val dexZipName = resolvedBuildSpec.outputFileName.removeSuffix(".apk") + "_dex_bundle.zip"
@@ -508,7 +460,7 @@ class TkGitBuildEngine(
                             zos.closeEntry()
                             entryCount++
 
-                            webPreview?.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
+                            webPreview.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
                                 zos.putNextEntry(ZipEntry("assets/$synthName").apply { method = ZipEntry.DEFLATED })
                                 zos.write(synthHtml.toByteArray(Charsets.UTF_8))
                                 zos.closeEntry()
@@ -570,7 +522,7 @@ class TkGitBuildEngine(
                                 zos.closeEntry()
                                 entryCount++
                             }
-                            webPreview?.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
+                            webPreview.synthesizedHtmlEntry?.let { (synthName, synthHtml) ->
                                 zos.putNextEntry(ZipEntry("assets/$synthName").apply { method = ZipEntry.DEFLATED })
                                 zos.write(synthHtml.toByteArray(Charsets.UTF_8))
                                 zos.closeEntry()
@@ -676,37 +628,41 @@ class TkGitBuildEngine(
                 var generatedAabFile: File? = null
                 runStage(12, 90) {
                     val notes = mutableListOf<String>()
+                    val vaultKey = resolvedVaultKey
+                    val customPriv = resolvedCustomPriv
+                    val customCert = resolvedCustomCert
                     if (wantApk) {
                         val signSchemes = config.signingSchemes.takeIf { it.hasAny() } ?: SigningSchemeSelection()
                         val signSum = when {
-                            resolvedVaultKey != null -> {
+                            vaultKey != null -> {
                                 ApkSignerEngine.signApkWithStoredVaultKey(
                                     contextFilesDir = context.filesDir,
                                     inputApk = alignedApk,
                                     outputApk = finalApk,
-                                    key = resolvedVaultKey!!,
+                                    key = vaultKey,
                                     password = keystorePassword,
                                     schemes = signSchemes
                                 ).getOrThrow()
                             }
-                            resolvedCustomPriv != null && resolvedCustomCert != null -> {
+                            customPriv != null && customCert != null -> {
                                 ApkSignerEngine.signApk(
                                     inputApk = alignedApk,
                                     outputApk = finalApk,
-                                    privateKey = resolvedCustomPriv!!,
-                                    publicKey = resolvedCustomCert!!.publicKey,
+                                    privateKey = customPriv,
+                                    publicKey = customCert.publicKey,
                                     subjectDnSpec = resolvedCustomSpec,
                                     alignFirst = true,
-                                    existingCertificate = resolvedCustomCert,
+                                    existingCertificate = customCert,
                                     schemes = signSchemes
                                 ).getOrThrow()
                             }
                             else -> {
+                                val kp = checkNotNull(resolvedDevKp) { "Debug signing KeyPair unavailable." }
                                 ApkSignerEngine.signApk(
                                     inputApk = alignedApk,
                                     outputApk = finalApk,
-                                    privateKey = resolvedDevKp!!.private,
-                                    publicKey = resolvedDevKp!!.public,
+                                    privateKey = kp.private,
+                                    publicKey = kp.public,
                                     subjectDnSpec = resolvedDebugSpec,
                                     alignFirst = true,
                                     schemes = signSchemes
@@ -730,14 +686,14 @@ class TkGitBuildEngine(
                             projectRootDir = dir,
                             projectAssets = emptyList(),
                             assetEntries = aabWorkList,
-                            vaultFilesDir = if (resolvedVaultKey != null) context.filesDir else null,
-                            signingKey = resolvedVaultKey,
-                            signingPassword = if (resolvedVaultKey != null) keystorePassword else null,
+                            vaultFilesDir = if (vaultKey != null) context.filesDir else null,
+                            signingKey = vaultKey,
+                            signingPassword = if (vaultKey != null) keystorePassword else null,
                             fallbackDebugKeyPair = when {
-                                resolvedCustomPriv != null && resolvedCustomCert != null -> KeyPair(resolvedCustomCert!!.publicKey, resolvedCustomPriv!!)
+                                customPriv != null && customCert != null -> KeyPair(customCert.publicKey, customPriv)
                                 else -> resolvedDevKp
                             },
-                            customCert = resolvedCustomCert,
+                            customCert = customCert,
                             signingSpec = resolvedCustomSpec ?: resolvedDebugSpec
                         ).getOrThrow()
                         generatedAabFile = finalAab
@@ -774,15 +730,16 @@ class TkGitBuildEngine(
                         }
                         verifyNotes.add("Verified APK ${v.packageName} v${v.versionName} • Schemes=${v.signingSchemes.joinToString("+")} • ${v.fileSizeBytes / 1024} KB")
                     }
-                    if (wantAab && generatedAabFile != null) {
-                        val aabRep = AabPackagerEngine.verifyAabArchive(generatedAabFile!!)
+                    val builtAabFile = generatedAabFile
+                    if (wantAab && builtAabFile != null) {
+                        val aabRep = AabPackagerEngine.verifyAabArchive(builtAabFile)
                         if (!aabRep.isValidAab) {
                             throw TkGitBuildFailure(
                                 TkGitErrorDiagnostic(
                                     id = "err_verify_aab_fail",
                                     category = "AAB Verification Error",
                                     message = "Built AAB failed structure/signature verification: ${aabRep.notes.joinToString("; ")}",
-                                    sourceFile = generatedAabFile!!.name,
+                                    sourceFile = builtAabFile.name,
                                     lineNumber = null,
                                     gradleTask = stages[12].gradleTaskHint,
                                     possibleCause = aabRep.notes.joinToString("; "),
@@ -837,11 +794,13 @@ class TkGitBuildEngine(
                 }
 
                 // Stage 15: Artifact Export Summary
+                val builtAabSummaryFile = generatedAabFile
+                val builtDexZipFile = outputDexZipFile
                 runStage(15, 99) {
                     when {
-                        wantApk && generatedAabFile != null -> "APK & AAB ready (${finalApk.name}, ${generatedAabFile!!.name})" to Unit
-                        wantDexZip && outputDexZipFile != null -> "DEX+ZIP bundle ready at ${outputDexZipFile!!.absolutePath}" to Unit
-                        generatedAabFile != null -> "AAB ready at ${generatedAabFile!!.absolutePath}" to Unit
+                        wantApk && builtAabSummaryFile != null -> "APK & AAB ready (${finalApk.name}, ${builtAabSummaryFile.name})" to Unit
+                        wantDexZip && builtDexZipFile != null -> "DEX+ZIP bundle ready at ${builtDexZipFile.absolutePath}" to Unit
+                        builtAabSummaryFile != null -> "AAB ready at ${builtAabSummaryFile.absolutePath}" to Unit
                         else -> "APK ready at ${finalApk.absolutePath}" to Unit
                     }
                 }
@@ -849,17 +808,17 @@ class TkGitBuildEngine(
                 val duration = System.currentTimeMillis() - startedAt
                 val primaryDisplayFile = when {
                     wantApk -> finalApk
-                    wantDexZip && outputDexZipFile != null -> outputDexZipFile!!
-                    generatedAabFile != null -> generatedAabFile!!
+                    wantDexZip && builtDexZipFile != null -> builtDexZipFile
+                    builtAabSummaryFile != null -> builtAabSummaryFile
                     else -> finalApk
                 }
                 summaryMessage = when {
-                    wantApk && generatedAabFile != null ->
-                        "Verified ${config.variant.label} APK (${finalApk.length() / 1024} KB) + AAB (${generatedAabFile!!.length() / 1024} KB) built & signed in ${duration}ms."
-                    wantDexZip && outputDexZipFile != null ->
-                        "Verified ${config.variant.label} DEX+ZIP (${outputDexZipFile!!.length() / 1024} KB) packaged & verified offline in ${duration}ms."
-                    generatedAabFile != null ->
-                        "Verified ${config.variant.label} AAB (${generatedAabFile!!.length() / 1024} KB) built & signed in ${duration}ms."
+                    wantApk && builtAabSummaryFile != null ->
+                        "Verified ${config.variant.label} APK (${finalApk.length() / 1024} KB) + AAB (${builtAabSummaryFile.length() / 1024} KB) built & signed in ${duration}ms."
+                    wantDexZip && builtDexZipFile != null ->
+                        "Verified ${config.variant.label} DEX+ZIP (${builtDexZipFile.length() / 1024} KB) packaged & verified offline in ${duration}ms."
+                    builtAabSummaryFile != null ->
+                        "Verified ${config.variant.label} AAB (${builtAabSummaryFile.length() / 1024} KB) built & signed in ${duration}ms."
                     else ->
                         "Verified ${config.variant.label} APK (${finalApk.length() / 1024} KB) built & signed in ${duration}ms."
                 }

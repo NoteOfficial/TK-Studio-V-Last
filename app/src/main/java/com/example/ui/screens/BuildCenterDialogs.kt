@@ -527,12 +527,10 @@ fun BuildCompletedDialog(
                     val runtimeTag = remember(record.id, record.logLines, outFile.absolutePath) {
                         val joined = record.logLines.joinToString("\n")
                         when {
-                            joined.contains("NativeApp", ignoreCase = true) ||
-                                joined.contains("tk_native_ui.json", ignoreCase = true) ->
-                                "UI Preview"
                             joined.contains("WebWrapper", ignoreCase = true) ||
+                                joined.contains("tk_wrapper_config.json", ignoreCase = true) ||
                                 joined.contains("tk_web_config.json", ignoreCase = true) ->
-                                "WebWrapper"
+                                "WebView Container"
                             else -> null
                         }
                     }

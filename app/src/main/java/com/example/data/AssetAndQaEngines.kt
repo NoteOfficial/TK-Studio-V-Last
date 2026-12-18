@@ -349,24 +349,22 @@ class TestQaEngine(private val context: Context) {
             }
         }
 
-        // 5. Built-in DEX, Toolchain & Signer Verification
+        // 5. Built-in WebWrapper DEX, Toolchain & Signer Verification
         val toolchainOk = runCatching {
             val webDex = context.assets.open("webwrapper/classes.dex").use { it.readBytes() }
-            val natDex = context.assets.open("nativeruntime/classes.dex").use { it.readBytes() }
             val kp = ApkSignerEngine.generateQuickDevKeyPair("EC")
             DexToolkitEngine.inspectDexBytes(webDex).isValid &&
-                DexToolkitEngine.inspectDexBytes(natDex).isValid &&
                 kp.private != null && kp.public != null
         }.getOrDefault(false)
         results.add(
             QaCheckResult(
                 suite = "Toolchain",
-                title = "DEX Runtimes, ZipAlign & Key Vault (${signingKeys.size} keys)",
+                title = "WebWrapper DEX, ZipAlign & Key Vault (${signingKeys.size} keys)",
                 passed = toolchainOk,
                 detail = if (toolchainOk) {
-                    "WebWrapper + NativeApp DEX validated; EC/RSA APK signer & ${signingKeys.size} vault key(s) ready"
+                    "WebWrapper DEX validated; EC/RSA APK signer & ${signingKeys.size} vault key(s) ready (native bytecode requires CI)"
                 } else {
-                    "Bundled DEX runtime or cryptographic signer probe failed"
+                    "Bundled WebWrapper DEX runtime or cryptographic signer probe failed"
                 }
             )
         )

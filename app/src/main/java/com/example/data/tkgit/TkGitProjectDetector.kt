@@ -193,11 +193,12 @@ object TkGitProjectDetector {
             !hasNonUiExternalImport &&
             codeFiles.size <= 16
         val effectiveExternalFrameworkImports = if (isLightweightStudioUiAst) emptyList() else externalImports.toList()
-        val requiresUpstreamGradle = hasExternalDeps || modules.size > 1 || hasNdk ||
+        val hasNativeSource = totalKt > 0 || totalJava > 0
+        val requiresUpstreamGradle = hasNativeSource || hasExternalDeps || modules.size > 1 || hasNdk ||
             hasCatalogEntries || effectiveExternalFrameworkImports.isNotEmpty() ||
             modules.any { mod -> mod.declaredPlugins.any { p -> p.contains("compose") || p.contains("ksp") || p.contains("kapt") || p.contains("hilt") || p.contains("android") } }
 
-        val uiAstSupported = !hasNdk && (totalKt > 0 || totalJava > 0 || totalXml > 0)
+        val uiAstSupported = false
         val securityWarnings = collectSecurityWarnings(allFiles, projectDir, rootBuildText)
 
         return TkGitProjectAnalysis(

@@ -788,8 +788,8 @@ fun LazyListScope.githubRemoteCiTabItems(
     if (state.isLoadingGitCi || state.isPushingOrCloningGit) {
         item {
             TaskLoadingCard(
-                stageLabel = if (state.isPushingOrCloningGit) "Cloning Repository" else "Syncing GitHub API",
-                detailText = "Fetching verified REST responses over TLS..."
+                stageLabel = if (state.isPushingOrCloningGit) "Syncing Repository with GitHub" else "Syncing GitHub API",
+                detailText = "Transferring verified Git & CI data over TLS..."
             )
         }
     }

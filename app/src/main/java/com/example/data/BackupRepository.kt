@@ -312,12 +312,42 @@ class BackupRepository(private val context: Context) {
         }
     }
 
+    suspend fun inspectBundleSummary(
+        snapshot: BackupSnapshot,
+        password: String? = null
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val zipBytes = readSnapshotZipBytes(snapshot, password)
+            val entries = BackupRestoreCore.inspectEntriesSafely(zipBytes)
+            val lines = mutableListOf<String>()
+            if ("studio_settings.json" in entries) {
+                lines.add("• Includes studio_settings.json (sanitized Studio preferences)")
+            }
+            val grouped = entries
+                .filter { it.startsWith("projects/") }
+                .groupBy { it.removePrefix("projects/").substringBefore('/') }
+            grouped.forEach { (slug, files) ->
+                lines.add("• Project '$slug': ${files.size} file(s)")
+            }
+            val other = entries.count { it != "studio_settings.json" && !it.startsWith("projects/") }
+            if (other > 0) lines.add("• Other root files: $other")
+            if (lines.isEmpty()) lines.add("Archive contains ${entries.size} file(s).")
+            lines
+        }
+    }
+
     suspend fun inspectDiffAgainstCurrent(
         snapshot: BackupSnapshot,
         project: ProjectMetadata,
         password: String? = null
     ): Result<List<String>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (snapshot.projectId == null) {
+                return@runCatching inspectBundleSummary(snapshot, password).getOrThrow()
+            }
+            if (snapshot.projectId != project.id) {
+                throw IllegalArgumentException("Snapshot belongs to '${snapshot.projectName}', not '${project.name}'.")
+            }
             val zipBytes = readSnapshotZipBytes(snapshot, password)
             val snapEntries = BackupRestoreCore.inspectEntriesSafely(zipBytes).toSet()
             val root = File(project.directoryPath)
@@ -341,7 +371,10 @@ class BackupRepository(private val context: Context) {
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             if (snapshot.projectId == null) {
-                throw IllegalArgumentException("Full workspace bundle snapshots contain multiple projects and cannot overwrite a single project workspace.")
+                throw IllegalArgumentException("Full workspace bundle snapshots contain multiple projects; use Restore Bundle instead.")
+            }
+            if (snapshot.projectId != project.id) {
+                throw IllegalArgumentException("Snapshot '${snapshot.name}' belongs to '${snapshot.projectName}', not '${project.name}'.")
             }
             // Decrypt and validate ZIP bytes before modifying any files
             val zipBytes = readSnapshotZipBytes(snapshot, password)
@@ -355,6 +388,102 @@ class BackupRepository(private val context: Context) {
             val root = File(project.directoryPath)
             val stagingRoot = File(backupsDir, "staging").apply { mkdirs() }
             BackupRestoreCore.restoreProjectFromArchiveBytes(zipBytes, root, stagingRoot)
+        }
+    }
+
+    suspend fun restoreSnapshotAsNewProject(
+        snapshot: BackupSnapshot,
+        password: String?,
+        workspaceRepo: ProjectWorkspaceRepository
+    ): Result<Pair<ProjectMetadata, Int>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (snapshot.projectId == null) {
+                throw IllegalArgumentException("Use Restore Bundle for multi-project Studio bundles.")
+            }
+            val zipBytes = readSnapshotZipBytes(snapshot, password)
+            val entryPreview = BackupRestoreCore.inspectEntriesSafely(zipBytes)
+            if (entryPreview.isEmpty()) {
+                throw IllegalStateException("Backup archive contains no restorable files.")
+            }
+            val targetName = "${snapshot.projectName.ifBlank { "Restored Project" }} (Restored)"
+            val destDir = workspaceRepo.allocateProjectDir(targetName)
+            val stagingRoot = File(backupsDir, "staging").apply { mkdirs() }
+            val restoredCount = try {
+                BackupRestoreCore.restoreProjectFromArchiveBytes(zipBytes, destDir, stagingRoot)
+            } catch (t: Throwable) {
+                destDir.deleteRecursively()
+                throw t
+            }
+            val meta = workspaceRepo.registerClonedWorkspaceDir(destDir, targetName)
+            meta to restoredCount
+        }
+    }
+
+    suspend fun restoreStudioBundle(
+        snapshot: BackupSnapshot,
+        password: String?,
+        workspaceRepo: ProjectWorkspaceRepository
+    ): Result<Pair<Int, Int>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (snapshot.projectId != null) {
+                throw IllegalArgumentException("Not a full Studio bundle snapshot.")
+            }
+            val zipBytes = readSnapshotZipBytes(snapshot, password)
+            BackupRestoreCore.inspectEntriesSafely(zipBytes)
+            val perProjectZips = linkedMapOf<String, ByteArrayOutputStream>()
+            val zipStreams = linkedMapOf<String, ZipOutputStream>()
+            val buffer = ByteArray(8192)
+
+            ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+                var e = zis.nextEntry
+                while (e != null) {
+                    val norm = e.name.replace('\\', '/')
+                    if (!e.isDirectory && norm.startsWith("projects/")) {
+                        val afterProjects = norm.removePrefix("projects/")
+                        val slug = afterProjects.substringBefore('/')
+                        val relPath = afterProjects.substringAfter('/', "")
+                        if (slug.isNotBlank() && relPath.isNotBlank()) {
+                            val zos = zipStreams.getOrPut(slug) {
+                                val baos = ByteArrayOutputStream()
+                                perProjectZips[slug] = baos
+                                ZipOutputStream(baos)
+                            }
+                            zos.putNextEntry(ZipEntry(relPath))
+                            var read = zis.read(buffer)
+                            while (read != -1) {
+                                zos.write(buffer, 0, read)
+                                read = zis.read(buffer)
+                            }
+                            zos.closeEntry()
+                        }
+                    }
+                    zis.closeEntry()
+                    e = zis.nextEntry
+                }
+            }
+            zipStreams.values.forEach { runCatching { it.close() } }
+
+            if (perProjectZips.isEmpty()) {
+                throw IllegalStateException("Bundle contains 0 project workspaces to restore.")
+            }
+
+            val stagingRoot = File(backupsDir, "staging").apply { mkdirs() }
+            var restoredProjects = 0
+            var restoredFiles = 0
+            perProjectZips.forEach { (slug, baos) ->
+                val cleanName = slug.replace(Regex("_[A-Za-z0-9]{6,10}$"), "").replace('_', ' ').trim().ifBlank { slug }
+                val destDir = workspaceRepo.allocateProjectDir(cleanName)
+                try {
+                    val filesCount = BackupRestoreCore.restoreProjectFromArchiveBytes(baos.toByteArray(), destDir, stagingRoot)
+                    workspaceRepo.registerClonedWorkspaceDir(destDir, "$cleanName (Restored)")
+                    restoredProjects++
+                    restoredFiles += filesCount
+                } catch (t: Throwable) {
+                    destDir.deleteRecursively()
+                    throw t
+                }
+            }
+            restoredProjects to restoredFiles
         }
     }
 

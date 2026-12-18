@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -195,7 +196,9 @@ fun AntiSplitMergerPanel(
         if (state.isInspectingApk || state.antiSplitReport != null || state.apkExecutionLogs.isNotEmpty()) {
             AntiSplitLiveLogsCard(
                 logs = state.apkExecutionLogs,
-                isRunning = state.isInspectingApk
+                isRunning = state.isInspectingApk,
+                stageLabel = state.apkTaskLabel,
+                progress = state.apkTaskProgress
             )
         }
 
@@ -464,11 +467,13 @@ private fun AntiSplitResultCard(
 @Composable
 private fun AntiSplitLiveLogsCard(
     logs: List<ApkToolLogLine>,
-    isRunning: Boolean
+    isRunning: Boolean,
+    stageLabel: String,
+    progress: Float?
 ) {
     val p = StudioTheme.palette
     val clipboard = LocalClipboardManager.current
-    val visibleLogs = remember(logs) { logs.takeLast(60) }
+    val visibleLogs = remember(logs) { logs.takeLast(120) }
     val scrollState = rememberScrollState()
 
     LaunchedEffect(visibleLogs.size) {
@@ -495,7 +500,7 @@ private fun AntiSplitLiveLogsCard(
             ) {
                 Icon(Icons.Rounded.Terminal, contentDescription = null, tint = p.cyan, modifier = Modifier.size(18.dp))
                 Text(
-                    text = if (isRunning) tr("Live Merge Progress") else "${tr("Merge Log")} (${visibleLogs.size})",
+                    text = if (isRunning) stageLabel.ifBlank { tr("Live Merge Progress") } else "${tr("Merge Log")} (${visibleLogs.size})",
                     style = MaterialTheme.typography.titleSmall,
                     color = p.text
                 )
@@ -508,6 +513,24 @@ private fun AntiSplitLiveLogsCard(
                     onClick = {
                         clipboard.setText(AnnotatedString(visibleLogs.joinToString("\n") { it.message }))
                     }
+                )
+            }
+        }
+
+        if (isRunning) {
+            Spacer(Modifier.height(6.dp))
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = p.cyan,
+                    trackColor = p.elevated
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = p.cyan,
+                    trackColor = p.elevated
                 )
             }
         }

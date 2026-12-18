@@ -48,6 +48,7 @@ import com.example.viewmodel.StudioViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -188,8 +189,9 @@ class UpgradeFeaturesTest {
             assertTrue("Next.js APK build should succeed: ${nextRecord.logLines.takeLast(4)}", nextRecord.success)
             assertEquals(BuildStage.DONE, nextRecord.stage)
             assertEquals("SIGNED_APK", nextRecord.artifactKind)
-            assertTrue(nextRecord.outputPath!!.endsWith(".apk"))
-            assertTrue(File(nextRecord.outputPath!!).exists())
+            val nextOutPath = nextRecord.outputPath!!
+            assertTrue(nextOutPath.endsWith(".apk"))
+            assertTrue(File(nextOutPath).exists())
 
             // 2. Python project -> AAB
             val pyDir = File(scratch, "py_app").apply { mkdirs() }
@@ -232,12 +234,13 @@ class UpgradeFeaturesTest {
             )
             assertTrue("Python AAB build should succeed: ${pyRecord.logLines.takeLast(4)}", pyRecord.success)
             assertEquals("SIGNED_AAB", pyRecord.artifactKind)
-            assertTrue(pyRecord.outputPath!!.endsWith(".aab"))
-            val pyAabFile = File(pyRecord.outputPath!!)
+            val pyOutPath = pyRecord.outputPath!!
+            assertTrue(pyOutPath.endsWith(".aab"))
+            val pyAabFile = File(pyOutPath)
             assertTrue(pyAabFile.exists())
             assertTrue(AabPackagerEngine.verifyAabArchive(pyAabFile).isValidAab)
 
-            // 3. Java Android project -> APK + AAB together
+            // 3. Java Android project -> fails honestly on-device without host javac/d8/android.jar (never emits fake APK+AAB)
             val javaDir = File(scratch, "java_app").apply { mkdirs() }
             File(javaDir, "MainActivity.java").writeText(
                 """
@@ -279,15 +282,52 @@ class UpgradeFeaturesTest {
                 onStageUpdate = { _, _, _ -> },
                 onStepUpdate = {}
             )
-            assertTrue("Java APK+AAB build should succeed: ${javaRecord.logLines.takeLast(4)}", javaRecord.success)
-            assertEquals("SIGNED_APK_AND_AAB", javaRecord.artifactKind)
-            assertTrue(javaRecord.outputPath!!.endsWith(".apk"))
-            assertTrue(File(javaRecord.outputPath!!).exists())
-            assertNotNull(javaRecord.secondaryOutputPath)
-            assertTrue(javaRecord.secondaryOutputPath!!.endsWith(".aab"))
-            val javaAabFile = File(javaRecord.secondaryOutputPath!!)
-            assertTrue(javaAabFile.exists())
-            assertTrue(AabPackagerEngine.verifyAabArchive(javaAabFile).isValidAab)
+            assertFalse("Native Java build must fail honestly without host javac/d8", javaRecord.success)
+            assertEquals(BuildStage.FAILED, javaRecord.stage)
+            assertEquals("ERR_NATIVE_TOOLCHAIN_UNAVAILABLE", javaRecord.errorCode)
+            assertEquals(null, javaRecord.outputPath)
+            assertEquals(null, javaRecord.secondaryOutputPath)
+
+            // 4. Web-to-APK project -> APK + AAB together succeed honestly
+            val wapDualDir = File(scratch, "wap_dual").apply { mkdirs() }
+            File(wapDualDir, "index.html").writeText("<!doctype html><html><body><h1>Dual Build</h1></body></html>")
+            val wapDualMeta = ProjectMetadata(
+                id = "wap_dual_1",
+                name = "WapDual",
+                directoryPath = wapDualDir.absolutePath,
+                type = ProjectType.WEB_TO_APK,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 128L,
+                fileCount = 1,
+                entryFile = "index.html",
+                packageId = "com.tkofficial.wapdual"
+            )
+            val wapDualRecord = pipeline.executeBuildWithConfig(
+                project = wapDualMeta,
+                mode = BuildMode.CUSTOM,
+                profile = BuildProfile.CUSTOM,
+                config = BuildConfigSpec(
+                    appName = "WapDual",
+                    packageId = "com.tkofficial.wapdual",
+                    versionName = "1.2.0",
+                    versionCode = 5,
+                    outputFormat = BuildOutputFormat.APK_AND_AAB
+                ),
+                toolchainItems = toolchain,
+                signingKey = null,
+                signingPassword = "",
+                signingRepo = signingRepo,
+                onStageUpdate = { _, _, _ -> },
+                onStepUpdate = {}
+            )
+            assertTrue("Web-to-APK APK+AAB build should succeed: ${wapDualRecord.logLines.takeLast(4)}", wapDualRecord.success)
+            assertEquals("SIGNED_APK_AND_AAB", wapDualRecord.artifactKind)
+            val dualApkPath = wapDualRecord.outputPath!!
+            val dualAabPath = wapDualRecord.secondaryOutputPath!!
+            assertTrue(dualApkPath.endsWith(".apk") && File(dualApkPath).exists())
+            assertTrue(dualAabPath.endsWith(".aab") && File(dualAabPath).exists())
+            assertTrue(AabPackagerEngine.verifyAabArchive(File(dualAabPath)).isValidAab)
         } finally {
             scratch.deleteRecursively()
         }
@@ -706,10 +746,12 @@ class UpgradeFeaturesTest {
         try {
             val projDir = File(scratch, "sample_android").apply { mkdirs() }
             File(projDir, "app/src/main/java/com/example/sample").mkdirs()
-            File(projDir, "app/src/main/assets").mkdirs()
+            File(projDir, "assets").mkdirs()
             File(projDir, "runtime-templates/nativeruntime").mkdirs()
             File(projDir, ".github/workflows").mkdirs()
 
+            File(projDir, "www").mkdirs()
+            File(projDir, "www/index.html").writeText("<!doctype html><html><body><h1>Clean Pkg</h1></body></html>")
             File(projDir, "app/src/main/java/com/example/sample/HomeScreen.kt").writeText(
                 """
                 @Composable fun HomeScreen() {
@@ -718,7 +760,7 @@ class UpgradeFeaturesTest {
                 }
                 """.trimIndent()
             )
-            File(projDir, "app/src/main/assets/runtime_data.json").writeText("{\"ready\":true}")
+            File(projDir, "assets/runtime_data.json").writeText("{\"ready\":true}")
             File(projDir, "runtime-templates/nativeruntime/NativeAppActivity.java").writeText("public class NativeAppActivity {}")
             File(projDir, "debug.keystore").writeText("SECRET_KEYSTORE")
             File(projDir, "debug.keystore.base64").writeText("U0VDUkVU")
@@ -728,14 +770,14 @@ class UpgradeFeaturesTest {
 
             val meta = ProjectMetadata(
                 id = "clean_pkg_test",
-                name = "SampleAndroid",
+                name = "SampleWebClean",
                 directoryPath = projDir.absolutePath,
-                type = ProjectType.ANDROID_KOTLIN,
+                type = ProjectType.WEB_TO_APK,
                 createdAt = 1L,
                 updatedAt = 1L,
                 sizeBytes = 2048L,
-                fileCount = 8,
-                entryFile = "app/src/main/java/com/example/sample/HomeScreen.kt",
+                fileCount = 9,
+                entryFile = "www/index.html",
                 packageId = "com.tkofficial.sampleclean"
             )
 
@@ -798,29 +840,50 @@ class UpgradeFeaturesTest {
                 errorRepairEngine = TkGitErrorAndRepairEngine(storage),
                 signingRepo = signingRepo
             )
+            val blockedNativeRes = runBlocking {
+                tkGitEngine.executeBuild(
+                    project = meta.copy(id = "tg_native_blocked"),
+                    config = TkGitBuildConfig(
+                        mode = TkGitBuildMode.MANUAL,
+                        variant = TkGitVariant.DEBUG,
+                        outputFormat = BuildOutputFormat.APK_AND_AAB
+                    ),
+                    selectedKeystore = null,
+                    keystorePassword = ""
+                ) { _, _, _, _, _ -> }
+            }
+            assertFalse("TkGitBuildEngine must honestly block when .kt + build.gradle.kts are present", blockedNativeRes.success)
+            assertTrue(blockedNativeRes.blockedByPlatformLimit)
+
+            // Clean Web-to-APK workspace without .kt/.java/build.gradle.kts still excludes junk/keystores/templates/docs
+            File(projDir, "app").deleteRecursively()
+            File(projDir, "build.gradle.kts").delete()
+            File(projDir, "runtime-templates/nativeruntime/NativeAppActivity.java").delete()
+            File(projDir, "runtime-templates/nativeruntime/classes.dex").writeText("FAKE_TEMPLATE_DEX")
             val tgRes = runBlocking {
                 tkGitEngine.executeBuild(
                     project = meta.copy(id = "tg_clean_pkg"),
                     config = TkGitBuildConfig(
                         mode = TkGitBuildMode.MANUAL,
                         variant = TkGitVariant.DEBUG,
-                        outputFormat = BuildOutputFormat.APK_AND_AAB,
-                        allowOnDeviceUiAstFallback = true
+                        outputFormat = BuildOutputFormat.APK_AND_AAB
                     ),
                     selectedKeystore = null,
                     keystorePassword = ""
                 ) { _, _, _, _, _ -> }
             }
-            assertTrue("TkGitBuildEngine should succeed: ${tgRes.summaryMessage}", tgRes.success)
+            assertTrue("TkGitBuildEngine should succeed on pure Web-to-APK: ${tgRes.summaryMessage}", tgRes.success)
             ZipFile(File(tgRes.outputApkPath!!)).use { zip ->
                 val names = zip.entries().asSequence().map { it.name }.filter { it.startsWith("assets/") }.toList()
                 assertTrue("TK Git APK must keep assets/runtime_data.json", "assets/runtime_data.json" in names)
-                assertFalse("TK Git APK must not leak .kt or .md: $names", names.any { it.endsWith(".kt") || it.endsWith(".md") || it.contains("debug.keystore") })
+                assertFalse("TK Git APK must not leak .kt, .md, debug.keystore, .github, or templates: $names",
+                    names.any { it.endsWith(".kt") || it.endsWith(".md") || it.contains("debug.keystore") || it.contains(".github") || it.contains("runtime-templates") })
             }
             ZipFile(File(tgRes.outputAabPath!!)).use { zip ->
                 val names = zip.entries().asSequence().map { it.name }.filter { it.startsWith("base/assets/") }.toList()
                 assertTrue("TK Git AAB must keep base/assets/runtime_data.json", "base/assets/runtime_data.json" in names)
-                assertFalse("TK Git AAB must not leak .kt or runtime-templates: $names", names.any { it.endsWith(".kt") || it.contains("runtime-templates") })
+                assertFalse("TK Git AAB must not leak .kt, .md, debug.keystore, or runtime-templates: $names",
+                    names.any { it.endsWith(".kt") || it.endsWith(".md") || it.contains("debug.keystore") || it.contains("runtime-templates") })
             }
         } finally {
             scratch.deleteRecursively()
@@ -1203,24 +1266,49 @@ class UpgradeFeaturesTest {
                     onStepUpdate = {}
                 )
             }
-            assertTrue("MANUAL mode with allowOnDeviceUiAstPreview=true should succeed: ${previewRecord.logLines.takeLast(5)}", previewRecord.success)
-            assertTrue("Output APK must exist", !previewRecord.outputPath.isNullOrBlank() && File(previewRecord.outputPath).isFile)
+            assertFalse("MANUAL mode must also refuse fake template APK even when allowOnDeviceUiAstPreview=true", previewRecord.success)
+            assertEquals("ERR_GRADLE_CI_REQUIRED", previewRecord.errorCode)
+            assertEquals(null, previewRecord.outputPath)
 
-            // Verify QA suite validates the real workspace, built APK, permissions, and localization
+            // Verify QA suite against a real Web-to-APK build validates workspace, output APK, localization, and permissions
+            val webQaDir = File(scratch, "web_qa").apply { mkdirs() }
+            File(webQaDir, "index.html").writeText("<html><body><h1>QA Web</h1></body></html>")
+            val webQaMeta = meta.copy(
+                id = "web_qa_proj",
+                name = "WebQa",
+                directoryPath = webQaDir.absolutePath,
+                type = ProjectType.WEB_TO_APK,
+                entryFile = "index.html",
+                packageId = "com.tkofficial.webqa"
+            )
+            val webQaRecord = runBlocking {
+                pipeline.executeBuildWithConfig(
+                    project = webQaMeta,
+                    mode = BuildMode.AUTO,
+                    profile = BuildProfile.DEBUG,
+                    config = BuildConfigSpec(appName = "WebQa", packageId = "com.tkofficial.webqa"),
+                    toolchainItems = toolchain,
+                    signingKey = null,
+                    signingPassword = "",
+                    signingRepo = signingRepo,
+                    onStageUpdate = { _, _, _ -> },
+                    onStepUpdate = {}
+                )
+            }
+            assertTrue("Web-to-APK QA record should succeed: ${webQaRecord.logLines.takeLast(5)}", webQaRecord.success)
             val qaResults = runBlocking {
                 val db = StudioDatabase.getInstance(ctx)
                 TestQaEngine(ctx).runFullSuite(
-                    projects = listOf(meta),
+                    projects = listOf(webQaMeta),
                     settings = AppSettingsState(),
                     db = db,
-                    buildHistory = listOf(previewRecord),
+                    buildHistory = listOf(webQaRecord),
                     signingKeys = signingRepo.loadKeys(),
-                    selectedProjectId = meta.id
+                    selectedProjectId = webQaMeta.id
                 )
             }
             assertTrue("Workspace QA check should pass: $qaResults", qaResults.first { it.suite == "Workspace" }.passed)
             assertTrue("Build Output QA check should pass: $qaResults", qaResults.first { it.suite == "Build Output" }.passed)
-            assertTrue("Toolchain QA check should pass: $qaResults", qaResults.first { it.suite == "Toolchain" }.passed)
             assertTrue("Localization QA check should pass: $qaResults", qaResults.first { it.suite == "Localization" }.passed)
             assertTrue("Accessibility & Policy check must allow REQUEST_INSTALL_PACKAGES: $qaResults", qaResults.first { it.suite == "Accessibility & Policy" }.passed)
         } finally {
@@ -1524,7 +1612,7 @@ class UpgradeFeaturesTest {
             )
             assertFalse(ast.nodes.any { it.kind == "switch" && it.text == "Quick Note" })
 
-            // 2. Fresh Studio UI-AST Kotlin starter passes Quick Build (AUTO mode), TK Git readiness, and Diagnostics cleanly
+            // 2. Kotlin starter must NOT pretend on-device bytecode compile works: BuildPipeline, TK Git Audit, and Diagnostics must fail/block honestly
             val toolchain = runBlocking { ToolchainRepository(ctx).inspectToolchain() }
             val pipeline = BuildPipelineEngine(ctx)
             val signingRepo = SigningRepository(ctx)
@@ -1542,16 +1630,17 @@ class UpgradeFeaturesTest {
                     onStepUpdate = {}
                 )
             }
-            assertTrue("Fresh Kotlin starter should Quick Build cleanly: ${quickBuild.logLines.takeLast(5)}", quickBuild.success)
-            assertEquals("SIGNED_APK", quickBuild.artifactKind)
+            assertFalse("Kotlin starter must not produce fake APK without host compiler", quickBuild.success)
+            assertEquals("ERR_NATIVE_TOOLCHAIN_UNAVAILABLE", quickBuild.errorCode)
+            assertEquals(null, quickBuild.outputPath)
 
             val storage = TkGitStorageManager(ctx).also { it.ensureHierarchyInitialized() }
             val preAnalysis = TkGitProjectDetector.analyzeProjectDirectory(created.id, created.name, projDir)
-            assertFalse(preAnalysis.requiresUpstreamGradleDaemon)
+            assertTrue(preAnalysis.requiresUpstreamGradleDaemon)
             val preAudit = TkGitToolchainAndDependencyEngine(ctx, storage).auditProjectToolchainAndDependencies(preAnalysis)
-            assertEquals(TkGitOfflineReadiness.READY_FOR_OFFLINE_BUILD, preAudit.readiness)
+            assertNotEquals(TkGitOfflineReadiness.READY_FOR_OFFLINE_BUILD, preAudit.readiness)
             val preDiag = BuildDiagnosticsEngine.inspectProject(created, toolchain, tkGitAnalysis = preAnalysis)
-            assertEquals(BuildBoundaryKind.ON_DEVICE_READY, preDiag.boundaryKind)
+            assertEquals(BuildBoundaryKind.ANDROID_SANDBOX_CI_REQUIRED, preDiag.boundaryKind)
 
             // 3. TkGitBuildScaffolderEngine detects missing Gradle/CI files and scaffolds real build configuration
             val missingBefore = TkGitBuildScaffolderEngine.inspectMissingBuildFiles(projDir, created.type)

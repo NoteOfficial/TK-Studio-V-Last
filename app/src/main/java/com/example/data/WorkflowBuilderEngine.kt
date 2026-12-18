@@ -84,6 +84,13 @@ object WorkflowBuilderEngine {
                 if (includeTests) {
                     appendLine("      - name: Run JVM Unit Tests")
                     appendLine("        run: chmod +x gradlew && ./gradlew testDebugUnitTest")
+                    appendLine("      - name: Upload Unit Test Reports")
+                    appendLine("        if: always()")
+                    appendLine("        uses: actions/upload-artifact@v4")
+                    appendLine("        with:")
+                    appendLine("          name: app-unit-test-reports")
+                    appendLine("          path: app/build/reports/tests/")
+                    appendLine("          if-no-files-found: ignore")
                 }
                 if (aabOnly) {
                     appendLine("      - name: Build Android App Bundle (AAB Only)")

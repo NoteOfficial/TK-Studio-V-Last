@@ -312,6 +312,7 @@ class ComprehensiveFixesVerificationTest {
                 packageId = "com.tkofficial.kt"
             )
 
+            // 1. TK Git offline DEX_ZIP build on native Kotlin project must fail honestly without host compilers (no fake template DEX)
             val dexZipRes = tkGitEngine.executeBuild(
                 project = ktMeta,
                 config = TkGitBuildConfig(
@@ -324,12 +325,9 @@ class ComprehensiveFixesVerificationTest {
                 keystorePassword = ""
             ) { _, _, _, _, _ -> }
 
-            assertTrue("DEX_ZIP build should succeed offline: ${dexZipRes.summaryMessage}", dexZipRes.success)
-            assertNotNull("outputDexZipPath should be populated", dexZipRes.outputDexZipPath)
-            val dexZipFile = File(dexZipRes.outputDexZipPath!!)
-            assertTrue(dexZipFile.exists())
-            val dexZipNames = ZipFile(dexZipFile).use { zf -> zf.entries().toList().map { it.name }.toSet() }
-            assertTrue(dexZipNames.containsAll(listOf("classes.dex", "AndroidManifest.xml", "resources.arsc", "SHA256SUMS.txt")))
+            assertFalse("Native Kotlin DEX_ZIP build must not copy template DEX on-device", dexZipRes.success)
+            assertTrue(dexZipRes.blockedByPlatformLimit)
+            assertEquals(null, dexZipRes.outputDexZipPath)
 
             // 2. WebToApkWrapperEngine HTTPS wapUrl + customPermissions
             val webDir = File(scratch, "wap_proj").apply { mkdirs() }
@@ -352,6 +350,23 @@ class ComprehensiveFixesVerificationTest {
                 entryFile = "index.html",
                 packageId = "com.tkofficial.wapportal"
             )
+            val webDexZipRes = tkGitEngine.executeBuild(
+                project = wapMeta,
+                config = TkGitBuildConfig(
+                    mode = TkGitBuildMode.AUTOMATIC,
+                    variant = TkGitVariant.DEBUG,
+                    outputFormat = BuildOutputFormat.DEX_ZIP,
+                    signingSchemes = SigningSchemeSelection(v1 = true, v2 = true, v3 = true)
+                ),
+                selectedKeystore = null,
+                keystorePassword = ""
+            ) { _, _, _, _, _ -> }
+            assertTrue("Web-to-APK DEX_ZIP build should succeed offline: ${webDexZipRes.summaryMessage}", webDexZipRes.success)
+            val webDexZipPath = webDexZipRes.outputDexZipPath
+            assertNotNull("outputDexZipPath should be populated", webDexZipPath)
+            val webDexZipNames = ZipFile(File(webDexZipPath!!)).use { zf -> zf.entries().toList().map { it.name }.toSet() }
+            assertTrue(webDexZipNames.containsAll(listOf("classes.dex", "AndroidManifest.xml", "resources.arsc", "SHA256SUMS.txt")))
+
             val preview = WebToApkWrapperEngine.inspectAndGeneratePreview(webDir, wapMeta, wapSpec)
             assertTrue(preview.configJson.contains("https://portal.example.org/app"))
             assertTrue(preview.configJson.contains("portal.example.org"))
@@ -378,8 +393,9 @@ class ComprehensiveFixesVerificationTest {
             )
             assertTrue("BuildPipeline DEX_ZIP failed: ${pipelineDexZip.logLines.takeLast(5)}", pipelineDexZip.success)
             assertEquals("DEX_ZIP", pipelineDexZip.artifactKind)
-            assertTrue(pipelineDexZip.outputPath!!.endsWith(".zip"))
-            assertTrue(File(pipelineDexZip.outputPath!!).exists())
+            val dexZipOut = pipelineDexZip.outputPath!!
+            assertTrue(dexZipOut.endsWith(".zip"))
+            assertTrue(File(dexZipOut).exists())
 
             val pipelineApkV123 = pipeline.executeBuildWithConfig(
                 project = wapMeta,

@@ -406,7 +406,8 @@ object LocalGitEngine {
 
     fun requireConfinedRelativePath(projectDir: File, relativePath: String): String {
         val clean = relativePath.trim().replace('\\', '/')
-        if (clean.isEmpty() || clean.startsWith("/") || clean.contains("..") || clean.contains('\u0000')) {
+        val segments = clean.split('/')
+        if (clean.isEmpty() || clean.startsWith("/") || segments.any { it == ".." } || clean.contains('\u0000')) {
             throw SecurityException("Rejected unsafe path: $relativePath")
         }
         val rootCanon = projectDir.canonicalPath

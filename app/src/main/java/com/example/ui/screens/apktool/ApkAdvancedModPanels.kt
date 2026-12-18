@@ -74,6 +74,10 @@ fun ApkCloneToolPanel(
     data: ApkQuickEditData,
     signingKeys: List<SigningKeyInfo>,
     signEnabled: Boolean,
+    selectedKey: SigningKeyInfo? = null,
+    password: String = "",
+    onSelectKey: (SigningKeyInfo?) -> Unit = {},
+    onPasswordChange: (String) -> Unit = {},
     onCloneSave: (BinaryXmlEditorEngine.QuickEditSpec, Boolean, SigningKeyInfo?, String) -> Unit,
     onShowMessage: (String, Boolean) -> Unit
 ) {
@@ -89,8 +93,6 @@ fun ApkCloneToolPanel(
         )
     }
     var rewriteProviders by remember { mutableStateOf(true) }
-    var selectedKey by remember { mutableStateOf<SigningKeyInfo?>(null) }
-    var password by remember { mutableStateOf("") }
 
     GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth()) {
         Text(tr("Clone APK Configuration"), style = MaterialTheme.typography.titleMedium, color = p.text)
@@ -135,8 +137,8 @@ fun ApkCloneToolPanel(
             signingKeys = signingKeys,
             selectedKey = selectedKey,
             password = password,
-            onSelectKey = { selectedKey = it },
-            onPasswordChange = { password = it }
+            onSelectKey = onSelectKey,
+            onPasswordChange = onPasswordChange
         )
         Spacer(Modifier.height(12.dp))
         StudioPrimaryButton(
@@ -176,12 +178,14 @@ fun ApkSignToolPanel(
     loadedApkName: String,
     isSigned: Boolean,
     signingKeys: List<SigningKeyInfo>,
+    selectedKey: SigningKeyInfo? = null,
+    password: String = "",
+    onSelectKey: (SigningKeyInfo?) -> Unit = {},
+    onPasswordChange: (String) -> Unit = {},
     onSignApk: (SigningKeyInfo?, String) -> Unit,
     onShowMessage: (String, Boolean) -> Unit
 ) {
     val p = StudioTheme.palette
-    var selectedKey by remember { mutableStateOf<SigningKeyInfo?>(null) }
-    var password by remember { mutableStateOf("") }
 
     GlassCard(glowAccent = p.success, contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -202,8 +206,8 @@ fun ApkSignToolPanel(
             signingKeys = signingKeys,
             selectedKey = selectedKey,
             password = password,
-            onSelectKey = { selectedKey = it },
-            onPasswordChange = { password = it }
+            onSelectKey = onSelectKey,
+            onPasswordChange = onPasswordChange
         )
         Spacer(Modifier.height(12.dp))
         StudioPrimaryButton(
@@ -211,7 +215,7 @@ fun ApkSignToolPanel(
             icon = Icons.Rounded.Key,
             onClick = {
                 if (selectedKey != null && password.isBlank()) {
-                    onShowMessage("Enter password for key '${selectedKey?.alias}'.", true)
+                    onShowMessage("Enter password for key '${selectedKey.alias}'.", true)
                 } else {
                     onSignApk(selectedKey, password)
                 }
@@ -229,12 +233,15 @@ fun ApkOptimizeResourcesPanel(
     stripJunk: Boolean,
     signEnabled: Boolean,
     signingKeys: List<SigningKeyInfo>,
+    selectedKey: SigningKeyInfo? = null,
+    password: String = "",
+    onSelectKey: (SigningKeyInfo?) -> Unit = {},
+    onPasswordChange: (String) -> Unit = {},
     onToggleStripJunk: (Boolean) -> Unit,
-    onOptimize: (Boolean, Boolean, SigningKeyInfo?, String) -> Unit
+    onOptimize: (Boolean, Boolean, SigningKeyInfo?, String) -> Unit,
+    onShowMessage: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val p = StudioTheme.palette
-    var selectedKey by remember { mutableStateOf<SigningKeyInfo?>(null) }
-    var password by remember { mutableStateOf("") }
 
     GlassCard(glowAccent = p.violet, contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth()) {
         Text(tr("Optimize & Resources"), style = MaterialTheme.typography.titleMedium, color = p.text)
@@ -256,12 +263,18 @@ fun ApkOptimizeResourcesPanel(
             SoftSwitch(checked = stripJunk, onCheckedChange = onToggleStripJunk)
         }
         Spacer(Modifier.height(10.dp))
-        SigningKeyRowPicker(signingKeys, selectedKey, password, { selectedKey = it }, { password = it })
+        SigningKeyRowPicker(signingKeys, selectedKey, password, onSelectKey, onPasswordChange)
         Spacer(Modifier.height(12.dp))
         StudioPrimaryButton(
             text = tr("Optimize & Audit APK"),
             icon = Icons.Rounded.AutoFixHigh,
-            onClick = { onOptimize(stripJunk, signEnabled, selectedKey, password) },
+            onClick = {
+                if (signEnabled && selectedKey != null && password.isBlank()) {
+                    onShowMessage("Enter keystore password for '${selectedKey.alias}'.", true)
+                } else {
+                    onOptimize(stripJunk, signEnabled, selectedKey, password)
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("toolkit_optimize_apk_btn")
@@ -274,13 +287,16 @@ fun ApkDexRedivisionPanel(
     report: DexToolkitReport?,
     signEnabled: Boolean,
     signingKeys: List<SigningKeyInfo>,
-    onRedivide: (Boolean, Boolean, Boolean, SigningKeyInfo?, String) -> Unit
+    selectedKey: SigningKeyInfo? = null,
+    password: String = "",
+    onSelectKey: (SigningKeyInfo?) -> Unit = {},
+    onPasswordChange: (String) -> Unit = {},
+    onRedivide: (Boolean, Boolean, Boolean, SigningKeyInfo?, String) -> Unit,
+    onShowMessage: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val p = StudioTheme.palette
     var deduplicate by remember { mutableStateOf(true) }
     var repairHeaders by remember { mutableStateOf(true) }
-    var selectedKey by remember { mutableStateOf<SigningKeyInfo?>(null) }
-    var password by remember { mutableStateOf("") }
 
     GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth()) {
         Text(tr("Dex Redivision"), style = MaterialTheme.typography.titleMedium, color = p.text)
@@ -328,12 +344,18 @@ fun ApkDexRedivisionPanel(
             SoftSwitch(checked = repairHeaders, onCheckedChange = { repairHeaders = it })
         }
         Spacer(Modifier.height(10.dp))
-        SigningKeyRowPicker(signingKeys, selectedKey, password, { selectedKey = it }, { password = it })
+        SigningKeyRowPicker(signingKeys, selectedKey, password, onSelectKey, onPasswordChange)
         Spacer(Modifier.height(12.dp))
         StudioPrimaryButton(
             text = tr("Run DEX Redivision"),
             icon = Icons.Rounded.Code,
-            onClick = { onRedivide(deduplicate, repairHeaders, signEnabled, selectedKey, password) },
+            onClick = {
+                if (signEnabled && selectedKey != null && password.isBlank()) {
+                    onShowMessage("Enter keystore password for '${selectedKey.alias}'.", true)
+                } else {
+                    onRedivide(deduplicate, repairHeaders, signEnabled, selectedKey, password)
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("toolkit_dex_redivision_btn")
@@ -460,6 +482,10 @@ fun ApkXmlBatchEditPanel(
     selectedStrings: List<String>,
     signEnabled: Boolean,
     signingKeys: List<SigningKeyInfo>,
+    selectedKey: SigningKeyInfo? = null,
+    password: String = "",
+    onSelectKey: (SigningKeyInfo?) -> Unit = {},
+    onPasswordChange: (String) -> Unit = {},
     onLoadXmlEntry: (String) -> Unit,
     onBatchPatch: (Map<String, String>, Boolean, Boolean, SigningKeyInfo?, String) -> Unit,
     onShowMessage: (String, Boolean) -> Unit
@@ -470,8 +496,6 @@ fun ApkXmlBatchEditPanel(
     var findText by remember { mutableStateOf("") }
     var replaceText by remember { mutableStateOf("") }
     var exactMatch by remember { mutableStateOf(false) }
-    var selectedKey by remember { mutableStateOf<SigningKeyInfo?>(null) }
-    var password by remember { mutableStateOf("") }
 
     GlassCard(glowAccent = p.cyan, contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth()) {
         Text(tr("XML Batch & Translate"), style = MaterialTheme.typography.titleMedium, color = p.text)
@@ -563,7 +587,7 @@ fun ApkXmlBatchEditPanel(
             SoftSwitch(checked = exactMatch, onCheckedChange = { exactMatch = it })
         }
         Spacer(Modifier.height(8.dp))
-        SigningKeyRowPicker(signingKeys, selectedKey, password, { selectedKey = it }, { password = it })
+        SigningKeyRowPicker(signingKeys, selectedKey, password, onSelectKey, onPasswordChange)
         Spacer(Modifier.height(12.dp))
         StudioPrimaryButton(
             text = tr("Patch All Binary XMLs"),
@@ -571,6 +595,8 @@ fun ApkXmlBatchEditPanel(
             onClick = {
                 if (findText.isBlank()) {
                     onShowMessage("Enter search text to replace.", true)
+                } else if (signEnabled && selectedKey != null && password.isBlank()) {
+                    onShowMessage("Enter keystore password for '${selectedKey.alias}'.", true)
                 } else {
                     onBatchPatch(mapOf(findText to replaceText), exactMatch, signEnabled, selectedKey, password)
                 }
@@ -587,7 +613,12 @@ fun ApkManifestFlagsPanel(
     data: ApkQuickEditData,
     signEnabled: Boolean,
     signingKeys: List<SigningKeyInfo>,
-    onApplyFlags: (BinaryXmlEditorEngine.QuickEditSpec, Boolean, SigningKeyInfo?, String) -> Unit
+    selectedKey: SigningKeyInfo? = null,
+    password: String = "",
+    onSelectKey: (SigningKeyInfo?) -> Unit = {},
+    onPasswordChange: (String) -> Unit = {},
+    onApplyFlags: (BinaryXmlEditorEngine.QuickEditSpec, Boolean, SigningKeyInfo?, String) -> Unit,
+    onShowMessage: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val p = StudioTheme.palette
     var debuggable by remember(data.sourceApkPath, data.debuggable) { mutableStateOf(data.debuggable) }
@@ -595,8 +626,6 @@ fun ApkManifestFlagsPanel(
     var cleartext by remember(data.sourceApkPath, data.usesCleartextTraffic) { mutableStateOf(data.usesCleartextTraffic) }
     var androidTv by remember(data.sourceApkPath, data.androidTvAdapted) { mutableStateOf(data.androidTvAdapted) }
     var docsProvider by remember(data.sourceApkPath, data.hasDocumentsProvider) { mutableStateOf(data.hasDocumentsProvider) }
-    var selectedKey by remember { mutableStateOf<SigningKeyInfo?>(null) }
-    var password by remember { mutableStateOf("") }
 
     GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth()) {
         Text(tr("Manifest & Provider"), style = MaterialTheme.typography.titleMedium, color = p.text)
@@ -615,12 +644,16 @@ fun ApkManifestFlagsPanel(
             )
         }
         Spacer(Modifier.height(10.dp))
-        SigningKeyRowPicker(signingKeys, selectedKey, password, { selectedKey = it }, { password = it })
+        SigningKeyRowPicker(signingKeys, selectedKey, password, onSelectKey, onPasswordChange)
         Spacer(Modifier.height(12.dp))
         StudioPrimaryButton(
             text = tr("Apply Manifest Flags"),
             icon = Icons.Rounded.Shield,
             onClick = {
+                if (signEnabled && selectedKey != null && password.isBlank()) {
+                    onShowMessage("Enter keystore password for '${selectedKey.alias}'.", true)
+                    return@StudioPrimaryButton
+                }
                 val spec = BinaryXmlEditorEngine.QuickEditSpec().apply {
                     this.debuggable = debuggable
                     this.allowBackup = allowBackup

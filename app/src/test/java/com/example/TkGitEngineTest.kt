@@ -384,7 +384,7 @@ class TkGitEngineTest {
             assertTrue(blockedRes.blockedByPlatformLimit)
             assertTrue(blockedRes.outputApkPath == null)
 
-            // 5. UI-AST opt-in fallback mode CAN build the dependency-free UI screens into a verified APK
+            // 5. Even in ADVANCED mode with allowOnDeviceUiAstFallback=true, native Android project must fail honestly without fake template APK
             val uiAstRes = buildEngine.executeBuild(
                 project = extMeta,
                 config = TkGitBuildConfig(
@@ -396,8 +396,9 @@ class TkGitEngineTest {
                 selectedKeystore = null,
                 keystorePassword = ""
             ) { _, _, _, _, _ -> }
-            assertTrue("Expected Advanced UI-AST build success: ${uiAstRes.summaryMessage}", uiAstRes.success)
-            assertEquals(true, uiAstRes.apkVerification?.allPassed)
+            assertFalse("Native project must not fall back to fake NativeAppActivity APK", uiAstRes.success)
+            assertTrue(uiAstRes.blockedByPlatformLimit)
+            assertEquals(null, uiAstRes.outputApkPath)
 
             // 6. Room Database TkGitBuildHistoryEntity persistence check
             val dao = db.studioDao()
@@ -583,7 +584,7 @@ class TkGitEngineTest {
             val strippedAudit = toolchainEngine.auditProjectToolchainAndDependencies(strippedAnalysis)
             assertFalse(strippedAudit.readiness == TkGitOfflineReadiness.READY_FOR_OFFLINE_BUILD)
 
-            // Explicit opt-in ADVANCED UI-AST Preview still works when requested
+            // Even in ADVANCED mode with allowOnDeviceUiAstFallback=true, full Compose/Room project must still refuse fake template APK
             val advPreview = buildEngine.executeBuild(
                 project = meta,
                 config = TkGitBuildConfig(
@@ -595,8 +596,9 @@ class TkGitEngineTest {
                 selectedKeystore = null,
                 keystorePassword = ""
             ) { _, _, _, _, _ -> }
-            assertTrue("Opt-in Advanced UI-AST Preview should succeed: ${advPreview.summaryMessage}", advPreview.success)
-            assertEquals(true, advPreview.apkVerification?.allPassed)
+            assertFalse("Full Compose/Room project must not emit template APK in ADVANCED mode", advPreview.success)
+            assertTrue(advPreview.blockedByPlatformLimit)
+            assertEquals(null, advPreview.outputApkPath)
         } finally {
             scratch.deleteRecursively()
         }

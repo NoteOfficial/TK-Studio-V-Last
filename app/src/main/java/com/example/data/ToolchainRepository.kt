@@ -112,39 +112,48 @@ class ToolchainRepository(private val context: Context) {
             val path: String,
             val license: String,
             val compat: String,
-            val details: String
+            val details: String,
+            val isAvailable: Boolean = true,
+            val executable: Boolean = true,
+            val missingGuidance: String = ""
         )
 
         val builtInSpecs = listOf(
             BuiltInEngineSpec(
                 id = "kotlinc",
-                title = "Kotlin Analyzer & Frontend (kotlinc)",
+                title = "Kotlin Compiler (kotlinc) — Analyzer Only",
                 category = "Compiler Frontend",
-                version = "Built-in Kotlin 2.1 Frontend",
+                version = "Lexer/AST Active • Full kotlinc Absent",
                 path = "com.example.data.KotlinSourceAnalyzerEngine",
                 license = "Built-in Pure-Kotlin / Apache-2.0",
-                compat = "Built-in Lexer, Delimiter & Symbol Analyzer Active",
-                details = "On-device Kotlin/Java lexer supporting nested block comments, raw strings, line:col diagnostics, and symbol extraction."
+                compat = "Syntax & symbol analysis only; bytecode IR compilation requires GitHub CI",
+                details = "On-device Kotlin/Java lexer runs line:col diagnostics and UI Live Coding inspection; desktop kotlinc IR bytecode compiler cannot execute on Android OS.",
+                isAvailable = false,
+                executable = false,
+                missingGuidance = "Full Kotlin/Compose bytecode compilation requires GitHub Actions CI or desktop JVM."
             ),
             BuiltInEngineSpec(
                 id = "aapt2",
-                title = "Android Resource Engine (AAPT2)",
+                title = "Android Resource Engine (AAPT2 Binary)",
                 category = "Resource Engine",
                 version = "Built-in AXML + ARSC Engine",
                 path = "com.example.data.Aapt2ResourceEngine",
                 license = "Built-in Pure-Kotlin / Apache-2.0",
-                compat = "Binary AXML Encode/Decode & resources.arsc Active",
-                details = "Compiles and decodes Binary AndroidManifest AXML trees, builds minimal resources.arsc tables, and lints res/ naming."
+                compat = "Binary AXML Encode/Decode, ARSC Merger & Web-to-APK Resources Active",
+                details = "Compiles and decodes Binary AndroidManifest AXML trees, builds minimal resources.arsc tables, merges split ARSC chunks, and lints res/ naming."
             ),
             BuiltInEngineSpec(
                 id = "d8",
-                title = "DEX Toolkit & Validator (D8)",
+                title = "DEX Toolkit & Verifier (D8 Compiler Absent)",
                 category = "DEX Engine",
-                version = "Built-in DEX 035/039 Engine",
+                version = "DEX 035/039 Inspector Only",
                 path = "com.example.data.DexToolkitEngine",
                 license = "Built-in Pure-Kotlin / Apache-2.0",
-                compat = "DEX Adler32 / SHA-1 & Multidex Analyzer Active",
-                details = "Inspects classes*.dex headers, verifies Adler32/SHA-1 integrity, tracks 65K method limits, and emits valid DEX 035 containers."
+                compat = "DEX header/Adler32/SHA-1 inspector active; R8/D8 class->dex compiler absent",
+                details = "Inspects classes*.dex headers, verifies Adler32/SHA-1 integrity, and counts 65K method limits. Does not compile JVM .class bytecode into DEX on-device.",
+                isAvailable = false,
+                executable = false,
+                missingGuidance = "Real D8/R8 bytecode compilation requires host JVM tooling via GitHub Actions CI."
             ),
             BuiltInEngineSpec(
                 id = "zipalign",
@@ -160,41 +169,24 @@ class ToolchainRepository(private val context: Context) {
                 id = "apksigner",
                 title = "Android APK Signer (apksigner)",
                 category = "Signing",
-                version = "Built-in APK v1 + v2 Signer",
+                version = "Built-in APK v1 + v2 + v3 Signer",
                 path = "com.example.data.ApkSignerEngine",
                 license = "Built-in Pure-Kotlin / Apache-2.0",
-                compat = "JAR v1 (CMS/PKCS#7) + APK Sig Block v2 Active",
-                details = "Signs APKs offline with ASN.1 X.509 certificates, META-INF SHA-256 manifests, and APK Signature Scheme v2 Signing Blocks."
+                compat = "JAR v1 (CMS/PKCS#7) + APK Sig Block v2/v3 Active",
+                details = "Signs APKs and AABs offline with ASN.1 X.509 certificates, META-INF SHA-256 manifests, and APK Signature Scheme v2/v3 Signing Blocks."
             ),
             BuiltInEngineSpec(
                 id = "android.jar",
-                title = "Android Platform SDK Registry (android.jar)",
+                title = "Android SDK Spec Registry (No android.jar Stub)",
                 category = "SDK Platform",
-                version = "API 24–${AndroidSdkRegistryEngine.TARGET_COMPILE_SDK} Catalog",
+                version = "API 24–${AndroidSdkRegistryEngine.TARGET_COMPILE_SDK} Metadata Only",
                 path = "com.example.data.AndroidSdkRegistryEngine",
                 license = "Android AOSP Metadata",
-                compat = "${AndroidSdkRegistryEngine.listFrameworkCoreClassesCount()} SDK & Policy Specs Active",
-                details = "Embedded API 24–36 permission catalog, Play Policy compliance flags, deprecation scanner, and ART framework class probe."
-            ),
-            BuiltInEngineSpec(
-                id = "nativeruntime_dex",
-                title = "NativeApp Runtime DEX (On-Device Runner)",
-                category = "Runtime DEX",
-                version = "Bundled DEX 035 • API 24+",
-                path = "assets/nativeruntime/classes.dex",
-                license = "TK Studio Runtime / Apache-2.0",
-                compat = "Pre-compiled NativeAppActivity DEX Active",
-                details = "Bundled pure Android-SDK UI runtime executing compiled Kotlin/Compose/XML UI AST APKs offline on any Android phone."
-            ),
-            BuiltInEngineSpec(
-                id = "kotlin_ui_ast",
-                title = "Kotlin & Compose UI AST Compiler",
-                category = "APK Compiler",
-                version = "Built-in AST -> NativeUI Compiler",
-                path = "com.example.data.KotlinUiAstCompilerEngine",
-                license = "Built-in Pure-Kotlin / Apache-2.0",
-                compat = "Compose/XML/Kotlin AST & Manifest Compiler Active",
-                details = "Extracts Compose Text, Button, Input, Switch, XML layouts, strings, and permissions directly into installable APKs."
+                compat = "${AndroidSdkRegistryEngine.listFrameworkCoreClassesCount()} SDK & Policy Specs Active; compile stub absent",
+                details = "Embedded API 24–36 permission catalog, Play Policy compliance flags, and deprecation scanner. Full android.jar compile classpath requires desktop SDK / CI.",
+                isAvailable = false,
+                executable = false,
+                missingGuidance = "Full android.jar compile classpath requires desktop Android SDK via GitHub Actions CI."
             )
         )
 
@@ -206,16 +198,16 @@ class ToolchainRepository(private val context: Context) {
                     id = spec.id,
                     name = spec.title,
                     category = spec.category,
-                    isAvailable = true,
+                    isAvailable = spec.isAvailable,
                     version = if (custom != null) "${spec.version} + ${custom.name}" else spec.version,
                     path = custom?.absolutePath ?: spec.path,
                     sha256 = if (custom != null) sha256File(custom) else sha256String("${spec.id}:${spec.version}:${Build.VERSION.SDK_INT}"),
                     abi = "universal (Play-Safe JVM)",
                     details = spec.details,
-                    executable = true,
+                    executable = spec.executable,
                     licenseInfo = spec.license,
                     compatibilityNote = if (customCompat != null) "${spec.compat} • $customCompat" else spec.compat,
-                    missingGuidance = ""
+                    missingGuidance = spec.missingGuidance
                 )
             )
         }
@@ -325,7 +317,7 @@ class ToolchainRepository(private val context: Context) {
                 val dexBytes = DexToolkitEngine.buildMinimalValidDex()
                 val res = DexToolkitEngine.inspectDexBytes(dexBytes)
                 if (res.isValid && res.checksumValid && res.sha1Valid) {
-                    "PASS: ${res.summaryNote} (${dexBytes.size} bytes)"
+                    "PASS (Inspector Only): ${res.summaryNote} (${dexBytes.size} bytes; R8/D8 bytecode compiler requires CI)"
                 } else {
                     "FAIL: ${res.summaryNote}"
                 }
@@ -388,61 +380,9 @@ class ToolchainRepository(private val context: Context) {
                 val cam = AndroidSdkRegistryEngine.lookupPermission("android.permission.CAMERA")
                 val dep = AndroidSdkRegistryEngine.scanDeprecatedApisInSource("Probe.kt", "AsyncTask()")
                 if (probed.isNotEmpty() && cam != null && dep.isNotEmpty()) {
-                    "PASS: API 24–${AndroidSdkRegistryEngine.TARGET_COMPILE_SDK} registry (${probed.size} ART classes + policy rules verified)"
+                    "PASS (Metadata Only): API 24–${AndroidSdkRegistryEngine.TARGET_COMPILE_SDK} registry (${probed.size} ART specs; full android.jar absent)"
                 } else {
                     "FAIL: Android SDK Registry check failed"
-                }
-            }
-            "nativeruntime_dex" -> {
-                val dexBytes = runCatching {
-                    context.assets.open("nativeruntime/classes.dex").use { it.readBytes() }
-                }.getOrNull()
-                if (dexBytes == null) {
-                    "FAIL: assets/nativeruntime/classes.dex missing"
-                } else {
-                    val info = DexToolkitEngine.inspectDexBytes(dexBytes)
-                    if (info.isValid && info.checksumValid && info.sha1Valid) {
-                        "PASS: NativeApp DEX ${info.dexVersion} verified (${info.classCount} classes, ${dexBytes.size} bytes)"
-                    } else {
-                        "FAIL: ${info.summaryNote}"
-                    }
-                }
-            }
-            "kotlin_ui_ast" -> {
-                val tmp = File(customToolsDir, "ast_probe_${System.currentTimeMillis()}").apply { mkdirs() }
-                try {
-                    File(tmp, "MainActivity.kt").writeText("""
-                        package com.tkofficial.probe
-                        import androidx.compose.material3.*
-                        @Composable
-                        fun ProbeScreen() {
-                            Text("Hello APK")
-                            OutlinedTextField(value = "", onValueChange = {}, label = { Text("Name") })
-                            Button(onClick = {}) { Text("Run") }
-                        }
-                    """.trimIndent())
-                    val proj = com.example.model.ProjectMetadata(
-                        id = "probe",
-                        name = "ProbeApp",
-                        directoryPath = tmp.absolutePath,
-                        type = com.example.model.ProjectType.ANDROID_KOTLIN,
-                        createdAt = 0L,
-                        updatedAt = 0L,
-                        sizeBytes = 0L,
-                        fileCount = 1,
-                        entryFile = "MainActivity.kt",
-                        packageId = "com.tkofficial.probe"
-                    )
-                    val res = KotlinUiAstCompilerEngine.compileProject(tmp, proj, com.example.model.BuildConfigSpec(appName = "ProbeApp", packageId = "com.tkofficial.probe"))
-                    val axml = Aapt2ResourceEngine.compileXmlToBinaryAxml(res.generatedApkManifestXml)
-                    val decoded = Aapt2ResourceEngine.decodeBinaryManifest(axml)
-                    if (res.nodes.size >= 3 && decoded?.activities?.contains("com.tkofficial.nativeruntime.NativeAppActivity") == true) {
-                        "PASS: Compiled ${res.nodes.size} UI AST node(s) + AXML (${axml.size}B) for NativeAppActivity"
-                    } else {
-                        "FAIL: AST compilation check returned ${res.nodes.size} node(s)"
-                    }
-                } finally {
-                    tmp.deleteRecursively()
                 }
             }
             else -> {

@@ -442,14 +442,15 @@ fun TkGitDashboardScreen(
                                             .testTag("tk_git_build_ci_button")
                                     )
                                 }
-                                val canOfferOfflinePackage = !tkGitState.buildConfig.allowOnDeviceUiAstFallback ||
-                                    tkGitState.buildConfig.mode == TkGitBuildMode.AUTOMATIC
-                                if (canOfferOfflinePackage && (tkGitState.analysis?.isOnDeviceUiAstSupported == true || tkGitState.analysis?.isOnDeviceWebApkSupported == true || tkGitState.buildConfig.outputFormat == com.example.model.BuildOutputFormat.DEX_ZIP)) {
+                                if (tkGitState.analysis?.isOnDeviceWebApkSupported == true &&
+                                    tkGitState.analysis?.totalKotlinFiles == 0 &&
+                                    tkGitState.analysis?.totalJavaFiles == 0
+                                ) {
                                     Spacer(Modifier.height(8.dp))
                                     StudioSecondaryButton(
-                                        text = "Build Offline Package (${tkGitState.buildConfig.outputFormat.label})",
+                                        text = "Package WebView Container (${tkGitState.buildConfig.outputFormat.label})",
                                         icon = Icons.Rounded.Build,
-                                        onClick = { controller.enableOnDeviceUiAstAndBuild(ciProject, keystorePasswordInput) },
+                                        onClick = { controller.requestOrStartBuild(ciProject, keystorePasswordInput) },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("tk_git_enable_ui_ast_button")
@@ -770,24 +771,6 @@ fun TkGitDashboardScreen(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                            }
-
-                            if (cfg.mode != TkGitBuildMode.AUTOMATIC) {
-                                Spacer(Modifier.height(10.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(tr("Allow On-Device UI Preview Packaging"), style = MaterialTheme.typography.titleSmall, color = p.text)
-                                        Text(tr("Builds an interactive on-device UI preview APK/AAB (Kotlin/Java UI AST or WebWrapper runtime) without source code dumps. Use GitHub Actions CI for full Gradle bytecode."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                                    }
-                                    SoftSwitch(
-                                        checked = cfg.allowOnDeviceUiAstFallback,
-                                        onCheckedChange = { c -> controller.updateBuildConfig { it.copy(allowOnDeviceUiAstFallback = c) } }
-                                    )
-                                }
                             }
                             if (cfg.mode == TkGitBuildMode.ADVANCED) {
                                 Spacer(Modifier.height(6.dp))

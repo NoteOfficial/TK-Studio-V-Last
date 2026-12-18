@@ -247,12 +247,12 @@ class TkGitToolchainAndDependencyEngine(
                 title = "Kotlin Compiler Manager",
                 category = "Kotlin Compiler",
                 requiredByProject = projectKotlinVer?.let { "Kotlin $it" } ?: if (analysis.totalKotlinFiles > 0) "Kotlin Source" else "None",
-                installedVersion = if (analysis.isOnDeviceUiAstSupported) "TK Kotlin Analyzer & UI-AST 2.1" else "Lexer Active (Full IR kotlinc absent)",
-                status = if (analysis.requiresUpstreamGradleDaemon) "PARTIAL" else "AVAILABLE",
-                executableOnDevice = true,
+                installedVersion = "Lexer/Analyzer Only (kotlinc compiler absent)",
+                status = if (analysis.totalKotlinFiles == 0 && analysis.totalJavaFiles == 0) "AVAILABLE" else "UNAVAILABLE",
+                executableOnDevice = false,
                 sourcePath = "com.example.data.KotlinSourceAnalyzerEngine",
-                detail = "Syntax/delimiter/symbol diagnostics & NativeApp UI-AST compiler run natively offline; full Kotlin IR/Compose compiler plugin requires host JVM.",
-                licenseNotice = "TK Pure-Kotlin / Apache-2.0"
+                detail = "Syntax/delimiter/symbol diagnostics run offline; real Kotlin/Compose IR compilation to bytecode requires host JVM / GitHub Actions CI.",
+                licenseNotice = "TK Pure-Kotlin Analyzer / Apache-2.0"
             ),
             TkGitToolchainSlot(
                 id = "custom_packs",
@@ -272,33 +272,38 @@ class TkGitToolchainAndDependencyEngine(
             !it.compatible && (it.componentPair.contains("AGP ↔ Gradle") || it.componentPair.contains("Kotlin ↔") || it.componentPair.contains("compileSdk"))
         }
 
+        val hasNativeSource = analysis.totalKotlinFiles > 0 || analysis.totalJavaFiles > 0
         val blockerDetail: String? = when {
             analysis.hasNativeNdk ->
                 "Project contains C/C++ native code (CMakeLists.txt / NDK), which requires ARM64 clang/cmake toolchains blocked by Android W^X sandbox."
-            analysis.requiresUpstreamGradleDaemon ->
-                "Project uses upstream Gradle/AGP (${analysis.gradleDslLabel}) with ${declaredDepStatuses.size} declared dependency coordinate(s) and ${declaredPluginStatuses.size} plugin(s)" +
+            analysis.requiresUpstreamGradleDaemon || hasNativeSource ->
+                "Project requires native Kotlin/Java/Gradle compilation (${analysis.gradleDslLabel}, ${declaredDepStatuses.size} dep(s), ${declaredPluginStatuses.size} plugin(s))" +
                     (if (analysis.externalFrameworkImports.isNotEmpty()) " (${analysis.externalFrameworkImports.take(4).joinToString(", ")})" else "") +
-                    ". Android targetSdk 36 W^X sandbox and missing desktop javac/kotlinc block full Compose/Gradle APK compilation on-device — use GitHub Actions CI for the real full APK, or opt into Advanced UI-AST Layout Preview."
+                    ". On-device kotlinc/javac/d8/Gradle daemons are unavailable on Android OS; dispatch build via GitHub Actions CI for a real APK/AAB."
             else -> null
         }
 
         val readiness = when {
             hasMatrixConflict || analysis.hasNativeNdk -> TkGitOfflineReadiness.INCOMPATIBLE_TOOLCHAIN
             isReleaseVariant && !hasKeystoreSelected -> TkGitOfflineReadiness.MISSING_REQUIRED_COMPONENTS
-            missingDeps.isNotEmpty() -> TkGitOfflineReadiness.MISSING_REQUIRED_COMPONENTS
+            missingDeps.isNotEmpty() || (hasNativeSource && !hasSystemJavac) -> TkGitOfflineReadiness.MISSING_REQUIRED_COMPONENTS
             analysis.requiresUpstreamGradleDaemon -> TkGitOfflineReadiness.PARTIALLY_READY
-            analysis.isOnDeviceWebApkSupported || analysis.isOnDeviceUiAstSupported || analysis.modules.isEmpty() ->
+            analysis.isOnDeviceWebApkSupported ->
                 TkGitOfflineReadiness.READY_FOR_OFFLINE_BUILD
             else -> TkGitOfflineReadiness.PARTIALLY_READY
         }
 
         val summary = when (readiness) {
             TkGitOfflineReadiness.READY_FOR_OFFLINE_BUILD ->
-                "READY FOR OFFLINE BUILD — Built-in AAPT2, DEX, ZipAlign, v1+v2 ApkSigner, and compatible project files are present locally."
+                "READY FOR OFFLINE WEB-TO-APK BUILD — Built-in AAPT2, WebView Container DEX, ZipAlign, v1+v2 ApkSigner, and web assets are ready locally."
             TkGitOfflineReadiness.PARTIALLY_READY ->
-                "PARTIALLY READY — Pure-Kotlin syntax, resource, DEX, alignment, and signing engines are ready, but upstream Gradle/AGP/desktop JDK execution is blocked on Android."
+                "PARTIALLY READY — Syntax diagnostics, signing, and packaging engines are active, but upstream Gradle/AGP execution requires GitHub Actions CI."
             TkGitOfflineReadiness.MISSING_REQUIRED_COMPONENTS ->
-                "MISSING REQUIRED COMPONENTS — ${missingDeps.size} uncached dependency/plugin artifact(s) or missing release keystore detected in local cache."
+                if (hasNativeSource && !hasSystemJavac) {
+                    "MISSING NATIVE COMPILER — On-device kotlinc/javac/d8 compilers are unavailable on Android (missingDeps=${missingDeps.size}); use GitHub Actions CI."
+                } else {
+                    "MISSING REQUIRED COMPONENTS — ${missingDeps.size} uncached dependency/plugin artifact(s) or missing release keystore detected in local cache."
+                }
             TkGitOfflineReadiness.INCOMPATIBLE_TOOLCHAIN ->
                 "INCOMPATIBLE TOOLCHAIN — Version conflict or unsupported NDK/sandbox constraint detected before build."
         }

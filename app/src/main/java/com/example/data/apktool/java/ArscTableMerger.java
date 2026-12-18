@@ -33,6 +33,7 @@ public final class ArscTableMerger {
     private static final int TYPE_FLAG_SPARSE = 0x01;
     private static final int TYPE_FLAG_OFFSET16 = 0x02;
     private static final int ENTRY_FLAG_COMPLEX = 0x0001;
+    private static final int ENTRY_FLAG_COMPACT = 0x0008;
     private static final int TYPE_STRING = 0x03;
 
     private ArscTableMerger() {
@@ -111,10 +112,12 @@ public final class ArscTableMerger {
 
             byte[] strData = strBytes.toByteArray();
             int headerSize = 28;
-            int stringsStart = headerSize + strings.size() * 4 + styleCount * 4;
+            int styleOffsetsBytes = styleCount * 4;
+            int stringsStart = headerSize + strings.size() * 4 + styleOffsetsBytes;
             int stylesBytesLen = (styleCount > 0 && rawStylesSection != null) ? rawStylesSection.length : 0;
+            int styleDataLen = (styleCount > 0) ? Math.max(0, stylesBytesLen - styleOffsetsBytes) : 0;
             int stylesStart = (styleCount > 0) ? (stringsStart + strData.length) : 0;
-            int totalSize = stringsStart + strData.length + stylesBytesLen;
+            int totalSize = stringsStart + strData.length + styleDataLen;
             while ((totalSize % 4) != 0) totalSize++;
 
             ByteBuffer bb = ByteBuffer.allocate(totalSize).order(ByteOrder.LITTLE_ENDIAN);
@@ -130,7 +133,6 @@ public final class ArscTableMerger {
                 bb.putInt(off);
             }
             if (styleCount > 0 && rawStylesSection != null) {
-                int styleOffsetsBytes = styleCount * 4;
                 if (rawStylesSection.length >= styleOffsetsBytes) {
                     bb.put(rawStylesSection, 0, styleOffsetsBytes);
                     bb.position(stringsStart);
@@ -456,8 +458,28 @@ public final class ArscTableMerger {
             int ePos = entriesStart + entryRel;
             if (ePos + 8 > chunkSize) continue;
 
-            int entrySize = buf.getShort(ePos) & 0xFFFF;
             int entryFlags = buf.getShort(ePos + 2) & 0xFFFF;
+            if ((entryFlags & ENTRY_FLAG_COMPACT) != 0) {
+                int splitKeyIdx = buf.getShort(ePos) & 0xFFFF;
+                if (splitKeyIdx >= 0 && splitKeyIdx < splitKeys.strings.size()) {
+                    String keyStr = splitKeys.strings.get(splitKeyIdx);
+                    int baseKeyIdx = baseKeys.internAppending(keyStr);
+                    if (baseKeyIdx <= 0xFFFF) {
+                        buf.putShort(ePos, (short) baseKeyIdx);
+                    }
+                }
+                int dataType = (entryFlags >>> 8) & 0xFF;
+                if (dataType == TYPE_STRING) {
+                    int sGlobalIdx = buf.getInt(ePos + 4);
+                    if (sGlobalIdx >= 0 && sGlobalIdx < splitGlobal.strings.size()) {
+                        int bGlobalIdx = baseGlobal.internAppending(splitGlobal.strings.get(sGlobalIdx));
+                        buf.putInt(ePos + 4, bGlobalIdx);
+                    }
+                }
+                continue;
+            }
+
+            int entrySize = buf.getShort(ePos) & 0xFFFF;
             int splitKeyIdx = buf.getInt(ePos + 4);
             if (splitKeyIdx >= 0 && splitKeyIdx < splitKeys.strings.size()) {
                 String keyStr = splitKeys.strings.get(splitKeyIdx);
@@ -539,15 +561,27 @@ public final class ArscTableMerger {
 
         int ePos = chunkOffset + entriesStart + entryRel;
         if (ePos + 8 > chunkOffset + chunkSize) return null;
-        int entrySize = buf.getShort(ePos) & 0xFFFF;
         int entryFlags = buf.getShort(ePos + 2) & 0xFFFF;
-        int keyIdx = buf.getInt(ePos + 4);
-        if ((entryFlags & ENTRY_FLAG_COMPLEX) == 0 && ePos + entrySize + 8 <= chunkOffset + chunkSize) {
-            int vPos = ePos + entrySize;
-            if ((arscBytes[vPos + 3] & 0xFF) == TYPE_STRING && globalPool != null) {
-                int strIdx = buf.getInt(vPos + 4);
+        int keyIdx;
+        if ((entryFlags & ENTRY_FLAG_COMPACT) != 0) {
+            keyIdx = buf.getShort(ePos) & 0xFFFF;
+            int dataType = (entryFlags >>> 8) & 0xFF;
+            if (dataType == TYPE_STRING && globalPool != null) {
+                int strIdx = buf.getInt(ePos + 4);
                 if (strIdx >= 0 && strIdx < globalPool.strings.size()) {
                     return globalPool.strings.get(strIdx);
+                }
+            }
+        } else {
+            int entrySize = buf.getShort(ePos) & 0xFFFF;
+            keyIdx = buf.getInt(ePos + 4);
+            if ((entryFlags & ENTRY_FLAG_COMPLEX) == 0 && ePos + entrySize + 8 <= chunkOffset + chunkSize) {
+                int vPos = ePos + entrySize;
+                if ((arscBytes[vPos + 3] & 0xFF) == TYPE_STRING && globalPool != null) {
+                    int strIdx = buf.getInt(vPos + 4);
+                    if (strIdx >= 0 && strIdx < globalPool.strings.size()) {
+                        return globalPool.strings.get(strIdx);
+                    }
                 }
             }
         }

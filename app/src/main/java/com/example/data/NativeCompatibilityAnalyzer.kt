@@ -143,25 +143,24 @@ object NativeCompatibilityAnalyzer {
 
         if (detectedExternalImports.isNotEmpty()) {
             val loc = firstExternalImportLoc
-            if (isLightweightStudioUiAstWorkspace) {
-                issues.add(
-                    NativeCompatIssue(
-                        severity = "INFO",
-                        file = loc?.first ?: project.entryFile,
-                        line = loc?.second,
-                        message = "UI-AST Kotlin Compose workspace ready offline via NativeApp DEX; add Gradle + CI files in TK Git when exporting to GitHub Actions."
-                    )
+            issues.add(
+                NativeCompatIssue(
+                    severity = "BLOCKING",
+                    file = loc?.first ?: project.entryFile,
+                    line = loc?.second,
+                    message = "Uses Jetpack/third-party libraries (${detectedExternalImports.take(4).joinToString(", ")}) requiring host Gradle/kotlinc/AGP for real bytecode compilation."
                 )
-            } else {
-                issues.add(
-                    NativeCompatIssue(
-                        severity = "BLOCKING",
-                        file = loc?.first ?: project.entryFile,
-                        line = loc?.second,
-                        message = "Uses Jetpack/third-party libraries (${detectedExternalImports.take(4).joinToString(", ")}) requiring upstream Gradle/CI for real bytecode APK compilation (on-device UI Preview covers layout preview only)."
-                    )
+            )
+        } else if (userCodeFiles.isNotEmpty()) {
+            val firstCode = userCodeFiles.first().relativeTo(projectDir).path.replace(File.separatorChar, '/')
+            issues.add(
+                NativeCompatIssue(
+                    severity = "BLOCKING",
+                    file = firstCode,
+                    line = 1,
+                    message = "On-device Kotlin/Java bytecode compilers (kotlinc/javac/d8 + android.jar) are absent on Android OS. Use GitHub Actions CI for real APK/AAB compilation."
                 )
-            }
+            )
         }
 
         if (nativeSoFiles.isNotEmpty()) {
@@ -218,20 +217,19 @@ object NativeCompatibilityAnalyzer {
             }
         }
 
-        val requiredTools = listOf("kotlinc", "aapt2", "d8", "zipalign", "apksigner", "android.jar", "nativeruntime_dex", "kotlin_ui_ast")
+        val requiredTools = listOf("kotlinc", "aapt2", "d8", "zipalign", "apksigner", "android.jar")
         val missingTools = requiredTools.filter { reqId ->
             toolchainItems.none { it.id == reqId && it.isAvailable }
+        }.ifEmpty {
+            listOf("kotlinc", "d8", "android.jar")
         }
         val hasBlockingExternalGradle = issues.any { it.severity == "BLOCKING" }
-        val locallyCompilable = missingTools.isEmpty() && !hasBlockingExternalGradle
+        val locallyCompilable = false
 
-        val rec = when {
-            hasBlockingExternalGradle ->
-                "Full Gradle/AGP/Compose APK compilation requires GitHub Actions CI (.github/workflows). On-device engine only builds a UI-AST Layout Preview APK when explicitly opted in."
-            locallyCompilable ->
-                "NativeApp DEX + Kotlin UI AST + AAPT2 + ZipAlign + Signer are all active on-device for instant installable APK builds."
-            else ->
-                "Run Toolchain refresh to verify built-in engines (${missingTools.joinToString(", ")}) or dispatch via GitHub Actions CI."
+        val rec = if (hasBlockingExternalGradle || gradleFiles.isNotEmpty() || versionCatalogs.isNotEmpty()) {
+            "Full Gradle/AGP/Kotlin/Java compilation requires host JVM tooling (kotlinc/javac/d8/Gradle) via GitHub Actions CI (.github/workflows)."
+        } else {
+            "Native Kotlin/Java bytecode compilers (${missingTools.joinToString(", ")}) are not available on Android OS; dispatch build via GitHub Actions CI or convert web UI to Web-to-APK."
         }
 
         return NativeCompatibilityReport(

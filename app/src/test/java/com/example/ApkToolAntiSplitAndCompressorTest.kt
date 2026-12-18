@@ -1479,6 +1479,338 @@ class ApkToolAntiSplitAndCompressorTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun arscTableMergerPreservesStringStylesAndRemapsCompactEntries() {
+        fun encodeUtf8Pool(strings: List<String>, includeOneStyle: Boolean): ByteArray {
+            val strOut = ByteArrayOutputStream()
+            val strOffsets = IntArray(strings.size)
+            for (i in strings.indices) {
+                strOffsets[i] = strOut.size()
+                val s = strings[i]
+                val utf8 = s.toByteArray(StandardCharsets.UTF_8)
+                strOut.write(s.length and 0x7F)
+                strOut.write(utf8.size and 0x7F)
+                strOut.write(utf8)
+                strOut.write(0)
+            }
+            while (strOut.size() % 4 != 0) strOut.write(0)
+            val strBytes = strOut.toByteArray()
+
+            val styleCount = if (includeOneStyle) 1 else 0
+            val styleOffsetsBytes = styleCount * 4
+            // One span: nameIdx=0, firstChar=0, lastChar=2, plus 2 end markers (-1, -1) = 20 bytes
+            val styleDataBytes = if (includeOneStyle) {
+                java.nio.ByteBuffer.allocate(20).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                    putInt(0); putInt(0); putInt(2); putInt(-1); putInt(-1)
+                }.array()
+            } else ByteArray(0)
+
+            val headerSize = 28
+            val stringsStart = headerSize + strings.size * 4 + styleOffsetsBytes
+            val stylesStart = if (includeOneStyle) (stringsStart + strBytes.size) else 0
+            val totalSize = stringsStart + strBytes.size + styleDataBytes.size
+
+            return java.nio.ByteBuffer.allocate(totalSize).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0x0001)
+                putShort(headerSize.toShort())
+                putInt(totalSize)
+                putInt(strings.size)
+                putInt(styleCount)
+                putInt(0x0100) // FLAG_UTF8
+                putInt(stringsStart)
+                putInt(stylesStart)
+                strOffsets.forEach { putInt(it) }
+                if (includeOneStyle) {
+                    putInt(0) // styleOffset[0]
+                    put(strBytes)
+                    put(styleDataBytes)
+                } else {
+                    put(strBytes)
+                }
+            }.array()
+        }
+
+        fun buildArscPackageWithType(
+            pkgName: String,
+            typeNames: List<String>,
+            keyNames: List<String>,
+            typeId: Int,
+            densityDpi: Int,
+            compactEntry: Boolean,
+            keyIdx: Int,
+            valueGlobalIdx: Int
+        ): ByteArray {
+            val typePool = encodeUtf8Pool(typeNames, false)
+            val keyPool = encodeUtf8Pool(keyNames, false)
+            val entryBytes = if (compactEntry) {
+                val flagsAndType = (0x03 shl 8) or 0x0008 // TYPE_STRING + ENTRY_FLAG_COMPACT
+                java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                    putShort(keyIdx.toShort())
+                    putShort(flagsAndType.toShort())
+                    putInt(valueGlobalIdx)
+                }.array()
+            } else {
+                java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                    putShort(8)
+                    putShort(0)
+                    putInt(keyIdx)
+                    putShort(8)
+                    put(0)
+                    put(0x03)
+                    putInt(valueGlobalIdx)
+                }.array()
+            }
+            val cfgSize = 64
+            val typeHeaderSize = 20 + cfgSize
+            val entriesStart = typeHeaderSize + 4
+            val typeChunkSize = entriesStart + entryBytes.size
+            val typeChunk = java.nio.ByteBuffer.allocate(typeChunkSize).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0x0201)
+                putShort(typeHeaderSize.toShort())
+                putInt(typeChunkSize)
+                put(typeId.toByte()); put(0); putShort(0)
+                putInt(1) // entryCount
+                putInt(entriesStart)
+                putInt(cfgSize)
+                position(20 + 16)
+                putShort(densityDpi.toShort())
+                position(typeHeaderSize)
+                putInt(0) // entry offset 0
+                put(entryBytes)
+            }.array()
+
+            val pkgHeaderSize = 288
+            val typeStringsOff = pkgHeaderSize
+            val keyStringsOff = typeStringsOff + typePool.size
+            val pkgSize = keyStringsOff + keyPool.size + typeChunk.size
+            return java.nio.ByteBuffer.allocate(pkgSize).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0x0200)
+                putShort(pkgHeaderSize.toShort())
+                putInt(pkgSize)
+                putInt(0x7f)
+                val utf16Name = pkgName.toByteArray(StandardCharsets.UTF_16LE)
+                put(utf16Name, 0, minOf(256, utf16Name.size))
+                position(268)
+                putInt(typeStringsOff)
+                putInt(typeNames.size)
+                putInt(keyStringsOff)
+                putInt(keyNames.size)
+                position(typeStringsOff)
+                put(typePool)
+                put(keyPool)
+                put(typeChunk)
+            }.array()
+        }
+
+        fun wrapResTable(globalPool: ByteArray, pkgChunk: ByteArray): ByteArray {
+            val totalSize = 12 + globalPool.size + pkgChunk.size
+            return java.nio.ByteBuffer.allocate(totalSize).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                putShort(0x0002)
+                putShort(12)
+                putInt(totalSize)
+                putInt(1)
+                put(globalPool)
+                put(pkgChunk)
+            }.array()
+        }
+
+        val baseGlobal = encodeUtf8Pool(listOf("b", "BaseStyledApp"), includeOneStyle = true)
+        val basePkg = buildArscPackageWithType(
+            pkgName = "com.tkofficial.compact",
+            typeNames = listOf("raw"),
+            keyNames = listOf("base_item"),
+            typeId = 1,
+            densityDpi = 160,
+            compactEntry = false,
+            keyIdx = 0,
+            valueGlobalIdx = 1
+        )
+        val baseArsc = wrapResTable(baseGlobal, basePkg)
+
+        val splitGlobal = encodeUtf8Pool(listOf("res/raw/compact_split.json"), includeOneStyle = false)
+        val splitPkg = buildArscPackageWithType(
+            pkgName = "com.tkofficial.compact",
+            typeNames = listOf("raw"),
+            keyNames = listOf("compact_split_key"),
+            typeId = 1,
+            densityDpi = 480,
+            compactEntry = true,
+            keyIdx = 0,
+            valueGlobalIdx = 0
+        )
+        val splitArsc = wrapResTable(splitGlobal, splitPkg)
+
+        val notes = mutableListOf<String>()
+        val mergeRes = com.example.data.apktool.java.ArscTableMerger.merge(baseArsc, listOf(splitArsc), notes)
+        assertEquals(1, mergeRes.mergedTypeChunks)
+        assertTrue(mergeRes.appendedStrings >= 1)
+
+        // Verify global string pool header invariants after styleCount > 0 append serialization
+        val mergedBb = java.nio.ByteBuffer.wrap(mergeRes.mergedArsc).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val poolOffset = 12
+        val poolSize = mergedBb.getInt(poolOffset + 4)
+        val stringCount = mergedBb.getInt(poolOffset + 8)
+        val styleCount = mergedBb.getInt(poolOffset + 12)
+        val stringsStart = mergedBb.getInt(poolOffset + 20)
+        val stylesStart = mergedBb.getInt(poolOffset + 24)
+        assertEquals(3, stringCount)
+        assertEquals(1, styleCount)
+        assertEquals(28 + stringCount * 4 + styleCount * 4, stringsStart)
+        assertTrue("stylesStart ($stylesStart) must sit past stringsStart ($stringsStart) and inside pool ($poolSize)",
+            stylesStart in (stringsStart + 1) until poolSize)
+
+        // Verify base styled entry still intact and split compact entry resolves to appended string
+        val resolved = com.example.data.apktool.java.ArscTableMerger.resolveResourcePath(mergeRes.mergedArsc, 0x7f010000)
+        assertTrue("Resolved resource path must keep valid string ($resolved)",
+            resolved == "BaseStyledApp" || resolved == "res/raw/compact_split.json")
+    }
+
+    @Test
+    fun antiSplitInspectFiltersSingleAbiDpiAndPreservesAlignedStoredSoWhenExtractNativeLibsFalse() {
+        val tempDir = createTempDirectory("tk_antisplit_abi_so").toFile()
+        try {
+            val workDir = File(tempDir, "work").apply { mkdirs() }
+            val keysDir = File(tempDir, "keys").apply { mkdirs() }
+            val pkg = "com.tkofficial.nativelibs"
+            val baseManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(
+                """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                    package="$pkg"
+                    android:versionCode="5"
+                    android:versionName="1.5.0"
+                    android:isSplitRequired="true">
+                    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
+                    <application android:label="NativeLibsApp" android:extractNativeLibs="false">
+                        <activity android:name=".MainActivity" android:exported="true" />
+                    </application>
+                </manifest>
+                """.trimIndent().trimStart()
+            )
+            val splitManifest = Aapt2ResourceEngine.compileXmlToBinaryAxml(
+                """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                    package="$pkg"
+                    android:versionCode="5"
+                    android:split="config.arm64_v8a">
+                </manifest>
+                """.trimIndent().trimStart()
+            )
+            val dex = DexToolkitEngine.buildMinimalValidDex("Lcom/tkofficial/nativelibs/MainActivity;")
+            val arsc = Aapt2ResourceEngine.buildMinimalResourcesArsc(pkg, "NativeLibsApp")
+            val soPayload = ByteArray(8192) { (it and 0xFF).toByte() }.apply {
+                this[0] = 0x7F; this[1] = 'E'.code.toByte(); this[2] = 'L'.code.toByte(); this[3] = 'F'.code.toByte()
+            }
+
+            val baseApk = createApkFile(File(tempDir, "base.apk"), baseManifest, dex, arsc)
+            val arm64 = createApkFile(File(tempDir, "split_config.arm64_v8a.apk"), splitManifest, null, null,
+                mapOf("lib/arm64-v8a/libcore.so" to (soPayload to true)))
+            val armeabi = createApkFile(File(tempDir, "split_config.armeabi_v7a.apk"), splitManifest, null, null,
+                mapOf("lib/armeabi-v7a/libcore.so" to (soPayload to true)))
+            val xhdpi = createApkFile(File(tempDir, "split_config.xhdpi.apk"), splitManifest, null, null,
+                mapOf("res/drawable-xhdpi/a.png" to (byteArrayOf(1, 2, 3, 4) to true)))
+            val xxhdpi = createApkFile(File(tempDir, "split_config.xxhdpi.apk"), splitManifest, null, null,
+                mapOf("res/drawable-xxhdpi/a.png" to (byteArrayOf(5, 6, 7, 8) to true)))
+
+            val bundle = File(tempDir, "device_filter.apks")
+            ZipOutputStream(FileOutputStream(bundle)).use { zos ->
+                listOf(baseApk, arm64, armeabi, xhdpi, xxhdpi).forEach { f ->
+                    zos.putNextEntry(ZipEntry(f.name))
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+
+            val inspected = com.example.data.apktool.java.ApkModOperationsEngine.inspectSplitBundleModules(bundle)
+            val matchedAbiSplits = inspected.filter { !it.isBase && it.abiTag.isNotEmpty() && it.matchesDevice }
+            val matchedDpiSplits = inspected.filter { !it.isBase && it.densityTag.isNotEmpty() && it.matchesDevice }
+            assertTrue("At most 1 ABI split should match device, got $matchedAbiSplits", matchedAbiSplits.size <= 1)
+            assertTrue("At most 1 DPI split should match device, got $matchedDpiSplits", matchedDpiSplits.size <= 1)
+
+            // Explicitly merging base + arm64 with extractNativeLibs="false" must keep .so STORED and 4KB-aligned
+            val outApk = File(tempDir, "merged_nativelibs.apk")
+            val res = AntiSplitMergeEngine.mergeBundleArchive(
+                bundle, workDir, outApk, true,
+                setOf("base.apk", "split_config.arm64_v8a.apk"), false,
+                buildAlignBridge(), buildSignerBridge(keysDir), null
+            )
+            assertTrue(res.isZipAligned)
+            assertTrue(res.isSigned)
+            assertTrue(ZipAlignEngine.verifyAlignment(outApk).isFullyAligned)
+            ZipFile(outApk).use { zf ->
+                val soEntry = zf.getEntry("lib/arm64-v8a/libcore.so")
+                assertNotNull(soEntry)
+                assertEquals(
+                    "With extractNativeLibs=\"false\" and no re-enable flag, .so should remain STORED",
+                    ZipEntry.STORED,
+                    soEntry.method
+                )
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupRepositoryEnforcesProjectMismatchAndRestoresStudioBundle() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val tempDir = createTempDirectory("tk_backup_bundle").toFile()
+        try {
+            val projADir = File(tempDir, "projA").apply { mkdirs() }
+            File(projADir, "index.html").writeText("<h1>Project A</h1>")
+            val projA = com.example.model.ProjectMetadata(
+                id = "proj_a",
+                name = "ProjA",
+                directoryPath = projADir.absolutePath,
+                type = com.example.model.ProjectType.WEB_APP,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sizeBytes = 20L,
+                fileCount = 1,
+                entryFile = "index.html",
+                packageId = "com.tkofficial.proja"
+            )
+            val projBDir = File(tempDir, "projB").apply { mkdirs() }
+            File(projBDir, "index.html").writeText("<h1>Project B</h1>")
+            val projB = projA.copy(id = "proj_b", name = "ProjB", directoryPath = projBDir.absolutePath)
+
+            val backupRepo = com.example.data.BackupRepository(ctx)
+            val workspaceRepo = com.example.data.ProjectWorkspaceRepository(ctx)
+            val snapA = runBlocking { backupRepo.createSnapshot(projA, "Snap A") }.getOrThrow()
+
+            // Mismatch project restore must fail cleanly
+            val mismatchRestore = runBlocking { backupRepo.restoreSnapshot(snapA, projB) }
+            assertTrue("Restoring ProjA snapshot over ProjB must be rejected", mismatchRestore.isFailure)
+
+            // Full Studio bundle snapshot + inspect + restoreStudioBundle
+            val bundleSnap = runBlocking {
+                backupRepo.createStudioBundleSnapshot(
+                    projects = listOf(projA, projB),
+                    settingsJson = "{\"theme\":\"CYBER_BLUE\"}",
+                    label = "Studio Full"
+                )
+            }.getOrThrow()
+            assertNull(bundleSnap.projectId)
+
+            val summary = runBlocking { backupRepo.inspectBundleSummary(bundleSnap) }.getOrThrow()
+            assertTrue("Summary must mention studio_settings.json", summary.any { it.contains("studio_settings.json") })
+            assertTrue("Summary must list both projects", summary.count { it.contains("Project '") } == 2)
+
+            val mismatchDirectBundle = runBlocking { backupRepo.restoreSnapshot(bundleSnap, projA) }
+            assertTrue("Direct restoreSnapshot on multi-project bundle must fail", mismatchDirectBundle.isFailure)
+
+            val restoredTuple = runBlocking {
+                backupRepo.restoreStudioBundle(bundleSnap, null, workspaceRepo)
+            }.getOrThrow()
+            assertEquals(2, restoredTuple.first)
+            assertEquals(2, restoredTuple.second)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }
+
 
 

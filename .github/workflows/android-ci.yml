@@ -184,10 +184,13 @@ jobs:
           fi
 
       - name: Run JVM Unit & Robolectric Tests
+        env:
+          JAVA_TOOL_OPTIONS: "-Xmx2048m"
         run: >
           gradle :app:testDebugUnitTest
-          "-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=640m -Dfile.encoding=UTF-8"
-          -Dorg.gradle.workers.max=1
+          "-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          "-Dkotlin.daemon.jvm.options=-Xmx1536m"
+          -Dorg.gradle.workers.max=2
           --no-daemon
           --no-configuration-cache
           --console=plain
@@ -199,7 +202,7 @@ jobs:
           {
             echo "### Failed Unit / Robolectric Tests"
             echo '```'
-            grep -rnE -A 6 'failures="[1-9]|errors="[1-9]|<failure |<error ' app/build/test-results/testDebugUnitTest/ || echo "No XML failure entries found; check Gradle console output above."
+            grep -rnE -A 10 'failures="[1-9]|errors="[1-9]|<failure |<error ' app/build/test-results/testDebugUnitTest/ || echo "No XML failure entries found; check Gradle console output above."
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 

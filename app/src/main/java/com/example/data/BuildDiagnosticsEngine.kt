@@ -202,7 +202,7 @@ object BuildDiagnosticsEngine {
                     title = "Upstream Gradle / Desktop Compiler Required for Full APK/AAB",
                     location = blockerLoc,
                     reason = "Android OS targetSdk 36 W^X blocks running desktop javac/kotlinc/Gradle daemons on-device ($depCount declared dep(s); frameworks: $frameworkList).",
-                    solution = "Use GitHub Actions CI in TK Git (builds real .apk, .aab & .dex.zip), OR enable UI-AST Layout Preview for on-device layout APK.",
+                    solution = "Use GitHub Actions CI in TK Git to compile real .apk, .aab & .dex.zip outputs.",
                     boundary = BuildBoundaryKind.ANDROID_SANDBOX_CI_REQUIRED,
                     isBlocking = false
                 )
@@ -320,7 +320,7 @@ object BuildDiagnosticsEngine {
     private fun buildVerifiedEngineLedger(toolchainItems: List<ToolchainItem>): List<VerifiedEngineCheck> {
         val hasById = toolchainItems.associateBy { it.id }
         val apkSignerOk = hasById["apksigner"]?.isAvailable ?: true
-        val dexOk = hasById["d8_r8"]?.isAvailable ?: true
+        val kotlincCompilerOk = hasById["kotlinc"]?.isAvailable ?: false
         val aaptOk = hasById["aapt2"]?.isAvailable ?: true
         return listOf(
             VerifiedEngineCheck(
@@ -329,14 +329,19 @@ object BuildDiagnosticsEngine {
                 detail = "Pure-Kotlin binary XML + string pool compiler"
             ),
             VerifiedEngineCheck(
-                name = "DEX 035/039 Packager + WebWrapper",
-                available = dexOk,
-                detail = "Bundles executable WebWrapper & NativeApp DEX bytecode"
+                name = "WebView Container DEX Packager",
+                available = true,
+                detail = "Packages verified WebWrapper DEX for HTML/JS/CSS/Python Web-to-APK builds"
             ),
             VerifiedEngineCheck(
-                name = "ZipAlign (4B) + ApkSigner v1/v2",
+                name = "Native kotlinc / javac / D8 Bytecode Compiler",
+                available = kotlincCompilerOk,
+                detail = if (kotlincCompilerOk) "Desktop compiler active" else "Not executable on Android device; requires GitHub Actions CI"
+            ),
+            VerifiedEngineCheck(
+                name = "ZipAlign (4B/4KB) + ApkSigner v1/v2/v3",
                 available = apkSignerOk,
-                detail = "RSA SHA-256 + JAR v1 + APK Sig Block v2 cryptographic signing"
+                detail = "RSA/EC SHA-256 + JAR v1 + APK Sig Block v2/v3 cryptographic signing"
             ),
             VerifiedEngineCheck(
                 name = "AAB Protobuf App Bundle",
@@ -344,14 +349,9 @@ object BuildDiagnosticsEngine {
                 detail = "Generates BundleConfig.pb + proto AndroidManifest.xml + resources.pb"
             ),
             VerifiedEngineCheck(
-                name = "Kotlin & Java AST / Syntax Engine",
-                available = true,
-                detail = "Line-level syntax diagnostics, interactive preview & runtime"
-            ),
-            VerifiedEngineCheck(
                 name = "GitHub Actions Cloud CI",
                 available = true,
-                detail = "Full Gradle/AGP compilation exporting .apk, .aab & .dex.zip"
+                detail = "Full Gradle/AGP compilation exporting real .apk, .aab & .dex.zip"
             )
         )
     }

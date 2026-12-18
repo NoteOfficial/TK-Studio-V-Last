@@ -56,6 +56,23 @@ object WorkspaceSecurityCore {
         return target
     }
 
+    fun isSafeZipPath(rawEntryName: String): Boolean {
+        if (rawEntryName.isBlank()) return false
+        var normalizedName = rawEntryName.replace('\\', '/')
+        while (normalizedName.startsWith("./")) {
+            normalizedName = normalizedName.removePrefix("./")
+        }
+        if (rawEntryName.startsWith("/") ||
+            rawEntryName.startsWith("\\") ||
+            normalizedName.contains("\u0000") ||
+            Regex("^[A-Za-z]:").containsMatchIn(normalizedName) ||
+            normalizedName.split('/').any { it == ".." }
+        ) {
+            return false
+        }
+        return true
+    }
+
     fun extractZipSafely(
         inputStream: InputStream,
         targetDir: File,
@@ -77,13 +94,16 @@ object WorkspaceSecurityCore {
                     throw SecurityException("ZIP bomb protection: exceeded max entry limit ($MAX_ZIP_ENTRIES).")
                 }
                 val rawEntryName = entry.name
-                val normalizedName = rawEntryName.replace('\\', '/')
-                val hasUnsafeSegment = rawEntryName.startsWith("/") ||
-                    rawEntryName.startsWith("\\") ||
-                    normalizedName.contains("\u0000") ||
-                    Regex("^[A-Za-z]:").containsMatchIn(normalizedName) ||
-                    normalizedName.split('/').any { it == ".." }
-                if (zipSlipGuard && hasUnsafeSegment) {
+                var normalizedName = rawEntryName.replace('\\', '/')
+                while (normalizedName.startsWith("./")) {
+                    normalizedName = normalizedName.removePrefix("./")
+                }
+                if (normalizedName.isEmpty() || normalizedName == ".") {
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                    continue
+                }
+                if (zipSlipGuard && !isSafeZipPath(rawEntryName)) {
                     throw SecurityException("Blocked unsafe ZIP path traversal entry: $rawEntryName")
                 }
                 val entryName = normalizedName
@@ -783,11 +803,18 @@ class ProjectWorkspaceRepository(private val context: Context) {
             "settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle",
             "package.json", "app.config.json", "index.html", "AndroidManifest.xml"
         )
+        val structuralDirs = setOf(".github", ".gradle", "app", "src", "gradle", "www", "res", "assets", "lib", "libs")
         repeat(5) {
             val entries = targetDir.listFiles()
-                ?.filter { it.name != "__MACOSX" && !it.name.equals(".DS_Store", true) }
+                ?.filter {
+                    it.name != "__MACOSX" &&
+                        !it.name.equals(".DS_Store", true) &&
+                        !it.name.equals("Thumbs.db", true) &&
+                        !it.name.equals("desktop.ini", true)
+                }
                 .orEmpty()
             if (entries.any { it.isFile && it.name in rootMarkers }) return
+            if (entries.any { it.isDirectory && it.name in structuralDirs }) return
             if (entries.size != 1 || !entries[0].isDirectory) return
             val wrapper = entries[0]
             val renamedWrapper = File(targetDir, "__tk_unwrap_${System.nanoTime()}")

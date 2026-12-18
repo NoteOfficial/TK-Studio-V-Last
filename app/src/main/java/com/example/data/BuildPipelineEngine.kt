@@ -550,18 +550,16 @@ class BuildPipelineEngine(private val context: Context) {
         val nativePrecheck = if (!isWebApk) {
             NativeCompatibilityAnalyzer.analyze(dir, project, toolchainItems)
         } else null
-        val requiresCiGate = !isWebApk && (nativePrecheck?.issues?.any { it.severity == "BLOCKING" } == true)
 
         listOf(
             "Workspace directory present (${files.size} files)" to (dir.exists() && files.isNotEmpty()),
             "Entry file '${project.entryFile}' resolved" to hasEntry,
             "Storage headroom ($freeMb MB free)" to (freeBytes > 5 * 1024 * 1024),
             "JVM Heap headroom (${maxHeapMb} MB max heap)" to (maxHeapMb >= 64),
-            "Built-in AAPT2 + WebWrapper & NativeApp DEX + AAB Protobuf + v1/v2 Signer ready" to hasBuiltInSigners,
+            "Built-in AAPT2 + WebView Container DEX + AAB Protobuf + v1/v2 Signer ready" to hasBuiltInSigners,
             when {
-                isWebApk -> "On-device Web/Next/Python APK & AAB Compiler ready for ${project.type.label}" to true
-                requiresCiGate -> "Full Gradle/Compose APK requires GitHub Actions CI (UI-AST Preview opt-in available)" to false
-                else -> "On-device NativeApp DEX + Kotlin/Java UI AST APK & AAB Compiler ready for ${project.type.label}" to true
+                isWebApk -> "On-device WebView Container APK & AAB Packager ready for ${project.type.label}" to true
+                else -> "Native bytecode compilers (kotlinc/javac/d8/Gradle) unavailable on-device (${nativePrecheck?.issues?.size ?: 0} diagnostic(s)) — use GitHub Actions CI" to false
             }
         )
     }
@@ -616,39 +614,26 @@ class BuildPipelineEngine(private val context: Context) {
         val nativeCompat = if (!isWebApk) {
             NativeCompatibilityAnalyzer.analyze(dir, project, toolchainItems)
         } else null
-        val requiresCiGate = !isWebApk &&
-            currentConfig.outputFormat != BuildOutputFormat.DEX_ZIP &&
-            (nativeCompat?.issues?.any { it.severity == "BLOCKING" } == true)
+        val requiresCiGate = !isWebApk
 
         val targetLabel = when {
             requiresCiGate -> "GitHub Actions CI Required (${project.type.label})"
             currentConfig.outputFormat == BuildOutputFormat.DEX_ZIP ->
-                "Verified DEX + Manifest + Resources Bundle (.zip)"
-            currentConfig.outputFormat == BuildOutputFormat.AAB -> if (isWebApk) {
-                "Signed App Bundle (.aab • WebWrapper Runtime)"
-            } else {
-                "Signed UI Preview App Bundle (.aab • NativeApp DEX)"
-            }
-            currentConfig.outputFormat == BuildOutputFormat.APK_AND_AAB -> if (isWebApk) {
-                "Signed APK + AAB (${project.type.label} WebWrapper Runtime)"
-            } else {
-                "Signed UI Preview APK + AAB (NativeApp DEX)"
-            }
-            else -> if (isWebApk) {
-                "Signed ${project.type.label} APK (.apk • WebWrapper + v1+v2+v3)"
-            } else {
-                "Signed ${project.type.label} UI Preview APK (.apk • NativeApp DEX)"
-            }
+                "Verified WebView Container DEX + Resources Bundle (.zip)"
+            currentConfig.outputFormat == BuildOutputFormat.AAB ->
+                "Signed App Bundle (.aab • WebView Container)"
+            currentConfig.outputFormat == BuildOutputFormat.APK_AND_AAB ->
+                "Signed APK + AAB (${project.type.label} WebView Container)"
+            else ->
+                "Signed ${project.type.label} APK (.apk • WebView Container + v1+v2+v3)"
         }
         val summary = when {
-            currentConfig.outputFormat == BuildOutputFormat.DEX_ZIP ->
-                "Packages classes.dex, compiled binary AndroidManifest.xml, resources.arsc, SHA256SUMS.txt, and runtime assets into a portable offline ZIP bundle."
-            isWebApk ->
-                "Bundles web/Next.js/Python/HTTPS URL runtime assets with WebWrapperActivity DEX, binary AndroidManifest.xml + resources, and signed ${currentConfig.outputFormat.extLabel}."
             requiresCiGate ->
-                "Project uses Gradle/AGP or Jetpack Compose/third-party libraries that cannot compile full bytecode on-device. Use GitHub Actions CI for the real APK, or switch to Manual mode and opt into UI-AST Layout Preview."
+                "On-device native compilation is blocked: Android lacks host kotlinc/javac/d8/AGP compilers (${nativeCompat?.missingToolchainItems?.joinToString(", ") ?: "kotlinc, d8"}). Dispatch via GitHub Actions CI for a real APK/AAB."
+            currentConfig.outputFormat == BuildOutputFormat.DEX_ZIP ->
+                "Packages WebWrapper classes.dex, compiled binary AndroidManifest.xml, resources.arsc, SHA256SUMS.txt, and web runtime assets into a portable ZIP bundle."
             else ->
-                "On-Device UI Preview: extracts clean Kotlin/Java UI screens & assets (excluding source/Gradle files) into NativeApp DEX + signed ${currentConfig.outputFormat.extLabel}."
+                "Bundles web/Next.js/Python/HTTPS URL runtime assets with WebWrapperActivity DEX, binary AndroidManifest.xml + resources, and signed ${currentConfig.outputFormat.extLabel}."
         }
 
         AutoBuildProposal(
@@ -863,26 +848,27 @@ class BuildPipelineEngine(private val context: Context) {
                     (project.type != ProjectType.ANDROID_KOTLIN && project.type != ProjectType.JAVA_ANDROID && hasHtmlEntry(dir, project.entryFile))
 
                 // Step 6: Toolchain & Native Compatibility Verification
-                val nativeReport = runStep(6, "Toolchain & Compatibility Audit", BuildStage.SCANNING, 0.34f) {
-                    val report = if (!isWebApkBuild && (project.type == ProjectType.ANDROID_KOTLIN || project.type == ProjectType.JAVA_ANDROID || profile == BuildProfile.NATIVE)) {
-                        NativeCompatibilityAnalyzer.analyze(dir, project, toolchainItems)
-                    } else null
-
-                    val hasNativeRuntimeAsset = runCatching {
-                        context.assets.open("nativeruntime/classes.dex").use { true }
-                    }.getOrDefault(false)
-                    val firstBlocking = report?.issues?.firstOrNull { it.severity == "BLOCKING" }
-                    val hasBlockingGradleOrDeps = firstBlocking != null
-                    val allowOptInPreview = ((mode != BuildMode.AUTO && config.allowOnDeviceUiAstPreview) ||
-                        config.outputFormat == BuildOutputFormat.DEX_ZIP) && hasNativeRuntimeAsset
-
-                    if (report != null && !report.isLocallyCompilable && !(hasNativeRuntimeAsset && (!hasBlockingGradleOrDeps || allowOptInPreview))) {
+                runStep(6, "Toolchain & Compatibility Audit", BuildStage.SCANNING, 0.34f) {
+                    if (!isWebApkBuild) {
+                        val report = NativeCompatibilityAnalyzer.analyze(dir, project, toolchainItems)
+                        // Surface any real Kotlin/Java syntax errors first so root cause logs are actionable
+                        sourceFiles.filter { it.extension.lowercase() in setOf("kt", "java") }.take(40).forEach { sf ->
+                            val rel = sf.relativeTo(dir).path.replace(File.separatorChar, '/')
+                            val isTestFile = rel.contains("/src/test/", ignoreCase = true) || rel.contains("/src/androidTest/", ignoreCase = true)
+                            if (!isTestFile) {
+                                val analysis = KotlinSourceAnalyzerEngine.analyzeSource(rel, runCatching { sf.readText() }.getOrDefault(""))
+                                analysis.diagnostics.filter { it.severity == "ERROR" }.take(3).forEach { d ->
+                                    log("[SYNTAX ERROR] $rel:${d.line}: ${d.message}")
+                                }
+                            }
+                        }
+                        val firstBlocking = report.issues.firstOrNull { it.severity == "BLOCKING" }
                         val loc = firstBlocking?.let { "${it.file}:${it.line ?: 1}" }
-                        val errCode = if (hasBlockingGradleOrDeps) "ERR_GRADLE_CI_REQUIRED" else "ERR_NATIVE_TOOLCHAIN_UNAVAILABLE"
-                        val errDetail = if (hasBlockingGradleOrDeps) {
-                            "Real Gradle/Compose APK compilation is unsupported inside Android device sandbox (${firstBlocking?.message ?: report.recommendation}). Run GitHub Actions CI for the real APK, or switch to Manual mode and enable UI-AST Layout Preview."
+                        val errCode = if (report.hasGradleFiles) "ERR_GRADLE_CI_REQUIRED" else "ERR_NATIVE_TOOLCHAIN_UNAVAILABLE"
+                        val errDetail = if (firstBlocking != null) {
+                            "Native ${project.type.label} bytecode compilation is unsupported on Android OS: ${firstBlocking.message} (missing host compilers: ${report.missingToolchainItems.joinToString(", ")}). Use GitHub Actions CI for real APK/AAB output."
                         } else {
-                            "Native APK compilation blocked: missing [${report.missingToolchainItems.joinToString(", ")}]. ${report.recommendation}"
+                            "Native ${project.type.label} compilation blocked: missing on-device compilers [${report.missingToolchainItems.joinToString(", ")}]. ${report.recommendation}"
                         }
                         throw BuildFailureException(
                             errorCode = errCode,
@@ -891,15 +877,7 @@ class BuildPipelineEngine(private val context: Context) {
                             message = errDetail
                         )
                     }
-                    val detail = report?.let {
-                        val hasBlockingExternal = it.issues.any { iss -> iss.severity == "BLOCKING" }
-                        if (hasBlockingExternal) {
-                            "Opt-in UI-AST Layout Preview mode active (full Gradle/Compose APK builds via GitHub CI)"
-                        } else {
-                            "All built-in compilation engines verified (${toolchainItems.count { t -> t.isAvailable }} active runtimes)"
-                        }
-                    } ?: "Built-in APK toolchain verified (${toolchainItems.count { it.isAvailable }} active runtimes)"
-                    detail to report
+                    "WebView Container APK/AAB toolchain verified (${toolchainItems.count { it.isAvailable }} active runtimes)" to null
                 }
 
                 // Step 7: Incremental SHA-256 Cache Evaluation
@@ -962,47 +940,24 @@ class BuildPipelineEngine(private val context: Context) {
                     "Security defaults enforced (HTTPS preferred, mixed content blocked, SSL bypass disabled)" to Unit
                 }
 
-                // Step 10: Web/Next/Python WebWrapper OR Native Kotlin/Java UI AST Compilation Scan
-
-                var nativeCompile: NativeUiCompileResult? = null
-                val webPreview = runStep(10, "Asset & UI AST Compilation Scan", BuildStage.VALIDATING, 0.58f) {
-                    val sdkNotes = mutableListOf<String>()
-                    sourceFiles.filter { it.extension.lowercase() in setOf("kt", "java") }.forEach { sf ->
-                        val rel = sf.relativeTo(dir).path.replace(File.separatorChar, '/')
-                        val text = runCatching { sf.readText() }.getOrDefault("")
-                        sdkNotes.addAll(AndroidSdkRegistryEngine.scanDeprecatedApisInSource(rel, text))
-                    }
-                    sdkNotes.take(10).forEach { log("[SDK] $it") }
-                    if (isWebApkBuild) {
-                        val preview = WebToApkWrapperEngine.inspectAndGeneratePreview(dir, project, config)
-                        val synthNote = preview.synthesizedHtmlEntry?.first?.let { " + synthesized $it" }.orEmpty()
-                        if (preview.missingAssets.isNotEmpty() && profile.strictValidation) {
-                            "WARN: ${preview.missingAssets.size} missing local asset ref(s): ${preview.missingAssets.first()}$synthNote" to preview
-                        } else {
-                            "Verified ${preview.assetRefs.size} web asset reference(s) for WebWrapper$synthNote" to preview
-                        }
+                // Step 10: Web/Next/Python WebWrapper Compilation Scan
+                val webPreview = runStep(10, "Web Asset & Wrapper Scan", BuildStage.VALIDATING, 0.58f) {
+                    val preview = WebToApkWrapperEngine.inspectAndGeneratePreview(dir, project, config)
+                    val synthNote = preview.synthesizedHtmlEntry?.first?.let { " + synthesized $it" }.orEmpty()
+                    if (preview.missingAssets.isNotEmpty() && profile.strictValidation) {
+                        "WARN: ${preview.missingAssets.size} missing local asset ref(s): ${preview.missingAssets.first()}$synthNote" to preview
                     } else {
-                        val compiled = KotlinUiAstCompilerEngine.compileProject(dir, project, config)
-                        nativeCompile = compiled
-                        val suffix = if (sdkNotes.isNotEmpty()) " • ${sdkNotes.size} SDK note(s)" else ""
-                        "Compiled ${compiled.nodes.size} Native UI widget(s) & ${compiled.declaredSymbols.size} symbol(s)$suffix" to null
+                        "Verified ${preview.assetRefs.size} web asset reference(s) for WebWrapper$synthNote" to preview
                     }
                 }
 
-                // Step 11: Binary Manifest / ARSC / Runtime Codegen
-                val apkManifestXml = if (webPreview != null) {
-                    WebToApkWrapperEngine.generateApkManifestXml(config, webPreview.suggestedPermissions)
-                } else {
-                    val nc = nativeCompile ?: KotlinUiAstCompilerEngine.compileProject(dir, project, config).also { nativeCompile = it }
-                    injectMissingPermissionsIntoManifestXml(nc.generatedApkManifestXml, config.customPermissions)
-                }
-                runStep(11, "AAPT2 Binary Manifest & Runtime Codegen", BuildStage.COMPILING, 0.64f) {
-                    if (webPreview != null) {
-                        "Generated binary manifest (${config.packageId}) & WebWrapperActivity runtime config" to Unit
-                    } else {
-                        val nc = nativeCompile!!
-                        "Generated binary manifest (${nc.effectivePackageId}) & NativeAppActivity runtime config" to Unit
-                    }
+                // Step 11: Binary Manifest / ARSC / WebWrapper Config Codegen
+                val apkManifestXml = injectMissingPermissionsIntoManifestXml(
+                    WebToApkWrapperEngine.generateApkManifestXml(config, webPreview.suggestedPermissions),
+                    config.customPermissions
+                )
+                runStep(11, "AAPT2 Binary Manifest & WebWrapper Config", BuildStage.COMPILING, 0.64f) {
+                    "Generated binary manifest (${config.packageId}) & WebWrapperActivity runtime config" to Unit
                 }
 
                 // Step 12: XML & Resource Naming Lint (Aapt2ResourceEngine)
@@ -1110,36 +1065,20 @@ class BuildPipelineEngine(private val context: Context) {
                     }
                 }
 
-                // Step 14: Stage Binary APK Components (AXML + ARSC + DEX + Icon + Runtime JSON)
-                val effectivePkgId = if (webPreview != null) {
-                    config.packageId.ifBlank { "com.tkofficial.app" }
-                } else {
-                    nativeCompile?.effectivePackageId?.ifBlank { "com.tkofficial.app" } ?: config.packageId.ifBlank { "com.tkofficial.app" }
-                }
-                val effectiveLabel = if (webPreview != null) {
-                    config.appName.ifBlank { project.name }
-                } else {
-                    nativeCompile?.effectiveAppName?.ifBlank { project.name } ?: config.appName.ifBlank { project.name }
-                }
-                val effectiveVerName = if (webPreview != null) {
-                    config.versionName.ifBlank { "1.0.0" }
-                } else {
-                    nativeCompile?.effectiveVersionName?.ifBlank { "1.0.0" } ?: config.versionName.ifBlank { "1.0.0" }
-                }
-                val effectiveVerCode = if (webPreview != null) {
-                    config.versionCode.coerceAtLeast(1)
-                } else {
-                    (nativeCompile?.effectiveVersionCode ?: config.versionCode).coerceAtLeast(1)
-                }
+                // Step 14: Stage Binary APK Components (AXML + ARSC + WebWrapper DEX + Icon + Runtime JSON)
+                val effectivePkgId = config.packageId.ifBlank { "com.tkofficial.app" }
+                val effectiveLabel = config.appName.ifBlank { project.name }
+                val effectiveVerName = config.versionName.ifBlank { "1.0.0" }
+                val effectiveVerCode = config.versionCode.coerceAtLeast(1)
 
                 var stagedAxmlBytes: ByteArray? = null
                 var stagedArscBytes: ByteArray? = null
                 var stagedDexBytes: ByteArray? = null
                 var stagedIconBytes: ByteArray? = null
                 var stagedConfigJson: ByteArray? = null
-                val runtimeConfigAssetPath = if (webPreview != null) "assets/tk_wrapper_config.json" else "assets/tk_native_ui.json"
+                val runtimeConfigAssetPath = "assets/tk_wrapper_config.json"
 
-                runStep(14, "Compile Binary Resources & DEX Runtime", BuildStage.PACKAGING, 0.82f) {
+                runStep(14, "Compile Binary Resources & WebWrapper DEX", BuildStage.PACKAGING, 0.82f) {
                     if (stagingDir.exists()) stagingDir.deleteRecursively()
                     stagingDir.mkdirs()
                     val axml = Aapt2ResourceEngine.compileXmlToBinaryAxml(apkManifestXml)
@@ -1147,17 +1086,13 @@ class BuildPipelineEngine(private val context: Context) {
                         packageName = effectivePkgId,
                         appName = effectiveLabel
                     )
-                    val dex = if (webPreview != null) loadWebWrapperDexBytes() else loadNativeRuntimeDexBytes()
+                    val dex = loadWebWrapperDexBytes()
                     stagedAxmlBytes = axml
                     stagedArscBytes = arsc
                     stagedDexBytes = dex
                     stagedIconBytes = resolveProjectIconBytes(dir, config.customIconPath)
-                    stagedConfigJson = if (webPreview != null) {
-                        webPreview.configJson.toByteArray(Charsets.UTF_8)
-                    } else {
-                        nativeCompile!!.configJson.toByteArray(Charsets.UTF_8)
-                    }
-                    "Compiled AXML (${axml.size}B), ARSC (${arsc.size}B), DEX (${dex.size}B)" to Unit
+                    stagedConfigJson = webPreview.configJson.toByteArray(Charsets.UTF_8)
+                    "Compiled AXML (${axml.size}B), ARSC (${arsc.size}B), WebWrapper DEX (${dex.size}B)" to Unit
                 }
 
                 // Step 15: Assemble Output APK / AAB Packages (Unsigned -> Signed in Step 16)
@@ -1726,29 +1661,6 @@ class BuildPipelineEngine(private val context: Context) {
                 "DEX Runtime Load",
                 "assets/webwrapper/classes.dex",
                 "Bundled WebWrapperActivity DEX integrity check failed."
-            )
-        }
-        return bytes
-    }
-
-    private fun loadNativeRuntimeDexBytes(): ByteArray {
-        val bytes = runCatching {
-            context.assets.open("nativeruntime/classes.dex").use { it.readBytes() }
-        }.getOrElse { err ->
-            throw BuildFailureException(
-                "ERR_NATIVERUNTIME_DEX_MISSING",
-                "DEX Runtime Load",
-                "assets/nativeruntime/classes.dex",
-                "Pre-compiled NativeAppActivity DEX runtime missing: ${err.message}"
-            )
-        }
-        val dexInfo = DexToolkitEngine.inspectDexBytes(bytes)
-        if (!dexInfo.isValid) {
-            throw BuildFailureException(
-                "ERR_NATIVERUNTIME_DEX_CORRUPT",
-                "DEX Runtime Load",
-                "assets/nativeruntime/classes.dex",
-                "Bundled NativeAppActivity DEX integrity check failed."
             )
         }
         return bytes

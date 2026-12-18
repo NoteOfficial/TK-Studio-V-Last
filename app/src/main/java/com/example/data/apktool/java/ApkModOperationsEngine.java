@@ -1,5 +1,6 @@
 package com.example.data.apktool.java;
 
+import android.content.res.Resources;
 import android.os.Build;
 
 import org.json.JSONArray;
@@ -183,6 +184,10 @@ public final class ApkModOperationsEngine {
                 }
             }
 
+            List<SplitModuleInfo> rawModules = new ArrayList<SplitModuleInfo>();
+            Set<String> availableAbis = new LinkedHashSet<String>();
+            Set<String> availableDpis = new LinkedHashSet<String>();
+
             Enumeration<? extends ZipEntry> en = zip.entries();
             while (en.hasMoreElements()) {
                 ZipEntry ze = en.nextElement();
@@ -198,9 +203,10 @@ public final class ApkModOperationsEngine {
                 String abiTag = detectAbiTag(lower);
                 String dpiTag = detectDpiTag(lower);
                 String langTag = detectLocaleTag(lower, abiTag, dpiTag, isBase);
-                boolean matchesDevice = isBase || matchesCurrentDevice(abiTag, dpiTag, langTag, deviceAbis, deviceLang);
+                if (!abiTag.isEmpty()) availableAbis.add(abiTag.toLowerCase(Locale.US));
+                if (!dpiTag.isEmpty()) availableDpis.add(dpiTag.toLowerCase(Locale.US));
 
-                modules.add(new SplitModuleInfo(
+                rawModules.add(new SplitModuleInfo(
                         fileName,
                         entryName,
                         Math.max(0L, ze.getSize()),
@@ -210,6 +216,33 @@ public final class ApkModOperationsEngine {
                         abiTag,
                         dpiTag,
                         langTag,
+                        true
+                ));
+            }
+
+            String preferredAbi = resolveBestAbi(availableAbis, deviceAbis);
+            int deviceDensityDpi = 480;
+            try {
+                int sysDpi = Resources.getSystem().getDisplayMetrics().densityDpi;
+                if (sysDpi > 0) deviceDensityDpi = sysDpi;
+            } catch (Exception ignored) {
+            }
+            String preferredDpi = resolveBestDpi(availableDpis, deviceDensityDpi);
+
+            for (SplitModuleInfo m : rawModules) {
+                boolean matchesDevice = m.isBase || matchesCurrentDevice(
+                        m.abiTag, m.densityTag, m.localeTag, preferredAbi, preferredDpi, deviceAbis, deviceLang
+                );
+                modules.add(new SplitModuleInfo(
+                        m.fileName,
+                        m.entryPath,
+                        m.sizeBytes,
+                        m.isBase,
+                        m.packageName,
+                        m.versionCode,
+                        m.abiTag,
+                        m.densityTag,
+                        m.localeTag,
                         matchesDevice
                 ));
             }
@@ -746,12 +779,73 @@ public final class ApkModOperationsEngine {
         return "";
     }
 
-    private static boolean matchesCurrentDevice(String abiTag, String dpiTag, String langTag, String[] deviceAbis, String deviceLang) {
+    private static String resolveBestAbi(Set<String> availableAbis, String[] deviceAbis) {
+        if (availableAbis == null || availableAbis.isEmpty() || deviceAbis == null) return "";
+        for (String abi : deviceAbis) {
+            if (abi != null && availableAbis.contains(abi.toLowerCase(Locale.US))) {
+                return abi.toLowerCase(Locale.US);
+            }
+        }
+        return "";
+    }
+
+    private static int dpiRank(String tag) {
+        switch (tag.toLowerCase(Locale.US)) {
+            case "ldpi": return 120;
+            case "mdpi": return 160;
+            case "tvdpi": return 213;
+            case "hdpi": return 240;
+            case "xhdpi": return 320;
+            case "xxhdpi": return 480;
+            case "xxxhdpi": return 640;
+            default: return -1;
+        }
+    }
+
+    private static String resolveBestDpi(Set<String> availableDpis, int deviceDpi) {
+        if (availableDpis == null || availableDpis.isEmpty()) return "";
+        String bestTag = "";
+        int bestScore = Integer.MAX_VALUE;
+        for (String tag : availableDpis) {
+            int rank = dpiRank(tag);
+            if (rank < 0) continue;
+            // Prefer exact or higher density, then closest lower density
+            int diff = (rank >= deviceDpi) ? (rank - deviceDpi) : (deviceDpi - rank) * 2 + 1000;
+            if (diff < bestScore) {
+                bestScore = diff;
+                bestTag = tag.toLowerCase(Locale.US);
+            }
+        }
+        return bestTag;
+    }
+
+    private static boolean matchesCurrentDevice(
+            String abiTag,
+            String dpiTag,
+            String langTag,
+            String preferredAbi,
+            String preferredDpi,
+            String[] deviceAbis,
+            String deviceLang
+    ) {
         if (!abiTag.isEmpty()) {
+            if (!preferredAbi.isEmpty()) {
+                return abiTag.equalsIgnoreCase(preferredAbi);
+            }
             for (String a : deviceAbis) {
                 if (abiTag.equalsIgnoreCase(a)) return true;
             }
             return false;
+        }
+        if (!dpiTag.isEmpty()) {
+            String lowerDpi = dpiTag.toLowerCase(Locale.US);
+            if ("nodpi".equals(lowerDpi) || "anydpi".equals(lowerDpi)) {
+                return true;
+            }
+            if (!preferredDpi.isEmpty()) {
+                return lowerDpi.equals(preferredDpi);
+            }
+            return true;
         }
         if (!langTag.isEmpty()) {
             return langTag.startsWith(deviceLang) || langTag.startsWith("en");

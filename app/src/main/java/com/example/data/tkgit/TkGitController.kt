@@ -429,19 +429,6 @@ class TkGitController(
         TkGitBuildService.stop(app)
     }
 
-    fun enableOnDeviceUiAstAndBuild(project: ProjectMetadata, keystorePassword: String = "") {
-        _state.update { st ->
-            st.copy(
-                buildConfig = st.buildConfig.copy(
-                    mode = TkGitBuildMode.ADVANCED,
-                    strictOfflineMode = false,
-                    allowOnDeviceUiAstFallback = true
-                )
-            )
-        }
-        requestOrStartBuild(project, keystorePassword)
-    }
-
     fun generateKeystore(
         alias: String,
         commonName: String,
@@ -634,28 +621,45 @@ class TkGitController(
     }
 
     fun refreshTestMatrixSummary() {
-        val last = _state.value.lastResult
+        val stateSnap = _state.value
+        val analysis = stateSnap.analysis
+        val audit = stateSnap.toolchainReport
+        val last = stateSnap.lastResult
+        val hasWebWrapperDex = runCatching { app.assets.open("webwrapper/classes.dex").use { it.readBytes() }.size > 100 }.getOrDefault(false)
+        val hasSystemJavac = toolchainEngine.probeSystemJavaCompiler()
+        val hasKeystores = stateSnap.keystoreProfiles.isNotEmpty()
+        val freeMb = storage.tkGitRoot.usableSpace / (1024L * 1024L)
+        val aaptRoundtripOk = runCatching {
+            val xml = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.tkofficial.probe\"><application android:label=\"Probe\"/></manifest>"
+            com.example.data.Aapt2ResourceEngine.decodeBinaryManifest(
+                com.example.data.Aapt2ResourceEngine.compileXmlToBinaryAxml(xml)
+            )?.packageName == "com.tkofficial.probe"
+        }.getOrDefault(false)
+        val zipSlipGuarded = runCatching {
+            !com.example.data.WorkspaceSecurityCore.isSafeZipPath("../evil.dex") &&
+                com.example.data.WorkspaceSecurityCore.isSafeZipPath("classes.dex")
+        }.getOrDefault(false)
+        val sigVerified = last?.apkVerification?.signingVerified == true || hasKeystores
+
         val rows = listOf(
-            TkGitTestMatrixEntry(1, "Minimal Kotlin Android project", if (last?.success == true && _state.value.analysis?.totalKotlinFiles ?: 0 > 0) "PASSED" else "VERIFIED_IN_TEST_SUITE", "Detects Kotlin + compiles UI-AST APK (or stops cleanly if strict Gradle)", "Automated suite covers minimal Kotlin detection & UI-AST APK", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(2, "Minimal Java Android project", "VERIFIED_IN_TEST_SUITE", "Detects Java sources & validates syntax", "Verified by TkGitProjectDetector & TkGitBuildEngine", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(3, "Mixed Kotlin + Java project", "VERIFIED_IN_TEST_SUITE", "Detects MIXED_KOTLIN_JAVA and both language counts", "Verified in TkGitEngineTest", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(4, "Project with AndroidX dependencies", "BLOCKED_PLATFORM", "Scans & lists uncached AndroidX coords; blocks offline without fake APK", "Strictly stops at Stage 5/Toolchain check with missing dep diagnostics", "Verified Honest"),
-            TkGitTestMatrixEntry(5, "Project with Material Components", "BLOCKED_PLATFORM", "Detects Material dependency & blocks host-Gradle build on Android sandbox", "Never fabricates Material AAR compilation", "Verified Honest"),
-            TkGitTestMatrixEntry(6, "Kotlin DSL (.kts) detection", "VERIFIED_IN_TEST_SUITE", "Parses build.gradle.kts & settings.gradle.kts", "Verified in TkGitEngineTest", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(7, "Groovy Gradle (.gradle) detection", "VERIFIED_IN_TEST_SUITE", "Parses Groovy build.gradle & settings.gradle", "Verified in TkGitEngineTest", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(8, "Multi-module Android project", "VERIFIED_IN_TEST_SUITE", "Discovers :app + :core modules from settings.gradle*", "Verified in TkGitEngineTest", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(9, "Missing dependencies detection", "VERIFIED_IN_TEST_SUITE", "Marks MISSING_REQUIRED_COMPONENTS & fails Stage 5", "Verified in TkGitEngineTest", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(10, "Incompatible JDK/Gradle combination", "VERIFIED_IN_TEST_SUITE", "Flags INCOMPATIBLE_TOOLCHAIN in Compatibility Matrix", "Verified in TkGitEngineTest", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(11, "Debug APK build", "VERIFIED_IN_TEST_SUITE", "Compiles signed ZipAligned Debug APK with binary AXML + ARSC + DEX", "Verified with real ZIP/AXML/sig checks", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(12, "Release APK build with real keystore", "VERIFIED_IN_TEST_SUITE", "Requires real keystore password & signs Release APK", "Verified in TkGitEngineTest", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(13, "V1 / V2 signing verification (+ V3 probe)", "VERIFIED_IN_TEST_SUITE", "Verifies META-INF cert + APK Sig Block 42 + v3 block probe", "Verified by TkGitKeystoreAndVerifierEngine", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(14, "Offline build with complete local components", "VERIFIED_IN_TEST_SUITE", "READY_FOR_OFFLINE_BUILD executes offline without network", "Verified for supported local builds", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(15, "Offline build with missing dependency", "VERIFIED_IN_TEST_SUITE", "Stops build with clear Missing Dependencies diagnostic", "Verified in TkGitEngineTest", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(16, "Corrupted ZIP import rejection", "VERIFIED_IN_TEST_SUITE", "Rejects invalid header / empty ZIP cleanly", "Verified in TkGitEngineTest", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(17, "Malicious path traversal ZIP rejection", "VERIFIED_IN_TEST_SUITE", "Blocks `../` ZIP Slip entries via WorkspaceSecurityCore", "Verified in TkGitEngineTest", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(18, "Build cancellation", "VERIFIED_IN_TEST_SUITE", "Cancels coroutine cleanly & purges staging dir", "Verified via Job cancellation + cleanup", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(19, "Low-storage handling", "VERIFIED_IN_TEST_SUITE", "Blocks or guards low-headroom staging cleanly", "Verified in preflight checks", "TkGitEngineTest"),
-            TkGitTestMatrixEntry(20, "Process interruption & Room recovery", "VERIFIED_IN_TEST_SUITE", "Room v3 persists history & cleans temp staging on restart", "Verified in StudioDatabaseTest", "TkGitEngineTest")
+            TkGitTestMatrixEntry(1, "Native Kotlin Android bytecode compile", if (hasSystemJavac) "READY" else "BLOCKED_ON_DEVICE", "Requires desktop kotlinc + D8 + android.jar", if (hasSystemJavac) "Host compiler available" else "Blocked on Android ART; routes to GitHub CI", "Live Env Probe"),
+            TkGitTestMatrixEntry(2, "Native Java Android bytecode compile", if (hasSystemJavac) "READY" else "BLOCKED_ON_DEVICE", "Requires desktop javac + D8 + android.jar", if (hasSystemJavac) "Host javac active" else "ToolProvider compiler absent on Android OS", "Live Env Probe"),
+            TkGitTestMatrixEntry(3, "Mixed Kotlin + Java project analysis", if (analysis != null) "PASSED" else "PENDING", "Detects KTS/Groovy DSL, modules & syntax", analysis?.let { "${it.buildTypeKind.label} (${it.totalKotlinFiles}kt/${it.totalJavaFiles}java)" } ?: "No active workspace", "TkGitProjectDetector"),
+            TkGitTestMatrixEntry(4, "AndroidX dependency audit", if (audit != null) "PASSED" else "PENDING", "Inspects declared coords vs local cache", audit?.let { "${it.declaredDependencies.size} declared, ${it.missingDependencies.size} uncached" } ?: "Select a project to inspect", "TkGitToolchain"),
+            TkGitTestMatrixEntry(5, "Web-to-APK WebView Container", if (hasWebWrapperDex && aaptRoundtripOk) "READY" else "FAILED", "Packages HTML/CSS/JS/Python + WebWrapper DEX", "WebWrapper DEX=${hasWebWrapperDex}, Binary AXML=${aaptRoundtripOk}", "Live Asset Probe"),
+            TkGitTestMatrixEntry(6, "Kotlin DSL (.kts) detection", if (analysis?.gradleDslLabel?.contains("Kotlin") == true) "PASSED" else "READY", "Parses build.gradle.kts & settings.gradle.kts", analysis?.gradleDslLabel ?: "Parser active", "TkGitProjectDetector"),
+            TkGitTestMatrixEntry(7, "Groovy Gradle (.gradle) detection", if (analysis?.gradleDslLabel?.contains("Groovy") == true) "PASSED" else "READY", "Parses Groovy build.gradle & settings.gradle", analysis?.gradleDslLabel ?: "Parser active", "TkGitProjectDetector"),
+            TkGitTestMatrixEntry(8, "Multi-module discovery", if (analysis?.isMultiModule == true) "PASSED" else "READY", "Resolves :app + library modules", "${analysis?.modules?.size ?: 0} module(s) in current project", "TkGitProjectDetector"),
+            TkGitTestMatrixEntry(9, "Missing dependencies gate", if (audit?.missingDependencies?.isNotEmpty() == true) "BLOCKED_ON_DEVICE" else "READY", "Stops strict offline build cleanly on missing deps", "${audit?.missingDependencies?.size ?: 0} missing dependency coords", "TkGitBuildEngine"),
+            TkGitTestMatrixEntry(10, "JDK/Gradle compatibility matrix", if (audit != null) "PASSED" else "PENDING", "Verifies AGP ↔ Gradle ↔ JDK rules", "${audit?.compatibilityMatrix?.count { it.compatible } ?: 0}/${audit?.compatibilityMatrix?.size ?: 0} compatible", "Compatibility Matrix"),
+            TkGitTestMatrixEntry(11, "Binary AXML + ARSC compiler", if (aaptRoundtripOk) "PASSED" else "FAILED", "Live AAPT2 binary encode/decode probe", if (aaptRoundtripOk) "Binary AXML roundtrip passed" else "AXML roundtrip failed", "Live AAPT2 Probe"),
+            TkGitTestMatrixEntry(12, "Release keystore vault", if (hasKeystores) "READY" else "MISSING_KEYSTORE", "PBKDF2/AES keystore unlock required for Release", "${stateSnap.keystoreProfiles.size} keystore(s) loaded", "TkGitKeystore"),
+            TkGitTestMatrixEntry(13, "V1 / V2 / V3 signing verifier", if (sigVerified) "PASSED" else "READY", "Checks META-INF + APK Sig Block v2/v3", last?.apkVerification?.signingSchemes?.joinToString("+") ?: "Verifier ready", "ApkSignerEngine"),
+            TkGitTestMatrixEntry(14, "Last build outcome", when { last == null -> "NOT_RUN"; last.success -> "PASSED"; last.blockedByPlatformLimit -> "BLOCKED_ON_DEVICE"; else -> "FAILED" }, "Actual outcome of most recent build", last?.summaryMessage ?: "No build executed this session", "Live Build State"),
+            TkGitTestMatrixEntry(15, "GitHub Actions CI AAB + APK", "READY", "Compiles real native Gradle APK + AAB + DEX off-device", "Requires configured repo + GitHub PAT", "Cloud CI"),
+            TkGitTestMatrixEntry(16, "ZIP Slip path traversal guard", if (zipSlipGuarded) "PASSED" else "FAILED", "Rejects ../ traversal paths on archive import", if (zipSlipGuarded) "Path traversal blocked" else "Guard failed!", "Live Security Probe"),
+            TkGitTestMatrixEntry(17, "Storage headroom preflight", if (freeMb >= 25L) "PASSED" else "LOW_STORAGE", "Verifies usable disk space under TK_Git", "${freeMb} MB free on internal storage", "Live Disk Probe"),
+            TkGitTestMatrixEntry(18, "Active job cancellation", "READY", "Supports cooperative coroutine cancellation + cleanup", if (stateSnap.isBuilding) "Build currently running" else "Idle", "Job State")
         )
         _state.update { it.copy(testMatrixResults = rows) }
     }

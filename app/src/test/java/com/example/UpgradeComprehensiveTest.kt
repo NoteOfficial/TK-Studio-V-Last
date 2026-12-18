@@ -287,13 +287,13 @@ class UpgradeComprehensiveTest {
                 keystorePassword = ""
             ) { _, _, _, _, _ -> }
             assertTrue("Expected Next.js Auto APK+AAB success: ${autoDualRes.summaryMessage}", autoDualRes.success)
-            assertNotNull(autoDualRes.outputApkPath)
-            assertNotNull(autoDualRes.outputAabPath)
-            assertTrue(File(autoDualRes.outputApkPath!!).isFile)
-            assertTrue(File(autoDualRes.outputAabPath!!).isFile)
+            val autoApkPath = autoDualRes.outputApkPath!!
+            val autoAabPath = autoDualRes.outputAabPath!!
+            assertTrue(File(autoApkPath).isFile)
+            assertTrue(File(autoAabPath).isFile)
             assertEquals(true, autoDualRes.apkVerification?.allPassed)
 
-            ZipFile(File(autoDualRes.outputAabPath!!)).use { aabZip ->
+            ZipFile(File(autoAabPath)).use { aabZip ->
                 assertNotNull("AAB must contain BundleConfig.pb", aabZip.getEntry("BundleConfig.pb"))
                 assertNotNull("AAB must contain base/manifest/AndroidManifest.xml", aabZip.getEntry("base/manifest/AndroidManifest.xml"))
                 assertNotNull("AAB must contain compiled web wrapper html", aabZip.getEntry("base/assets/tk_next_index.html"))
@@ -331,9 +331,11 @@ class UpgradeComprehensiveTest {
                 keystorePassword = "aab_release_password"
             ) { _, _, _, _, _ -> }
             assertTrue("Expected Python Manual Release APK+AAB success: ${manualRelRes.summaryMessage}", manualRelRes.success)
-            assertTrue(File(manualRelRes.outputApkPath!!).isFile)
-            assertTrue(File(manualRelRes.outputAabPath!!).isFile)
-            ZipFile(File(manualRelRes.outputApkPath!!)).use { apk ->
+            val manualApkPath = manualRelRes.outputApkPath!!
+            val manualAabPath = manualRelRes.outputAabPath!!
+            assertTrue(File(manualApkPath).isFile)
+            assertTrue(File(manualAabPath).isFile)
+            ZipFile(File(manualApkPath)).use { apk ->
                 assertNotNull(apk.getEntry("assets/tk_python_index.html"))
                 assertEquals(null, apk.getEntry("assets/main.py"))
             }

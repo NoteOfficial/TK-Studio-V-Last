@@ -116,6 +116,11 @@ fun ApkQuickEditPanel(
     data: ApkQuickEditData,
     customIconFile: File?,
     signingKeys: List<SigningKeyInfo>,
+    signEnabled: Boolean = true,
+    sharedSelectedKey: SigningKeyInfo? = null,
+    sharedPassword: String = "",
+    onSelectSharedKey: (SigningKeyInfo?) -> Unit = {},
+    onSharedPasswordChange: (String) -> Unit = {},
     onPickCustomIcon: (Uri) -> Unit,
     onClearCustomIcon: () -> Unit,
     onNavigateSigningWizard: () -> Unit,
@@ -136,8 +141,19 @@ fun ApkQuickEditPanel(
     var adaptTv by remember(data.sourceApkPath, data.androidTvAdapted) { mutableStateOf(data.androidTvAdapted) }
 
     // 0 = Don't sign, 1 = Quick Dev EC-P256, 2+ = signingKeys[idx - 2]
-    var signModeIndex by remember { mutableIntStateOf(1) }
-    var signingPassword by remember { mutableStateOf("") }
+    var signModeIndex by remember(signEnabled, sharedSelectedKey?.keystoreFileName, signingKeys.size) {
+        mutableIntStateOf(
+            when {
+                !signEnabled -> 0
+                sharedSelectedKey != null -> {
+                    val idx = signingKeys.indexOfFirst { it.keystoreFileName == sharedSelectedKey.keystoreFileName }
+                    if (idx >= 0) idx + 2 else 1
+                }
+                else -> 1
+            }
+        )
+    }
+    var signingPassword by remember(sharedPassword) { mutableStateOf(sharedPassword) }
 
     val permissions = remember(data.sourceApkPath, data.permissions) {
         mutableStateListOf<String>().apply { addAll(data.permissions) }
@@ -437,6 +453,7 @@ fun ApkQuickEditPanel(
                         text = { Text("Quick Dev EC-P256") },
                         onClick = {
                             signModeIndex = 1
+                            onSelectSharedKey(null)
                             showSigMenu = false
                         }
                     )
@@ -445,6 +462,7 @@ fun ApkQuickEditPanel(
                             text = { Text("Vault: ${key.alias}") },
                             onClick = {
                                 signModeIndex = idx + 2
+                                onSelectSharedKey(key)
                                 showSigMenu = false
                             }
                         )
@@ -467,7 +485,10 @@ fun ApkQuickEditPanel(
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = signingPassword,
-                onValueChange = { signingPassword = it },
+                onValueChange = {
+                    signingPassword = it
+                    onSharedPasswordChange(it)
+                },
                 label = { Text(tr("Password for ${selectedVaultKey.alias}")) },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
@@ -610,8 +631,13 @@ fun ApkQuickEditPanel(
                             color = p.text,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = { permissions.remove(perm) }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Remove permission", tint = p.error)
+                        IconButton(onClick = { permissions.remove(perm) }) {
+                            Icon(
+                                Icons.Rounded.Delete,
+                                contentDescription = "Remove permission",
+                                tint = p.error,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }

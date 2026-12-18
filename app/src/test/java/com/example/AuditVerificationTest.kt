@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.ApkToolRepository
 import com.example.data.BackupRestoreCore
+import com.example.data.GitHubRepository
 import com.example.data.NativeCompatibilityAnalyzer
 import com.example.data.SecretScannerCore
 import com.example.data.WebToApkWrapperEngine
@@ -364,5 +365,33 @@ class AuditVerificationTest {
             lines = yaml.lines()
         )
         assertTrue("Expected zero secret/CI issues in android-ci.yml", secretFindings.isEmpty())
+    }
+
+    @Test
+    fun githubResolvePushRootPreservesCiWorkflowAndGradleRoot() {
+        val tempDir = createTempDirectory("tk_pushroot").toFile()
+        try {
+            // Archive/Wrapper-main containing BOTH .github/workflows/android-ci.yml AND app/build.gradle.kts
+            val extractRoot = File(tempDir, "unzipped").apply { mkdirs() }
+            val repoRoot = File(extractRoot, "Archive/Wrapper-main").apply { mkdirs() }
+            File(repoRoot, ".github/workflows").mkdirs()
+            File(repoRoot, ".github/workflows/android-ci.yml").writeText(
+                "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"
+            )
+            File(repoRoot, "settings.gradle.kts").writeText("rootProject.name = \"Demo\"\ninclude(\":app\")\n")
+            File(repoRoot, "app").mkdirs()
+            File(repoRoot, "app/build.gradle.kts").writeText("plugins { id(\"com.android.application\") }\n")
+
+            val resolved = GitHubRepository().resolveProjectPushRoot(extractRoot)
+            assertEquals(
+                "resolveProjectPushRoot must return Wrapper-main preserving .github/ instead of descending into app/",
+                repoRoot.canonicalPath,
+                resolved.canonicalPath
+            )
+            assertTrue(File(resolved, ".github/workflows/android-ci.yml").exists())
+            assertTrue(File(resolved, "app/build.gradle.kts").exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

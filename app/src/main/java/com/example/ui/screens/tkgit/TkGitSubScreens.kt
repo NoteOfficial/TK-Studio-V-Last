@@ -576,22 +576,18 @@ fun TkGitReportsHistoryAndQaSection(
                 Text(tr("Untrusted Gradle Script Prompt"), style = MaterialTheme.typography.bodyMedium, color = p.text)
                 SoftSwitch(checked = s.warnUntrustedGradleScripts, onCheckedChange = { c -> controller.updateSettings { it.copy(warnUntrustedGradleScripts = c) } })
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("Allow On-Device UI-AST Fallback Packaging"), style = MaterialTheme.typography.bodyMedium, color = p.text)
-                SoftSwitch(checked = s.preferUiAstPackagingWhenCompatible, onCheckedChange = { c -> controller.updateSettings { it.copy(preferUiAstPackagingWhenCompatible = c) } })
-            }
             Text("${tr("Storage Workspace:")} ${tkGitState.storageRootPath}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
         }
 
-        // 20-Item Functional Test Matrix
+        // Live Diagnostics & Readiness Matrix
         if (tkGitState.testMatrixResults.isNotEmpty()) {
             GlassCard(contentPadding = PaddingValues(14.dp)) {
-                Text(tr("20-Item Functional Test Matrix"), style = MaterialTheme.typography.titleMedium, color = p.text)
+                Text(tr("Live Environment & Policy Matrix"), style = MaterialTheme.typography.titleMedium, color = p.text)
                 Spacer(Modifier.height(6.dp))
                 tkGitState.testMatrixResults.forEach { row ->
                     val col = when (row.status) {
-                        "PASSED", "VERIFIED_IN_TEST_SUITE" -> p.success
-                        "BLOCKED_PLATFORM" -> p.warning
+                        "PASSED", "READY" -> p.success
+                        "BLOCKED_PLATFORM", "BLOCKED_ON_DEVICE", "PENDING", "NOT_RUN" -> p.warning
                         else -> p.error
                     }
                     Row(

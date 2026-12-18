@@ -68,6 +68,9 @@ fun BackupRevisionScreen(
     onRestoreSnapshot: (BackupSnapshot, ProjectMetadata, String?) -> Unit,
     onDeleteSnapshot: (BackupSnapshot) -> Unit,
     onCreateFullBundle: (String, String?) -> Unit = { _, _ -> },
+    onInspectBundle: (BackupSnapshot, String?) -> Unit = { _, _ -> },
+    onRestoreBundle: (BackupSnapshot, String?) -> Unit = { _, _ -> },
+    onRestoreAsNewProject: (BackupSnapshot, String?) -> Unit = { _, _ -> },
     onRestoreDraft: (CrashRecoveryEntity) -> Unit = {},
     onDismissDraft: (String) -> Unit = {},
     onBack: () -> Unit,
@@ -252,7 +255,8 @@ fun BackupRevisionScreen(
             }
         } else {
             items(state.backups, key = { it.id }) { snap ->
-                val projForSnap = state.projects.firstOrNull { it.id == snap.projectId } ?: selectedProj
+                val projForSnap = snap.projectId?.let { pid -> state.projects.firstOrNull { it.id == pid } }
+                val isFullBundle = snap.projectId == null
                 GlassCard(contentPadding = PaddingValues(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -273,30 +277,49 @@ fun BackupRevisionScreen(
                             )
                         }
                         StatusPill(
-                            text = if (snap.encrypted) "AES-256" else "SHA-256",
+                            text = if (snap.encrypted) "AES-256" else if (isFullBundle) "BUNDLE" else "SHA-256",
                             color = if (snap.encrypted) p.violet else p.cyan
                         )
                     }
                     Spacer(Modifier.height(8.dp))
                     Text("SHA-256: ${snap.sha256.take(28)}...", style = MaterialTheme.typography.labelSmall, color = p.cyan)
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         StudioSecondaryButton(
                             text = "Verify",
                             icon = Icons.Rounded.VerifiedUser,
                             onClick = { onVerifyIntegrity(snap) }
                         )
-                        if (projForSnap != null) {
-                            StudioPrimaryButton(
-                                text = "Restore",
-                                icon = Icons.Rounded.Restore,
-                                onClick = {
-                                    restorePassword = ""
-                                    restoreTarget = snap
-                                    if (!snap.encrypted) onPreviewDiff(snap, projForSnap, null)
-                                }
+                        if (isFullBundle && !snap.encrypted) {
+                            StudioSecondaryButton(
+                                text = "Inspect",
+                                onClick = { onInspectBundle(snap, null) }
                             )
                         }
+                        StudioPrimaryButton(
+                            text = when {
+                                isFullBundle -> "Restore Bundle"
+                                projForSnap != null -> "Restore"
+                                else -> "Restore Copy"
+                            },
+                            icon = Icons.Rounded.Restore,
+                            enabled = !state.isBackupBusy,
+                            onClick = {
+                                restorePassword = ""
+                                restoreTarget = snap
+                                if (!snap.encrypted) {
+                                    if (isFullBundle) {
+                                        onInspectBundle(snap, null)
+                                    } else if (projForSnap != null) {
+                                        onPreviewDiff(snap, projForSnap, null)
+                                    }
+                                }
+                            }
+                        )
                         IconButton(onClick = { onDeleteSnapshot(snap) }) {
                             Icon(Icons.Rounded.Delete, contentDescription = tr("Delete snapshot"), tint = p.error)
                         }
@@ -307,34 +330,50 @@ fun BackupRevisionScreen(
     }
 
     restoreTarget?.let { snap ->
-        val projForSnap = state.projects.firstOrNull { it.id == snap.projectId } ?: selectedProj
-        if (projForSnap != null) {
-            StudioDialog(
-                title = "Restore '${snap.name}'?",
-                onDismiss = { restoreTarget = null },
-                confirmText = "Rollback Now",
-                isDestructive = true,
-                onConfirm = {
-                    onRestoreSnapshot(snap, projForSnap, if (snap.encrypted) restorePassword else null)
-                    restoreTarget = null
+        val isFullBundle = snap.projectId == null
+        val projForSnap = snap.projectId?.let { pid -> state.projects.firstOrNull { it.id == pid } }
+        StudioDialog(
+            title = when {
+                isFullBundle -> "Restore Studio Bundle '${snap.name}'?"
+                projForSnap != null -> "Restore '${snap.name}'?"
+                else -> "Restore '${snap.projectName}' as New Workspace?"
+            },
+            onDismiss = { restoreTarget = null },
+            confirmText = when {
+                isFullBundle -> "Restore Projects"
+                projForSnap != null -> "Rollback Now"
+                else -> "Restore Copy"
+            },
+            isDestructive = projForSnap != null,
+            onConfirm = {
+                val pwd = if (snap.encrypted) restorePassword else null
+                when {
+                    isFullBundle -> onRestoreBundle(snap, pwd)
+                    projForSnap != null -> onRestoreSnapshot(snap, projForSnap, pwd)
+                    else -> onRestoreAsNewProject(snap, pwd)
                 }
-            ) {
-                Text(
-                    tr("TK Studio will automatically save a pre-rollback snapshot of '${projForSnap.name}' before restoring ${snap.fileCount} files."),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = p.textSecondary
+                restoreTarget = null
+            }
+        ) {
+            Text(
+                when {
+                    isFullBundle -> tr("Archived workspaces in this bundle will be restored as new projects in TK Studio without overwriting current workspaces.")
+                    projForSnap != null -> tr("TK Studio will automatically save a pre-rollback snapshot of '${projForSnap.name}' before restoring ${snap.fileCount} files.")
+                    else -> tr("Original project '${snap.projectName}' is no longer in the workspace list. Restoring creates a new workspace copy.")
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = p.textSecondary
+            )
+            if (snap.encrypted) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = restorePassword,
+                    onValueChange = { restorePassword = it },
+                    label = { Text(tr("Decryption Password")) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                if (snap.encrypted) {
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = restorePassword,
-                        onValueChange = { restorePassword = it },
-                        label = { Text(tr("Decryption Password")) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
             }
         }
     }
