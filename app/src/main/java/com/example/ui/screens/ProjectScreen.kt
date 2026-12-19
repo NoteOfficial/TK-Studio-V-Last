@@ -35,13 +35,22 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import com.example.ui.components.StudioDropdownMenu
+import com.example.ui.components.StudioMenuDivider
+import com.example.ui.components.StudioMenuOptionRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -446,19 +455,83 @@ private fun ProjectTileCard(
                     IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = tr("Project menu"), tint = p.textSecondary)
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text(tr("Build APK")) }, onClick = { menuOpen = false; onBuild() })
-                        DropdownMenuItem(text = { Text(tr("GitHub CI Build")) }, onClick = { menuOpen = false; onGitHubBuild() })
-                        DropdownMenuItem(text = { Text(tr("Open Explorer")) }, onClick = { menuOpen = false; onOpen() })
-                        DropdownMenuItem(text = { Text(tr("Rename")) }, onClick = { menuOpen = false; onRename() })
-                        DropdownMenuItem(text = { Text(tr("Duplicate")) }, onClick = { menuOpen = false; onDuplicate() })
-                        DropdownMenuItem(text = { Text(tr("Export ZIP")) }, onClick = { menuOpen = false; onExport() })
-                        DropdownMenuItem(text = { Text(tr("Create Backup")) }, onClick = { menuOpen = false; onBackup() })
-                        DropdownMenuItem(
-                            text = { Text(tr(if (project.isArchived) "Unarchive" else "Archive")) },
+                    StudioDropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        headerTitle = project.name,
+                        headerIcon = Icons.Rounded.FolderOpen,
+                        headerBadge = tr(project.type.badge),
+                        headerAccent = p.cyan
+                    ) {
+                        StudioMenuOptionRow(
+                            title = tr("Build APK"),
+                            subtitle = tr("Run studio build pipeline"),
+                            leadingIcon = Icons.Rounded.Build,
+                            accent = p.cyan,
+                            index = 0,
+                            onClick = { menuOpen = false; onBuild() }
+                        )
+                        StudioMenuOptionRow(
+                            title = tr("GitHub CI Build"),
+                            subtitle = tr("Push & compile APK + AAB"),
+                            leadingIcon = Icons.Rounded.CloudUpload,
+                            accent = p.success,
+                            badge = "CI",
+                            index = 1,
+                            onClick = { menuOpen = false; onGitHubBuild() }
+                        )
+                        StudioMenuOptionRow(
+                            title = tr("Open Explorer"),
+                            subtitle = tr("Browse project tree & files"),
+                            leadingIcon = Icons.Rounded.FolderOpen,
+                            accent = p.primary,
+                            index = 2,
+                            onClick = { menuOpen = false; onOpen() }
+                        )
+                        StudioMenuDivider(accent = p.cyan)
+                        StudioMenuOptionRow(
+                            title = tr("Rename"),
+                            leadingIcon = Icons.Rounded.Edit,
+                            accent = p.primary,
+                            index = 3,
+                            onClick = { menuOpen = false; onRename() }
+                        )
+                        StudioMenuOptionRow(
+                            title = tr("Duplicate"),
+                            leadingIcon = Icons.Rounded.ContentCopy,
+                            accent = p.violet,
+                            index = 4,
+                            onClick = { menuOpen = false; onDuplicate() }
+                        )
+                        StudioMenuOptionRow(
+                            title = tr("Export ZIP"),
+                            leadingIcon = Icons.Rounded.FolderZip,
+                            accent = p.warning,
+                            index = 5,
+                            onClick = { menuOpen = false; onExport() }
+                        )
+                        StudioMenuOptionRow(
+                            title = tr("Create Backup"),
+                            leadingIcon = Icons.Rounded.Backup,
+                            accent = p.success,
+                            index = 6,
+                            onClick = { menuOpen = false; onBackup() }
+                        )
+                        StudioMenuOptionRow(
+                            title = tr(if (project.isArchived) "Unarchive" else "Archive"),
+                            leadingIcon = if (project.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                            accent = p.textSecondary,
+                            index = 7,
                             onClick = { menuOpen = false; onArchive() }
                         )
-                        DropdownMenuItem(text = { Text(tr("Delete"), color = p.error) }, onClick = { menuOpen = false; onDelete() })
+                        StudioMenuDivider(accent = p.error)
+                        StudioMenuOptionRow(
+                            title = tr("Delete"),
+                            leadingIcon = Icons.Rounded.Delete,
+                            destructive = true,
+                            index = 8,
+                            onClick = { menuOpen = false; onDelete() }
+                        )
                     }
                 }
             }

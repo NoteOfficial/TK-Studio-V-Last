@@ -212,7 +212,7 @@ object TkGitBuildScaffolderEngine {
             content = buildGitHubActionsCiYaml(
                 projectName = safeRootName,
                 isWebProject = isWebOrScript,
-                includeDualApkAndAab = isTkStudioSelf
+                includeDualApkAndAab = isTkStudioSelf && !isWebOrScript
             )
         )
 
@@ -347,12 +347,12 @@ object TkGitBuildScaffolderEngine {
         appendLine()
         appendLine("android {")
         appendLine("""    namespace = "$packageId"""")
-        appendLine("    compileSdk = 36")
+        appendLine("    compileSdk = 35")
         appendLine()
         appendLine("    defaultConfig {")
         appendLine("""        applicationId = "$packageId"""")
         appendLine("        minSdk = 24")
-        appendLine("        targetSdk = 36")
+        appendLine("        targetSdk = 35")
         appendLine("        versionCode = 1")
         appendLine("""        versionName = "1.0.0"""")
         appendLine("    }")
@@ -401,8 +401,7 @@ object TkGitBuildScaffolderEngine {
     """.trimIndent() + "\n"
 
     private fun buildAndroidManifestXml(packageId: String): String = """
-        <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-            package="$packageId">
+        <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <application
                 android:allowBackup="false"
                 android:label="@string/app_name">
@@ -422,126 +421,160 @@ object TkGitBuildScaffolderEngine {
         projectName: String,
         isWebProject: Boolean,
         includeDualApkAndAab: Boolean = false
-    ): String = if (includeDualApkAndAab) {
-        """
-        name: TK Studio Android CI
+    ): String {
+        val safeArtifactName = projectName.lowercase()
+            .replace(Regex("[^a-z0-9._-]+"), "-")
+            .trim('-')
+            .ifBlank { "app" }
+        return if (isWebProject && !includeDualApkAndAab) {
+            """
+            name: TK Studio Web Validation CI
 
-        on:
-          workflow_dispatch:
-          push:
-            branches: [ main, master ]
+            on:
+              workflow_dispatch:
+              push:
+                branches: [ main, master ]
 
-        permissions:
-          contents: read
+            permissions:
+              contents: read
 
-        jobs:
-          build-aab-and-apk:
-            runs-on: ubuntu-latest
-            steps:
-              - name: Checkout repository
-                uses: actions/checkout@v4
+            jobs:
+              validate:
+                runs-on: ubuntu-latest
+                steps:
+                  - name: Checkout repository
+                    uses: actions/checkout@v4
 
-              - name: Set up JDK 21
-                uses: actions/setup-java@v4
-                with:
-                  distribution: 'temurin'
-                  java-version: '21'
-                  cache: 'gradle'
+                  - name: Validate JSON and Static Web Files
+                    run: |
+                      find . -name "*.json" -not -path "./.git/*" -not -path "./node_modules/*" -exec python3 -m json.tool {} > /dev/null \;
+                      echo "Web/Script workspace validated cleanly."
+            """.trimIndent() + "\n"
+        } else if (includeDualApkAndAab) {
+            """
+            name: TK Studio Android CI
 
-              - name: Ensure Gradle Wrapper Executable
-                if: hashFiles('gradlew') != ''
-                run: chmod +x gradlew
+            on:
+              workflow_dispatch:
+              push:
+                branches: [ main, master ]
 
-              - name: Build Android App Bundle (AAB) & Debug APK
-                run: |
-                  if [ -f "./gradlew" ]; then
-                    ./gradlew :app:bundleDebug :app:assembleDebug --stacktrace
-                  else
-                    gradle :app:bundleDebug :app:assembleDebug --stacktrace
-                  fi
+            permissions:
+              contents: read
 
-              - name: Verify Signed App Bundle (AAB) & APK
-                run: |
-                  AAB_PATH=${'$'}(find app/build/outputs/bundle -name "*.aab" | head -n 1)
-                  test -f "${'$'}AAB_PATH"
-                  unzip -tq "${'$'}AAB_PATH"
-                  jarsigner -verify "${'$'}AAB_PATH"
-                  APK_PATH=${'$'}(find app/build/outputs/apk -name "*.apk" | head -n 1)
-                  test -f "${'$'}APK_PATH"
-                  unzip -tq "${'$'}APK_PATH"
+            jobs:
+              build-aab-and-apk:
+                runs-on: ubuntu-latest
+                steps:
+                  - name: Checkout repository
+                    uses: actions/checkout@v4
 
-              - name: Upload TK Studio App Bundle (AAB)
-                uses: actions/upload-artifact@v4
-                with:
-                  name: ${projectName}-debug-aab
-                  path: app/build/outputs/bundle/**/*.aab
-                  if-no-files-found: error
+                  - name: Set up JDK 21
+                    uses: actions/setup-java@v4
+                    with:
+                      distribution: 'temurin'
+                      java-version: '21'
+                      cache: 'gradle'
 
-              - name: Upload TK Studio Debug APK
-                uses: actions/upload-artifact@v4
-                with:
-                  name: ${projectName}-debug-apk
-                  path: app/build/outputs/apk/**/*.apk
-                  if-no-files-found: error
-        """.trimIndent() + "\n"
-    } else {
-        """
-        name: TK Studio Android CI
+                  - name: Set up Gradle 8.9
+                    uses: gradle/actions/setup-gradle@v4
+                    with:
+                      gradle-version: '8.9'
 
-        on:
-          workflow_dispatch:
-          push:
-            branches: [ main, master ]
+                  - name: Ensure Gradle Wrapper Executable
+                    if: hashFiles('gradlew') != ''
+                    run: chmod +x gradlew
 
-        permissions:
-          contents: read
+                  - name: Build Android App Bundle (AAB) & Debug APK
+                    run: |
+                      if [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+                        ./gradlew :app:bundleDebug :app:assembleDebug --stacktrace
+                      else
+                        gradle :app:bundleDebug :app:assembleDebug --stacktrace
+                      fi
 
-        jobs:
-          build:
-            runs-on: ubuntu-latest
-            steps:
-              - name: Checkout repository
-                uses: actions/checkout@v4
+                  - name: Verify Signed App Bundle (AAB) & APK
+                    run: |
+                      AAB_PATH=${'$'}(find app/build/outputs/bundle -name "*.aab" | head -n 1)
+                      test -f "${'$'}AAB_PATH"
+                      unzip -tq "${'$'}AAB_PATH"
+                      jarsigner -verify "${'$'}AAB_PATH"
+                      APK_PATH=${'$'}(find app/build/outputs/apk -name "*.apk" | head -n 1)
+                      test -f "${'$'}APK_PATH"
+                      unzip -tq "${'$'}APK_PATH"
 
-              - name: Set up JDK 17
-                uses: actions/setup-java@v4
-                with:
-                  distribution: 'temurin'
-                  java-version: '17'
+                  - name: Upload TK Studio App Bundle (AAB)
+                    uses: actions/upload-artifact@v4
+                    with:
+                      name: ${safeArtifactName}-debug-aab
+                      path: app/build/outputs/bundle/**/*.aab
+                      if-no-files-found: error
 
-              - name: Set up Gradle 8.9
-                uses: gradle/actions/setup-gradle@v4
-                with:
-                  gradle-version: '8.9'
+                  - name: Upload TK Studio Debug APK
+                    uses: actions/upload-artifact@v4
+                    with:
+                      name: ${safeArtifactName}-debug-apk
+                      path: app/build/outputs/apk/**/*.apk
+                      if-no-files-found: error
+            """.trimIndent() + "\n"
+        } else {
+            """
+            name: TK Studio Android CI
 
-              - name: Build Debug & Release APK + AAB
-                run: |
-                  ${if (isWebProject) "echo \"Web/Script workspace ready for wrapper build\"" else ""}
-                  if [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
-                    chmod +x gradlew
-                    ./gradlew :app:assembleDebug :app:bundleDebug --stacktrace
-                  else
-                    gradle :app:assembleDebug :app:bundleDebug --stacktrace
-                  fi
+            on:
+              workflow_dispatch:
+              push:
+                branches: [ main, master ]
 
-              - name: Package DEX Inspection Bundle (.dex.zip)
-                run: |
-                  mkdir -p dist_dex
-                  APK_PATH=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
-                  if [ -n "${'$'}APK_PATH" ]; then
-                    unzip -j "${'$'}APK_PATH" "classes*.dex" -d dist_dex || true
-                    (cd dist_dex && zip -r "../${projectName}_dex_bundle.zip" .)
-                  fi
+            permissions:
+              contents: read
 
-              - name: Upload APK, AAB & DEX Bundle Artifacts
-                uses: actions/upload-artifact@v4
-                with:
-                  name: ${projectName}-android-artifacts
-                  path: |
-                    app/build/outputs/apk/**/*.apk
-                    app/build/outputs/bundle/**/*.aab
-                    *dex_bundle.zip
-        """.trimIndent() + "\n"
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - name: Checkout repository
+                    uses: actions/checkout@v4
+
+                  - name: Set up JDK 17
+                    uses: actions/setup-java@v4
+                    with:
+                      distribution: 'temurin'
+                      java-version: '17'
+
+                  - name: Set up Gradle 8.9
+                    uses: gradle/actions/setup-gradle@v4
+                    with:
+                      gradle-version: '8.9'
+
+                  - name: Build Debug & Release APK + AAB
+                    run: |
+                      if [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+                        chmod +x gradlew
+                        ./gradlew :app:assembleDebug :app:bundleDebug --stacktrace
+                      else
+                        gradle :app:assembleDebug :app:bundleDebug --stacktrace
+                      fi
+
+                  - name: Package DEX Inspection Bundle (.dex.zip)
+                    run: |
+                      mkdir -p dist_dex
+                      APK_PATH=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
+                      if [ -n "${'$'}APK_PATH" ]; then
+                        unzip -j "${'$'}APK_PATH" "classes*.dex" -d dist_dex || true
+                        (cd dist_dex && zip -r "../${safeArtifactName}_dex_bundle.zip" .)
+                      fi
+
+                  - name: Upload APK, AAB & DEX Bundle Artifacts
+                    uses: actions/upload-artifact@v4
+                    with:
+                      name: ${safeArtifactName}-android-artifacts
+                      path: |
+                        app/build/outputs/apk/**/*.apk
+                        app/build/outputs/bundle/**/*.aab
+                        *dex_bundle.zip
+            """.trimIndent() + "\n"
+        }
     }
 
     private fun sanitizePackageId(raw: String, fallbackProjectName: String): String {

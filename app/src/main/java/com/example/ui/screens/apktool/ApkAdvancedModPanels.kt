@@ -31,12 +31,12 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import com.example.ui.components.StudioSearchablePickerSheet
+import com.example.ui.components.resolveStudioFileVisual
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -523,17 +523,27 @@ fun ApkXmlBatchEditPanel(
                 )
                 Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = p.cyan)
             }
-            DropdownMenu(expanded = showEntryMenu, onDismissRequest = { showEntryMenu = false }) {
-                xmlEntries.take(40).forEach { entry ->
-                    DropdownMenuItem(
-                        text = { Text(entry, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        onClick = {
-                            activeEntry = entry
-                            showEntryMenu = false
-                            onLoadXmlEntry(entry)
-                        }
-                    )
-                }
+            if (showEntryMenu) {
+                StudioSearchablePickerSheet(
+                    title = tr("Binary XML Entries"),
+                    subtitle = tr("Select a compiled XML file to inspect & batch edit"),
+                    items = xmlEntries,
+                    onDismiss = { showEntryMenu = false },
+                    itemKey = { it },
+                    itemTitle = { it.substringAfterLast('/') },
+                    itemSubtitle = { it.substringBeforeLast('/', "root") },
+                    itemBadge = { resolveStudioFileVisual(it, p).badge },
+                    itemIcon = { resolveStudioFileVisual(it, p).icon },
+                    itemAccent = { resolveStudioFileVisual(it, p).color },
+                    isSelected = { it == activeEntry },
+                    onSelect = { entry ->
+                        activeEntry = entry
+                        onLoadXmlEntry(entry)
+                    },
+                    searchPlaceholder = tr("Filter XML entries..."),
+                    headerIcon = Icons.Rounded.Code,
+                    sheetTestTag = "xml_entry_picker_sheet"
+                )
             }
         }
 

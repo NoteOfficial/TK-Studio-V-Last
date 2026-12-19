@@ -438,12 +438,22 @@ class ApkToolRepository(private val context: Context) {
     suspend fun extractApkToFolder(apkFile: File, onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val maxEntries = 10_000
+                val maxExtractedBytes = 512L * 1024L * 1024L
                 val outDir = File(extractedDir, apkFile.nameWithoutExtension + "_" + System.currentTimeMillis()).apply { mkdirs() }
                 val canonicalRoot = outDir.canonicalPath
+                var totalBytes = 0L
+                val buffer = ByteArray(8192)
                 ZipFile(apkFile).use { zip ->
                     val list = zip.entries().toList()
+                    if (list.size > maxEntries) {
+                        throw SecurityException("APK archive exceeds max entry limit ($maxEntries).")
+                    }
                     val total = list.size.coerceAtLeast(1)
                     list.forEachIndexed { idx, entry ->
+                        if (entry.name.contains('\\') || !WorkspaceSecurityCore.isSafeZipPath(entry.name)) {
+                            throw SecurityException("Blocked unsafe path in APK: ${entry.name}")
+                        }
                         val outFile = File(outDir, entry.name)
                         if (!outFile.canonicalPath.startsWith(canonicalRoot + File.separator)) {
                             throw SecurityException("Blocked unsafe path traversal in APK: ${entry.name}")
@@ -453,7 +463,17 @@ class ApkToolRepository(private val context: Context) {
                         } else {
                             outFile.parentFile?.mkdirs()
                             zip.getInputStream(entry).use { input ->
-                                FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                                FileOutputStream(outFile).use { output ->
+                                    var read = input.read(buffer)
+                                    while (read != -1) {
+                                        totalBytes += read
+                                        if (totalBytes > maxExtractedBytes) {
+                                            throw SecurityException("APK extraction exceeded 512 MB safety ceiling.")
+                                        }
+                                        output.write(buffer, 0, read)
+                                        read = input.read(buffer)
+                                    }
+                                }
                             }
                         }
                         onProgress(idx + 1, total, entry.name)

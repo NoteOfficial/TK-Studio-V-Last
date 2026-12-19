@@ -47,19 +47,20 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FindReplace
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import com.example.ui.components.StudioSearchablePickerSheet
+import com.example.ui.components.resolveStudioFileVisual
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -339,18 +340,34 @@ fun LiveCodingScreen(
                         label = activeProject.name,
                         selected = true,
                         onClick = { showProjectDropdown = true },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("live_project_picker_chip")
                     )
-                    DropdownMenu(expanded = showProjectDropdown, onDismissRequest = { showProjectDropdown = false }) {
-                        state.projects.filterNot { it.isArchived }.forEach { proj ->
-                            DropdownMenuItem(
-                                text = { Text("${proj.name} (${tr(proj.type.badge)})") },
-                                onClick = {
-                                    showProjectDropdown = false
-                                    onSelectProject(proj.id)
+                    if (showProjectDropdown) {
+                        StudioSearchablePickerSheet(
+                            title = tr("Switch Project"),
+                            subtitle = tr("Select any active workspace to live code"),
+                            items = state.projects.filterNot { it.isArchived },
+                            onDismiss = { showProjectDropdown = false },
+                            itemKey = { it.id },
+                            itemTitle = { it.name },
+                            itemSubtitle = { "${it.fileCount} files • ${it.packageId.ifBlank { it.entryFile }}" },
+                            itemBadge = { it.type.badge },
+                            itemIcon = { Icons.Rounded.Code },
+                            itemAccent = { proj ->
+                                when (proj.type) {
+                                    com.example.model.ProjectType.ANDROID_KOTLIN -> p.violet
+                                    com.example.model.ProjectType.JAVA_ANDROID -> Color(0xFFFB923C)
+                                    com.example.model.ProjectType.NEXT_JS -> p.cyan
+                                    com.example.model.ProjectType.PYTHON -> p.success
+                                    else -> p.primary
                                 }
-                            )
-                        }
+                            },
+                            isSelected = { it.id == activeProject.id },
+                            onSelect = { proj -> onSelectProject(proj.id) },
+                            searchPlaceholder = tr("Filter projects..."),
+                            headerIcon = Icons.Rounded.FolderOpen,
+                            sheetTestTag = "live_project_picker_sheet"
+                        )
                     }
                 }
                 Box(modifier = Modifier.weight(1f)) {
@@ -358,45 +375,30 @@ fun LiveCodingScreen(
                         label = activeTab?.fileName ?: "Open File",
                         selected = false,
                         onClick = { showFileDropdown = true },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("live_file_picker_chip")
                     )
-                    DropdownMenu(expanded = showFileDropdown, onDismissRequest = { showFileDropdown = false }) {
-                        DropdownMenuItem(
-                            text = { Text(tr("New Project File...")) },
-                            onClick = {
-                                showFileDropdown = false
-                                showNewFileDialog = true
-                            }
+                    if (showFileDropdown) {
+                        StudioSearchablePickerSheet(
+                            title = activeProject.name,
+                            subtitle = tr("Tap any file to open in editor • color-coded by type"),
+                            items = state.liveProjectFiles,
+                            onDismiss = { showFileDropdown = false },
+                            itemKey = { it.relativePath },
+                            itemTitle = { it.name },
+                            itemSubtitle = { it.relativePath.substringBeforeLast('/', "root") },
+                            itemBadge = { resolveStudioFileVisual(it.name, p).badge },
+                            itemIcon = { resolveStudioFileVisual(it.name, p).icon },
+                            itemAccent = { resolveStudioFileVisual(it.name, p).color },
+                            isSelected = { it.relativePath == activeTab?.relativePath },
+                            onSelect = { file -> onOpenFile(activeProject.id, file) },
+                            searchPlaceholder = tr("Search files (e.g. Main, xml, gradle)..."),
+                            headerIcon = Icons.Rounded.FolderOpen,
+                            headerActionLabel = tr("New Project File..."),
+                            headerActionIcon = Icons.Rounded.Add,
+                            onHeaderAction = { showNewFileDialog = true },
+                            emptyMessage = tr("No matching files in project"),
+                            sheetTestTag = "live_file_picker_sheet"
                         )
-                        state.liveProjectFiles.forEach { file ->
-                            val parentDir = file.relativePath.substringBeforeLast('/', "")
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(
-                                            text = file.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = p.text,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (parentDir.isNotEmpty()) {
-                                            Text(
-                                                text = parentDir,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = p.textSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    showFileDropdown = false
-                                    onOpenFile(activeProject.id, file)
-                                }
-                            )
-                        }
                     }
                 }
                 SoftChip(

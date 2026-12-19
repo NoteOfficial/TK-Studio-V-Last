@@ -260,10 +260,10 @@ object ProjectTemplateScaffolder {
 
     private fun buildRootGradleGroovy(isKotlin: Boolean): String = buildString {
         appendLine("plugins {")
-        appendLine("    alias libs.plugins.android.application apply false")
+        appendLine("    alias(libs.plugins.android.application) apply false")
         if (isKotlin) {
-            appendLine("    alias libs.plugins.kotlin.android apply false")
-            appendLine("    alias libs.plugins.kotlin.compose apply false")
+            appendLine("    alias(libs.plugins.kotlin.android) apply false")
+            appendLine("    alias(libs.plugins.kotlin.compose) apply false")
         }
         appendLine("}")
     }
@@ -344,10 +344,10 @@ object ProjectTemplateScaffolder {
         options: ProjectCreationOptions
     ): String = buildString {
         appendLine("plugins {")
-        appendLine("    alias libs.plugins.android.application")
+        appendLine("    alias(libs.plugins.android.application)")
         if (isKotlin) {
-            appendLine("    alias libs.plugins.kotlin.android")
-            appendLine("    alias libs.plugins.kotlin.compose")
+            appendLine("    alias(libs.plugins.kotlin.android)")
+            appendLine("    alias(libs.plugins.kotlin.compose)")
         }
         appendLine("}")
         appendLine()
@@ -1041,7 +1041,7 @@ object ProjectTemplateScaffolder {
         value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
     internal fun escapeKotlinOrJavaString(value: String): String =
-        value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+        value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", " ").replace("\n", " ")
 
     internal fun escapeHtml(value: String): String =
         value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

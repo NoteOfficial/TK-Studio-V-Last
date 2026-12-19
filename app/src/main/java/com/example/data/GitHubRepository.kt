@@ -437,6 +437,12 @@ class GitHubRepository {
             if (cleanOwner.isEmpty() || cleanRepo.isEmpty() || token.isBlank()) {
                 throw IllegalStateException("GitHub owner, repository, and access token are required.")
             }
+            val safeSlug = Regex("^[A-Za-z0-9._-]+$")
+            if (!safeSlug.matches(cleanOwner) || cleanOwner == "." || cleanOwner == ".." ||
+                !safeSlug.matches(cleanRepo) || cleanRepo == "." || cleanRepo == ".."
+            ) {
+                throw IllegalArgumentException("Invalid GitHub owner or repository name.")
+            }
 
             val effectiveRoot = resolveProjectPushRoot(rootDir)
             val files = collectPushableFiles(effectiveRoot)
@@ -668,10 +674,22 @@ class GitHubRepository {
             ".git", ".tkstudio_git", ".tkstudio_repair_backups",
             ".gradle", "build", "builds", ".idea", "node_modules", ".next", "__MACOSX"
         )
-        val ignoredFiles = setOf("local.properties", ".DS_Store", "Thumbs.db", "desktop.ini")
+        val ignoredFiles = setOf(
+            "local.properties", ".DS_Store", "Thumbs.db", "desktop.ini",
+            "debug.keystore.base64"
+        )
+        val ignoredExtensions = setOf("keystore", "jks", "p12", "pfx", "pem", "key")
         return effectiveRoot.walkTopDown()
             .onEnter { dir -> dir.name !in ignoredDirs }
-            .filter { it.isFile && it.name !in ignoredFiles }
+            .filter { file ->
+                if (!file.isFile) return@filter false
+                val name = file.name
+                val nameLower = name.lowercase()
+                if (name in ignoredFiles) return@filter false
+                if (nameLower == ".env" || (nameLower.startsWith(".env.") && nameLower != ".env.example")) return@filter false
+                if (file.extension.lowercase() in ignoredExtensions) return@filter false
+                true
+            }
             .sortedBy { it.relativeTo(effectiveRoot).path.replace('\\', '/') }
             .take(maxFiles)
             .toList()
@@ -983,6 +1001,9 @@ class GitHubRepository {
     }
 
     private fun downloadToFile(url: String, token: String, destFile: File, maxBytes: Long) {
+        require(url.startsWith("https://", ignoreCase = true)) {
+            "Refusing non-HTTPS download URL."
+        }
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $token")
@@ -1018,12 +1039,17 @@ class GitHubRepository {
     private fun extractZipSafely(zipFile: File, targetDir: File): Int {
         val canonicalRoot = targetDir.canonicalPath
         var count = 0
+        var entryCount = 0
         var bytes = 0L
         val buf = ByteArray(8192)
         ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
             var entry: ZipEntry? = zis.nextEntry
             while (entry != null) {
-                if (entry.name.contains("..") || entry.name.startsWith("/")) {
+                entryCount++
+                if (entryCount > WorkspaceSecurityCore.MAX_ZIP_ENTRIES) {
+                    throw SecurityException("ZIP bomb guard: exceeded ${WorkspaceSecurityCore.MAX_ZIP_ENTRIES} entries.")
+                }
+                if (entry.name.contains('\\') || !WorkspaceSecurityCore.isSafeZipPath(entry.name)) {
                     throw SecurityException("Blocked unsafe ZIP path: ${entry.name}")
                 }
                 val outFile = File(targetDir, entry.name)
@@ -1056,14 +1082,19 @@ class GitHubRepository {
         targetDir.mkdirs()
         val canonicalRoot = targetDir.canonicalPath
         var count = 0
+        var entryCount = 0
         var bytes = 0L
         val buf = ByteArray(8192)
         ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
             var entry: ZipEntry? = zis.nextEntry
             while (entry != null) {
+                entryCount++
+                if (entryCount > WorkspaceSecurityCore.MAX_ZIP_ENTRIES) {
+                    throw SecurityException("Archive bomb guard: exceeded ${WorkspaceSecurityCore.MAX_ZIP_ENTRIES} entries.")
+                }
                 val stripped = entry.name.substringAfter('/', "")
                 if (stripped.isNotBlank()) {
-                    if (stripped.contains("..") || stripped.startsWith("/")) {
+                    if (stripped.contains('\\') || !WorkspaceSecurityCore.isSafeZipPath(stripped)) {
                         throw SecurityException("Blocked unsafe ZIP path: $stripped")
                     }
                     val outFile = File(targetDir, stripped)

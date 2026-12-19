@@ -24,11 +24,11 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import com.example.ui.components.StudioDropdownMenu
+import com.example.ui.components.StudioMenuOptionRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -172,19 +172,22 @@ fun AntiSplitSettingsDialog(
                     Text(tr("Language"), style = MaterialTheme.typography.bodyMedium, color = p.text)
                     StatusPill(text = activeLang.displayName, color = p.cyan)
                 }
-                DropdownMenu(
+                StudioDropdownMenu(
                     expanded = showLanguageMenu,
-                    onDismissRequest = { showLanguageMenu = false }
+                    onDismissRequest = { showLanguageMenu = false },
+                    headerTitle = tr("Language"),
+                    headerIcon = Icons.Rounded.Language,
+                    headerBadge = "${StudioLanguage.entries.size}",
+                    headerAccent = p.cyan
                 ) {
-                    StudioLanguage.entries.forEach { lang ->
-                        DropdownMenuItem(
-                            text = { Text(lang.displayName) },
-                            leadingIcon = {
-                                androidx.compose.material3.Icon(
-                                    Icons.Rounded.Language,
-                                    contentDescription = null
-                                )
-                            },
+                    StudioLanguage.entries.forEachIndexed { idx, lang ->
+                        StudioMenuOptionRow(
+                            title = lang.displayName,
+                            leadingIcon = Icons.Rounded.Language,
+                            badge = lang.code.uppercase(),
+                            accent = p.cyan,
+                            selected = lang.code == activeLang.code,
+                            index = idx,
                             onClick = {
                                 showLanguageMenu = false
                                 onUpdateSettings { it.copy(languageCode = lang.code) }

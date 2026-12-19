@@ -434,9 +434,15 @@ class BackupRepository(private val context: Context) {
             val zipStreams = linkedMapOf<String, ZipOutputStream>()
             val buffer = ByteArray(8192)
 
+            var entryCount = 0
+            var totalBundleBytes = 0L
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
                 var e = zis.nextEntry
                 while (e != null) {
+                    entryCount++
+                    if (entryCount > BackupRestoreCore.MAX_ARCHIVE_ENTRIES) {
+                        throw SecurityException("Bundle exceeds max entry limit (${BackupRestoreCore.MAX_ARCHIVE_ENTRIES}).")
+                    }
                     val norm = e.name.replace('\\', '/')
                     if (!e.isDirectory && norm.startsWith("projects/")) {
                         val afterProjects = norm.removePrefix("projects/")
@@ -451,6 +457,10 @@ class BackupRepository(private val context: Context) {
                             zos.putNextEntry(ZipEntry(relPath))
                             var read = zis.read(buffer)
                             while (read != -1) {
+                                totalBundleBytes += read
+                                if (totalBundleBytes > BackupRestoreCore.MAX_ARCHIVE_BYTES) {
+                                    throw SecurityException("Bundle exceeded 100 MB extraction ceiling.")
+                                }
                                 zos.write(buffer, 0, read)
                                 read = zis.read(buffer)
                             }

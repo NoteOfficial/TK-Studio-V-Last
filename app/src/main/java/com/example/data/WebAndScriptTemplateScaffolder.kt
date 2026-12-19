@@ -139,7 +139,7 @@ object WebAndScriptTemplateScaffolder {
             import './globals.css';
 
             export const metadata: Metadata = {
-              title: '${title.replace("'", "\\'")}',
+              title: '${escapeSingleQuotedJs(title)}',
               description: 'Created with TK Studio Next.js App Router template',
               manifest: '/manifest.json',
             };
@@ -277,6 +277,9 @@ object WebAndScriptTemplateScaffolder {
                   workflow_dispatch:
                   push:
                     branches: [ main, master ]
+
+                permissions:
+                  contents: read
 
                 jobs:
                   build:
@@ -524,10 +527,10 @@ object WebAndScriptTemplateScaffolder {
 
             def main():
                 items = ["APK", "AAB", "Live Code"]
-                print(greet("$title"))
+                print(greet("${escapeDoubleQuotedPy(title)}"))
                 for idx, item in enumerate(items, start=1):
                     print(f"Module {idx}: {item}")
-                print(render_summary("$title", items))
+                print(render_summary("${escapeDoubleQuotedPy(title)}", items))
 
             if __name__ == "__main__":
                 main()
@@ -570,6 +573,20 @@ object WebAndScriptTemplateScaffolder {
         return "main.py"
     }
 
+    private fun escapeSingleQuotedJs(value: String): String =
+        value
+            .replace("\\", "\\\\")
+            .replace("'", "\\'")
+            .replace("\r", "\\r")
+            .replace("\n", "\\n")
+
+    private fun escapeDoubleQuotedPy(value: String): String =
+        value
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\r", "\\r")
+            .replace("\n", "\\n")
+
     private fun buildWebCheckCiYaml(): String = """
         name: Web Workspace Validation
 
@@ -577,6 +594,9 @@ object WebAndScriptTemplateScaffolder {
           workflow_dispatch:
           push:
             branches: [ main, master ]
+
+        permissions:
+          contents: read
 
         jobs:
           validate:

@@ -37,13 +37,15 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import com.example.ui.components.StudioDropdownMenu
+import com.example.ui.components.StudioMenuDivider
+import com.example.ui.components.StudioMenuOptionRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -361,9 +363,14 @@ fun ApkQuickEditPanel(
             onExpand = { showMinSdkMenu = true },
             onDismiss = { showMinSdkMenu = false }
         ) {
-            (21..36).forEach { sdk ->
-                DropdownMenuItem(
-                    text = { Text(SDK_VERSION_LABELS[sdk] ?: sdk.toString()) },
+            (21..36).forEachIndexed { idx, sdk ->
+                StudioMenuOptionRow(
+                    title = SDK_VERSION_LABELS[sdk] ?: sdk.toString(),
+                    leadingIcon = Icons.Rounded.Android,
+                    badge = "API $sdk",
+                    accent = p.cyan,
+                    selected = minSdk == sdk,
+                    index = idx,
                     onClick = {
                         minSdk = sdk
                         showMinSdkMenu = false
@@ -381,9 +388,14 @@ fun ApkQuickEditPanel(
             onExpand = { showTargetSdkMenu = true },
             onDismiss = { showTargetSdkMenu = false }
         ) {
-            (24..36).forEach { sdk ->
-                DropdownMenuItem(
-                    text = { Text(SDK_VERSION_LABELS[sdk] ?: sdk.toString()) },
+            (24..36).forEachIndexed { idx, sdk ->
+                StudioMenuOptionRow(
+                    title = SDK_VERSION_LABELS[sdk] ?: sdk.toString(),
+                    leadingIcon = Icons.Rounded.Android,
+                    badge = "API $sdk",
+                    accent = p.primary,
+                    selected = targetSdk == sdk,
+                    index = idx,
                     onClick = {
                         targetSdk = sdk
                         showTargetSdkMenu = false
@@ -411,9 +423,14 @@ fun ApkQuickEditPanel(
                 0 to tr("Auto (system decides)"),
                 1 to tr("Internal only"),
                 2 to tr("Prefer external")
-            ).forEach { (value, label) ->
-                DropdownMenuItem(
-                    text = { Text(label) },
+            ).forEachIndexed { idx, (value, label) ->
+                StudioMenuOptionRow(
+                    title = label,
+                    leadingIcon = Icons.Rounded.Settings,
+                    badge = if (value >= 0) "$value" else null,
+                    accent = p.cyan,
+                    selected = installLocation == value,
+                    index = idx,
                     onClick = {
                         installLocation = value
                         showInstallLocMenu = false
@@ -442,24 +459,44 @@ fun ApkQuickEditPanel(
                     onExpand = { showSigMenu = true },
                     onDismiss = { showSigMenu = false }
                 ) {
-                    DropdownMenuItem(
-                        text = { Text(tr("Don't sign")) },
+                    StudioMenuOptionRow(
+                        title = tr("Don't sign"),
+                        subtitle = tr("Output unsigned archive"),
+                        leadingIcon = Icons.Rounded.Security,
+                        accent = p.warning,
+                        selected = signModeIndex == 0,
+                        index = 0,
                         onClick = {
                             signModeIndex = 0
                             showSigMenu = false
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text("Quick Dev EC-P256") },
+                    StudioMenuOptionRow(
+                        title = "Quick Dev EC-P256",
+                        subtitle = tr("Built-in debug signing key"),
+                        leadingIcon = Icons.Rounded.VerifiedUser,
+                        badge = "DEV",
+                        accent = p.cyan,
+                        selected = signModeIndex == 1,
+                        index = 1,
                         onClick = {
                             signModeIndex = 1
                             onSelectSharedKey(null)
                             showSigMenu = false
                         }
                     )
+                    if (signingKeys.isNotEmpty()) {
+                        StudioMenuDivider(accent = p.success)
+                    }
                     signingKeys.forEachIndexed { idx, key ->
-                        DropdownMenuItem(
-                            text = { Text("Vault: ${key.alias}") },
+                        StudioMenuOptionRow(
+                            title = "Vault: ${key.alias}",
+                            subtitle = key.algorithm,
+                            leadingIcon = Icons.Rounded.VerifiedUser,
+                            badge = "KEY",
+                            accent = p.success,
+                            selected = signModeIndex == idx + 2,
+                            index = idx + 2,
                             onClick = {
                                 signModeIndex = idx + 2
                                 onSelectSharedKey(key)
@@ -710,7 +747,13 @@ private fun SdkDropdownField(
                 Spacer(Modifier.width(6.dp))
                 Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = p.cyan)
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+            StudioDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = onDismiss,
+                headerTitle = title,
+                headerIcon = Icons.Rounded.Settings,
+                headerAccent = p.cyan
+            ) {
                 menuContent()
             }
         }

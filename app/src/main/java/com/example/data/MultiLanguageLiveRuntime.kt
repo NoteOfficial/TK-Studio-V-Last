@@ -855,7 +855,16 @@ object MultiLanguageLiveRuntime {
             __applyTailwindJit();
           }
         }).catch(function(err) {
-          rootEl.innerHTML = '<div class="tk-next-card"><h3>Async Render Error</h3><pre>' + String(err) + '</pre></div>';
+          rootEl.innerHTML = '';
+          var errCard = document.createElement('div');
+          errCard.className = 'tk-next-card';
+          var errTitle = document.createElement('h3');
+          errTitle.textContent = 'Async Render Error';
+          var errPre = document.createElement('pre');
+          errPre.textContent = String(err);
+          errCard.appendChild(errTitle);
+          errCard.appendChild(errPre);
+          rootEl.appendChild(errCard);
         });
         return;
       }
@@ -963,7 +972,20 @@ object MultiLanguageLiveRuntime {
       }
     } catch (err) {
       console.error('Next.js runtime error: ' + err.message);
-      document.getElementById('root').innerHTML = '<div class="tk-next-card" style="border-color:#ef4444"><h3>Preview Runtime Notice</h3><pre style="white-space:pre-wrap;color:#fca5a5">' + String(err.stack || err.message || err) + '</pre></div>';
+      var errRoot = document.getElementById('root');
+      errRoot.innerHTML = '';
+      var errCard = document.createElement('div');
+      errCard.className = 'tk-next-card';
+      errCard.style.borderColor = '#ef4444';
+      var errTitle = document.createElement('h3');
+      errTitle.textContent = 'Preview Runtime Notice';
+      var errPre = document.createElement('pre');
+      errPre.style.whiteSpace = 'pre-wrap';
+      errPre.style.color = '#fca5a5';
+      errPre.textContent = String(err.stack || err.message || err);
+      errCard.appendChild(errTitle);
+      errCard.appendChild(errPre);
+      errRoot.appendChild(errCard);
     }
     if (!window.__tkEditListenerAttached) {
       window.__tkEditListenerAttached = true;

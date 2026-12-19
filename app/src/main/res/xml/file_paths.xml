@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <files-path name="tkstudio_files" path="tkstudio/" />
-    <files-path name="all_files" path="." />
+    <files-path name="tkstudio_builds" path="tkstudio/builds/" />
+    <files-path name="tkstudio_ci_artifacts" path="tkstudio/ci_artifacts/" />
+    <files-path name="tkstudio_exports" path="tkstudio/exports/" />
+    <files-path name="tkstudio_extracted" path="tkstudio/extracted/" />
+    <files-path name="tkstudio_apk_cache" path="tkstudio/apk_cache/" />
+    <files-path name="tkstudio_apk_output" path="tkstudio/apk_output/" />
+    <files-path name="tkstudio_tk_git" path="tkstudio/TK_Git/" />
     <cache-path name="tkstudio_cache" path="." />
 </paths>

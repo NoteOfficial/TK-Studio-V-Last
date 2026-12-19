@@ -28,12 +28,17 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import com.example.ui.components.StudioDropdownMenu
+import com.example.ui.components.StudioMenuDivider
+import com.example.ui.components.StudioMenuOptionRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -220,28 +225,55 @@ fun ProjectFileTreeItemRow(
                     modifier = Modifier.size(18.dp)
                 )
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            StudioDropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                headerTitle = node.name,
+                headerIcon = if (node.isDirectory) Icons.Rounded.FolderOpen else Icons.Rounded.Code,
+                headerBadge = if (node.isDirectory) "DIR" else node.extension.uppercase().ifBlank { "FILE" }.take(4),
+                headerAccent = if (node.isDirectory) p.warning else p.cyan
+            ) {
+                var rowIdx = 0
                 if (node.isDirectory) {
-                    DropdownMenuItem(
-                        text = { Text(tr("New File Here")) },
+                    StudioMenuOptionRow(
+                        title = tr("New File Here"),
+                        subtitle = tr("Add code or resource file"),
+                        leadingIcon = Icons.AutoMirrored.Rounded.NoteAdd,
+                        accent = p.cyan,
+                        index = rowIdx++,
                         onClick = { menuOpen = false; onNewFileInFolder() }
                     )
-                    DropdownMenuItem(
-                        text = { Text(tr("New Folder Here")) },
+                    StudioMenuOptionRow(
+                        title = tr("New Folder Here"),
+                        subtitle = tr("Create nested directory"),
+                        leadingIcon = Icons.Rounded.CreateNewFolder,
+                        accent = p.warning,
+                        index = rowIdx++,
                         onClick = { menuOpen = false; onNewFolderInFolder() }
                     )
                 } else {
-                    DropdownMenuItem(
-                        text = { Text(tr("Open in Editor")) },
+                    StudioMenuOptionRow(
+                        title = tr("Open in Editor"),
+                        subtitle = node.relativePath,
+                        leadingIcon = Icons.Rounded.Code,
+                        accent = p.cyan,
+                        index = rowIdx++,
                         onClick = { menuOpen = false; onOpenFile() }
                     )
                 }
-                DropdownMenuItem(
-                    text = { Text(tr("Rename")) },
+                StudioMenuOptionRow(
+                    title = tr("Rename"),
+                    leadingIcon = Icons.Rounded.Edit,
+                    accent = p.primary,
+                    index = rowIdx++,
                     onClick = { menuOpen = false; onRename() }
                 )
-                DropdownMenuItem(
-                    text = { Text(tr("Delete"), color = p.error) },
+                StudioMenuDivider(accent = p.error)
+                StudioMenuOptionRow(
+                    title = tr("Delete"),
+                    leadingIcon = Icons.Rounded.Delete,
+                    destructive = true,
+                    index = rowIdx,
                     onClick = { menuOpen = false; onDelete() }
                 )
             }
