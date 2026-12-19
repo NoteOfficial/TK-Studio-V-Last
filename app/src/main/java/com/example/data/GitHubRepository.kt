@@ -902,6 +902,7 @@ class GitHubRepository {
             }
             extractZipSafely(zipFile, extractDir)
             val apkInside = extractDir.walkTopDown().firstOrNull { it.isFile && it.extension.equals("apk", ignoreCase = true) }
+            val aabInside = extractDir.walkTopDown().firstOrNull { it.isFile && it.extension.equals("aab", ignoreCase = true) }
 
             DownloadedArtifactRecord(
                 id = artifact.id,
@@ -911,7 +912,8 @@ class GitHubRepository {
                 sha256 = sha,
                 downloadedAt = System.currentTimeMillis(),
                 extractedDirPath = extractDir.absolutePath,
-                extractedApkPath = apkInside?.absolutePath
+                extractedApkPath = apkInside?.absolutePath,
+                extractedAabPath = aabInside?.absolutePath
             )
         }.recoverCatching { throw IllegalStateException(GitHubApiDiagnostics.classifyThrowable(it), it) }
     }

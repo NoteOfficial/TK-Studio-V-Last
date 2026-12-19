@@ -40,6 +40,17 @@ data class ProjectMetadata(
     val packageId: String = ""
 )
 
+data class ProjectCreationOptions(
+    val minSdk: Int = 24,
+    val targetSdk: Int = 35,
+    val useKotlinDsl: Boolean = true,
+    val accentHex: String = "#4169FF",
+    val includeCiWorkflow: Boolean = true,
+    val includeUnitTests: Boolean = true,
+    val versionName: String = "1.0.0",
+    val versionCode: Int = 1
+)
+
 data class WorkspaceNode(
     val name: String,
     val relativePath: String,
@@ -689,7 +700,8 @@ data class DownloadedArtifactRecord(
     val sha256: String,
     val downloadedAt: Long,
     val extractedDirPath: String? = null,
-    val extractedApkPath: String? = null
+    val extractedApkPath: String? = null,
+    val extractedAabPath: String? = null
 )
 
 data class WorkflowAuditIssue(

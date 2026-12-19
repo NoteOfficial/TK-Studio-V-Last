@@ -93,6 +93,9 @@ fun GitCiScreen(
     onRerunOrCancelRun: (Long, Boolean) -> Unit,
     onBack: () -> Unit,
     onUploadZipAndPush: (Uri, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    onInstallArtifactApk: ((File) -> Unit)? = null,
+    onPushAndBuildProject: ((ProjectMetadata) -> Unit)? = null,
+    onConsumeInitialTab: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
@@ -114,8 +117,26 @@ fun GitCiScreen(
         if (destUri != null && src != null) onSaveArtifactToUri(src, destUri)
     }
 
-    var activeTab by remember { mutableIntStateOf(0) }
-    var selectedProjId by remember(state.projects) { mutableStateOf(state.projects.firstOrNull()?.id) }
+    var activeTab by remember { mutableIntStateOf(state.gitCiInitialTab.coerceIn(0, 2)) }
+    var selectedProjId by remember(state.projects) {
+        mutableStateOf(
+            state.selectedGitProjectId?.takeIf { id -> state.projects.any { it.id == id } }
+                ?: state.selectedBuildProjectId?.takeIf { id -> state.projects.any { it.id == id } }
+                ?: state.projects.firstOrNull()?.id
+        )
+    }
+    LaunchedEffect(state.gitCiInitialTab) {
+        if (state.gitCiInitialTab != 0) {
+            activeTab = state.gitCiInitialTab.coerceIn(0, 2)
+            onConsumeInitialTab()
+        }
+    }
+    LaunchedEffect(state.selectedGitProjectId) {
+        val requested = state.selectedGitProjectId
+        if (requested != null && state.projects.any { it.id == requested }) {
+            selectedProjId = requested
+        }
+    }
     val activeProj = state.projects.firstOrNull { it.id == selectedProjId }
 
     var showCreateBranchDialog by remember { mutableStateOf(false) }
@@ -251,7 +272,10 @@ fun GitCiScreen(
                 },
                 onDeleteArtifact = onDeleteArtifact,
                 onRequestReleaseDialog = { showReleaseDialog = true },
-                onUploadZipAndPush = onUploadZipAndPush
+                onUploadZipAndPush = onUploadZipAndPush,
+                onInstallArtifactApk = onInstallArtifactApk,
+                activeProject = activeProj,
+                onPushAndBuildProject = onPushAndBuildProject
             )
         }
     }

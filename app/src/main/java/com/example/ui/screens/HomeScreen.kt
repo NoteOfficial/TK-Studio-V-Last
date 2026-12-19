@@ -98,6 +98,7 @@ fun HomeScreen(
     state: StudioUiState,
     settings: AppSettingsState,
     onCreateProject: (String, ProjectType, String) -> Unit,
+    onCreateProjectWithOptions: ((String, ProjectType, String, com.example.model.ProjectCreationOptions) -> Unit)? = null,
     onImportZip: (Uri) -> Unit,
     onCancelImport: () -> Unit,
     onOpenProjectInLiveCoding: (String) -> Unit,
@@ -880,7 +881,11 @@ fun HomeScreen(
             onCreate = { name, type, pkg ->
                 showNewProjectDialog = false
                 onCreateProject(name, type, pkg)
-            }
+            },
+            onCreateWithOptions = if (onCreateProjectWithOptions != null) { name, type, pkg, opts ->
+                showNewProjectDialog = false
+                onCreateProjectWithOptions(name, type, pkg, opts)
+            } else null
         )
     }
 
@@ -964,91 +969,3 @@ private data class CommandEntry(
     val icon: ImageVector,
     val onClick: () -> Unit
 )
-
-@Composable
-fun NewProjectDialog(
-    initialType: ProjectType,
-    onDismiss: () -> Unit,
-    onCreate: (String, ProjectType, String) -> Unit
-) {
-    val p = StudioTheme.palette
-    var name by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf(initialType) }
-    fun defaultPkgFor(projectName: String, type: ProjectType): String {
-        val rawSlug = projectName.ifBlank { type.label }
-            .lowercase()
-            .replace(Regex("[^a-z0-9]"), "")
-            .ifBlank { "app" }
-            .let { if (it.first().isDigit()) "app$it" else it }
-        return "com.tkofficial.$rawSlug"
-    }
-    var customPackageEdited by remember { mutableStateOf(false) }
-    var packageId by remember { mutableStateOf(defaultPkgFor("", initialType)) }
-
-    StudioDialog(
-        title = "Create Workspace Project",
-        onDismiss = onDismiss,
-        confirmText = "Create",
-        onConfirm = {
-            val resolvedName = name.ifBlank { "TK ${selectedType.label}" }
-            val resolvedPkg = packageId.trim().ifBlank { defaultPkgFor(resolvedName, selectedType) }
-            onCreate(resolvedName, selectedType, resolvedPkg)
-        }
-    ) {
-        OutlinedTextField(
-            value = name,
-            onValueChange = { next ->
-                name = next
-                if (!customPackageEdited) {
-                    packageId = defaultPkgFor(next, selectedType)
-                }
-            },
-            label = { Text(tr("Project Name")) },
-            placeholder = { Text("My Cyber App") },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("new_project_name_input")
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(tr("Project Template"), style = MaterialTheme.typography.labelLarge, color = p.text)
-        Spacer(Modifier.height(6.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ProjectType.entries.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    pair.forEach { t ->
-                        SoftChip(
-                            label = t.label,
-                            selected = selectedType == t,
-                            onClick = {
-                                selectedType = t
-                                if (!customPackageEdited) {
-                                    packageId = defaultPkgFor(name, t)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (pair.size == 1) {
-                        Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-        if (selectedType == ProjectType.WEB_TO_APK || selectedType == ProjectType.ANDROID_KOTLIN || selectedType == ProjectType.JAVA_ANDROID) {
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = packageId,
-                onValueChange = {
-                    customPackageEdited = true
-                    packageId = it
-                },
-                label = { Text(tr("Package ID")) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-}

@@ -1631,7 +1631,7 @@ class UpgradeFeaturesTest {
                 )
             }
             assertFalse("Kotlin starter must not produce fake APK without host compiler", quickBuild.success)
-            assertEquals("ERR_NATIVE_TOOLCHAIN_UNAVAILABLE", quickBuild.errorCode)
+            assertEquals("ERR_GRADLE_CI_REQUIRED", quickBuild.errorCode)
             assertEquals(null, quickBuild.outputPath)
 
             val storage = TkGitStorageManager(ctx).also { it.ensureHierarchyInitialized() }
@@ -1642,15 +1642,30 @@ class UpgradeFeaturesTest {
             val preDiag = BuildDiagnosticsEngine.inspectProject(created, toolchain, tkGitAnalysis = preAnalysis)
             assertEquals(BuildBoundaryKind.ANDROID_SANDBOX_CI_REQUIRED, preDiag.boundaryKind)
 
-            // 3. TkGitBuildScaffolderEngine detects missing Gradle/CI files and scaffolds real build configuration
-            val missingBefore = TkGitBuildScaffolderEngine.inspectMissingBuildFiles(projDir, created.type)
-            assertTrue(missingBefore.contains("app/build.gradle.kts"))
-            assertTrue(missingBefore.contains("gradle/libs.versions.toml"))
-            assertTrue(missingBefore.contains(".github/workflows/tk_android_ci.yml"))
+            // 3. New Kotlin project ALREADY includes complete Gradle, res/, wrapper, tests & CI workflow
+            val missingOnNew = TkGitBuildScaffolderEngine.inspectMissingBuildFiles(projDir, created.type)
+            assertTrue("New Kotlin project should have 0 missing build files, got: $missingOnNew", missingOnNew.isEmpty())
+            assertTrue(File(projDir, "app/build.gradle.kts").exists())
+            assertTrue(File(projDir, "gradle/libs.versions.toml").exists())
+            assertTrue(File(projDir, ".github/workflows/tk_android_ci.yml").exists())
+            assertTrue(File(projDir, "app/src/main/java/com/tkofficial/tkandroidkotlin/MainActivity.kt").exists())
 
-            val scaffoldRes = TkGitBuildScaffolderEngine.scaffoldProjectBuildFiles(projDir, created)
-            assertTrue("Expected created build files: $scaffoldRes", scaffoldRes.createdFiles.contains("app/build.gradle.kts"))
-            assertTrue(TkGitBuildScaffolderEngine.inspectMissingBuildFiles(projDir, created.type).isEmpty())
+            // Verify TkGitBuildScaffolderEngine still repairs legacy bare projects missing Gradle/CI files
+            val legacyDir = File(ctx.cacheDir, "legacy_kt_repair_${System.currentTimeMillis()}").apply { mkdirs() }
+            try {
+                File(legacyDir, "app/src/main/java").mkdirs()
+                File(legacyDir, "app/src/main/java/MainActivity.kt").writeText("package com.legacy.app\nclass MainActivity")
+                val missingBefore = TkGitBuildScaffolderEngine.inspectMissingBuildFiles(legacyDir, ProjectType.ANDROID_KOTLIN)
+                assertTrue(missingBefore.contains("app/build.gradle.kts"))
+                assertTrue(missingBefore.contains("gradle/libs.versions.toml"))
+                assertTrue(missingBefore.contains(".github/workflows/tk_android_ci.yml"))
+                val legacyMeta = created.copy(directoryPath = legacyDir.absolutePath, packageId = "com.legacy.app")
+                val scaffoldRes = TkGitBuildScaffolderEngine.scaffoldProjectBuildFiles(legacyDir, legacyMeta)
+                assertTrue("Expected created build files: $scaffoldRes", scaffoldRes.createdFiles.contains("app/build.gradle.kts"))
+                assertTrue(TkGitBuildScaffolderEngine.inspectMissingBuildFiles(legacyDir, ProjectType.ANDROID_KOTLIN).isEmpty())
+            } finally {
+                legacyDir.deleteRecursively()
+            }
 
             val postAnalysis = TkGitProjectDetector.analyzeProjectDirectory(created.id, created.name, projDir)
             assertEquals("Kotlin DSL (.kts)", postAnalysis.gradleDslLabel)

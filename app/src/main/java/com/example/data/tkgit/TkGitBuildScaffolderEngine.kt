@@ -508,16 +508,17 @@ object TkGitBuildScaffolderEngine {
                 with:
                   distribution: 'temurin'
                   java-version: '17'
-                  cache: 'gradle'
 
-              - name: Ensure Gradle Wrapper Executable
-                if: hashFiles('gradlew') != ''
-                run: chmod +x gradlew
+              - name: Set up Gradle 8.9
+                uses: gradle/actions/setup-gradle@v4
+                with:
+                  gradle-version: '8.9'
 
               - name: Build Debug & Release APK + AAB
                 run: |
                   ${if (isWebProject) "echo \"Web/Script workspace ready for wrapper build\"" else ""}
-                  if [ -f "./gradlew" ]; then
+                  if [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+                    chmod +x gradlew
                     ./gradlew :app:assembleDebug :app:bundleDebug --stacktrace
                   else
                     gradle :app:assembleDebug :app:bundleDebug --stacktrace

@@ -68,17 +68,21 @@ import androidx.core.content.FileProvider
 import com.example.data.ApkToolRepository
 import com.example.data.LocalStrings
 import com.example.data.tr
+import com.example.model.AppSettingsState
 import com.example.model.BuildConfigSpec
 import com.example.model.BuildMode
 import com.example.model.BuildOutputFormat
 import com.example.model.BuildProfile
 import com.example.model.BuildRecord
 import com.example.model.BuildReportFormat
+import com.example.model.CiArtifactInfo
+import com.example.model.ProjectMetadata
 import com.example.model.ProjectType
 import com.example.model.SigningSchemeSelection
 import com.example.ui.components.BuildDiagnosticsCard
 import com.example.ui.components.CircuitBuildLoader
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.GitHubCloudBuildCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftChip
 import com.example.ui.components.SoftSwitch
@@ -116,6 +120,13 @@ fun BuildCenterScreen(
     onInstallApk: ((File) -> Unit)? = null,
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit,
+    settings: AppSettingsState = AppSettingsState(),
+    onAutoSetupBuildFiles: (ProjectMetadata) -> Unit = {},
+    onPushAndBuildOnGitHub: (ProjectMetadata) -> Unit = {},
+    onOpenGitHubHub: (String) -> Unit = onSetupAndroidCiWorkflow,
+    onRefreshGitHubRemote: () -> Unit = {},
+    onFetchCiRunLogs: (Long) -> Unit = {},
+    onDownloadCiArtifact: (CiArtifactInfo) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
@@ -662,6 +673,35 @@ fun BuildCenterScreen(
             }
         }
 
+        // In-App GitHub Actions Cloud Build Card (prominent for Java/Kotlin/Gradle projects)
+        if (selectedProj != null && (selectedProj.type == ProjectType.JAVA_ANDROID || selectedProj.type == ProjectType.ANDROID_KOTLIN || state.nativeCompatReport?.hasGradleFiles == true)) {
+            item {
+                GitHubCloudBuildCard(
+                    project = selectedProj,
+                    state = state,
+                    settings = settings,
+                    onAutoSetupBuildFiles = onAutoSetupBuildFiles,
+                    onPushAndBuildOnGitHub = onPushAndBuildOnGitHub,
+                    onOpenGitHubHub = onOpenGitHubHub,
+                    onRefreshRemote = onRefreshGitHubRemote,
+                    onFetchRunLogs = onFetchCiRunLogs,
+                    onDownloadArtifact = onDownloadCiArtifact,
+                    onInstallApk = onInstallApk,
+                    onDownloadLocalArtifact = { file ->
+                        onDownloadArtifactToDownloads(file) {
+                            pendingSaveFile = file
+                            if (file.extension.equals("apk", ignoreCase = true)) {
+                                saveApkLauncher.launch(file.name)
+                            } else {
+                                saveZipLauncher.launch(file.name)
+                            }
+                        }
+                    },
+                    onInspectApk = onInspectApkFile
+                )
+            }
+        }
+
         state.nativeCompatReport?.let { rep ->
             item {
                 val needsCiForRealApk = rep.hasGradleFiles || !rep.isLocallyCompilable || rep.issues.any { it.severity == "BLOCKING" }
@@ -694,8 +734,8 @@ fun BuildCenterScreen(
                     }
                     if (needsCiForRealApk && selectedProj != null) {
                         Spacer(Modifier.height(10.dp))
-                        StudioPrimaryButton(
-                            text = "Build Real APK via GitHub Actions CI",
+                        StudioSecondaryButton(
+                            text = "Setup / Repair Gradle & CI Workflow",
                             icon = Icons.Rounded.CloudUpload,
                             onClick = { onSetupAndroidCiWorkflow(selectedProj.id) },
                             modifier = Modifier.fillMaxWidth()

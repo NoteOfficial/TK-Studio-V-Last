@@ -54,11 +54,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalStrings
 import com.example.data.tr
+import com.example.data.tkgit.TkGitBuildScaffolderEngine
 import com.example.model.ExplorerSortMode
+import com.example.model.ProjectCreationOptions
 import com.example.model.ProjectFilter
 import com.example.model.ProjectMetadata
 import com.example.model.ProjectType
 import com.example.model.WorkspaceNode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FileRow
 import com.example.ui.components.FolderTile
@@ -81,6 +91,7 @@ import java.util.Date
 fun ProjectScreen(
     state: StudioUiState,
     onCreateProject: (String, ProjectType, String) -> Unit,
+    onCreateProjectWithOptions: ((String, ProjectType, String, ProjectCreationOptions) -> Unit)? = null,
     onImportZip: (Uri) -> Unit,
     onCancelImport: () -> Unit,
     onExportZip: (ProjectMetadata, Uri) -> Unit,
@@ -103,8 +114,12 @@ fun ProjectScreen(
     onToggleMultiSelect: () -> Unit,
     onToggleNodeSelect: (String) -> Unit,
     onCreateExplorerEntry: (String, Boolean) -> Unit,
+    onCreateExplorerEntryInDir: (String, String, Boolean) -> Unit = { _, n, d -> onCreateExplorerEntry(n, d) },
     onRenameExplorerNode: (String, String) -> Unit,
     onDeleteSelectedNodes: () -> Unit,
+    onDeleteExplorerNode: (String) -> Unit = {},
+    onScaffoldProjectBuildFiles: (ProjectMetadata) -> Unit = {},
+    onGitHubBuildProject: (ProjectMetadata) -> Unit = {},
     onImportFileToExplorer: (Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -129,8 +144,12 @@ fun ProjectScreen(
             onToggleMultiSelect = onToggleMultiSelect,
             onToggleNodeSelect = onToggleNodeSelect,
             onCreateEntry = onCreateExplorerEntry,
+            onCreateEntryInDir = onCreateExplorerEntryInDir,
             onRenameNode = onRenameExplorerNode,
             onDeleteSelected = onDeleteSelectedNodes,
+            onDeleteNode = onDeleteExplorerNode,
+            onScaffoldBuildFiles = { onScaffoldProjectBuildFiles(explorerProj) },
+            onGitHubBuild = { onGitHubBuildProject(explorerProj) },
             onImportFile = onImportFileToExplorer,
             modifier = modifier
         )
@@ -277,6 +296,7 @@ fun ProjectScreen(
                             project = proj,
                             onOpen = { onOpenExplorer(proj, "") },
                             onBuild = { onBuildProject(proj) },
+                            onGitHubBuild = { onGitHubBuildProject(proj) },
                             onToggleFavorite = { onToggleFavorite(proj.id) },
                             onRename = { renameTarget = proj },
                             onDuplicate = { onDuplicateProject(proj.id) },
@@ -299,6 +319,7 @@ fun ProjectScreen(
                     project = proj,
                     onOpen = { onOpenExplorer(proj, "") },
                     onBuild = { onBuildProject(proj) },
+                    onGitHubBuild = { onGitHubBuildProject(proj) },
                     onToggleFavorite = { onToggleFavorite(proj.id) },
                     onRename = { renameTarget = proj },
                     onDuplicate = { onDuplicateProject(proj.id) },
@@ -316,12 +337,16 @@ fun ProjectScreen(
 
     if (showNewDialog) {
         NewProjectDialog(
-            initialType = ProjectType.WEB_APP,
+            initialType = ProjectType.JAVA_ANDROID,
             onDismiss = { showNewDialog = false },
             onCreate = { name, type, pkg ->
                 showNewDialog = false
                 onCreateProject(name, type, pkg)
-            }
+            },
+            onCreateWithOptions = if (onCreateProjectWithOptions != null) { name, type, pkg, opts ->
+                showNewDialog = false
+                onCreateProjectWithOptions(name, type, pkg, opts)
+            } else null
         )
     }
 
@@ -371,6 +396,7 @@ private fun ProjectTileCard(
     project: ProjectMetadata,
     onOpen: () -> Unit,
     onBuild: () -> Unit,
+    onGitHubBuild: () -> Unit = {},
     onToggleFavorite: () -> Unit,
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
@@ -422,6 +448,7 @@ private fun ProjectTileCard(
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text(tr("Build APK")) }, onClick = { menuOpen = false; onBuild() })
+                        DropdownMenuItem(text = { Text(tr("GitHub CI Build")) }, onClick = { menuOpen = false; onGitHubBuild() })
                         DropdownMenuItem(text = { Text(tr("Open Explorer")) }, onClick = { menuOpen = false; onOpen() })
                         DropdownMenuItem(text = { Text(tr("Rename")) }, onClick = { menuOpen = false; onRename() })
                         DropdownMenuItem(text = { Text(tr("Duplicate")) }, onClick = { menuOpen = false; onDuplicate() })
@@ -471,14 +498,50 @@ private fun ProjectExplorerView(
     onToggleMultiSelect: () -> Unit,
     onToggleNodeSelect: (String) -> Unit,
     onCreateEntry: (String, Boolean) -> Unit,
+    onCreateEntryInDir: (String, String, Boolean) -> Unit,
     onRenameNode: (String, String) -> Unit,
     onDeleteSelected: () -> Unit,
+    onDeleteNode: (String) -> Unit,
+    onScaffoldBuildFiles: () -> Unit,
+    onGitHubBuild: () -> Unit = {},
     onImportFile: (Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
-    var createIsDir by remember { mutableStateOf<Boolean?>(null) }
+    var createDialogTarget by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var renameNodeTarget by remember { mutableStateOf<WorkspaceNode?>(null) }
+    var deleteNodeTarget by remember { mutableStateOf<WorkspaceNode?>(null) }
+    var treeViewMode by remember(project.id) { mutableStateOf(true) }
+    var treeMap by remember(project.id) { mutableStateOf<Map<String, List<WorkspaceNode>>>(emptyMap()) }
+    var expandedDirs by remember(project.id) {
+        mutableStateOf(
+            setOf("app", "app/src", "app/src/main", "gradle", "src", "src/app", "www", ".github")
+        )
+    }
+    var missingBuildFiles by remember(project.id) { mutableStateOf<List<String>>(emptyList()) }
+
+    LaunchedEffect(project.id, project.directoryPath, state.explorerRevision, state.explorerNodes.size) {
+        val loaded = withContext(Dispatchers.IO) {
+            val dir = File(project.directoryPath)
+            val tree = scanProjectTreeNodes(dir)
+            val missing = if (project.type == ProjectType.JAVA_ANDROID || project.type == ProjectType.ANDROID_KOTLIN) {
+                TkGitBuildScaffolderEngine.inspectMissingBuildFiles(dir, project.type)
+            } else emptyList()
+            tree to missing
+        }
+        treeMap = loaded.first
+        missingBuildFiles = loaded.second
+    }
+
+    val allTreeDirs = remember(treeMap) {
+        treeMap.values.flatten().filter { it.isDirectory }.map { it.relativePath }.toSet()
+    }
+    val totalTreeFiles = remember(treeMap) {
+        treeMap.values.flatten().count { !it.isDirectory }
+    }
+    val treeRows = remember(treeMap, expandedDirs, state.explorerSearchQuery) {
+        flattenVisibleTree(treeMap, expandedDirs, state.explorerSearchQuery)
+    }
 
     val fileImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportFile(uri)
@@ -509,54 +572,136 @@ private fun ProjectExplorerView(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     StudioIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = tr("Back"),
                         onClick = {
-                            if (state.explorerRelativePath.isNotBlank()) {
+                            if (!treeViewMode && state.explorerRelativePath.isNotBlank()) {
                                 onNavigateDir(state.explorerRelativePath.substringBeforeLast('/', ""))
                             } else onClose()
                         }
                     )
                     Column {
                         Text(project.name, style = MaterialTheme.typography.titleLarge, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(tr("${visibleNodes.size} items in folder"), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        Text(
+                            tr(
+                                if (treeViewMode) "$totalTreeFiles files • ${allTreeDirs.size} folders"
+                                else "${visibleNodes.size} items in folder"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.textSecondary
+                        )
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioIconButton(icon = Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = tr("New File"), onClick = { createIsDir = false })
-                    StudioIconButton(icon = Icons.Rounded.CreateNewFolder, contentDescription = tr("New Folder"), onClick = { createIsDir = true })
-                    StudioIconButton(icon = Icons.Rounded.UploadFile, contentDescription = tr("Import File"), onClick = { fileImporter.launch(arrayOf("*/*")) })
+                    StudioIconButton(
+                        icon = Icons.AutoMirrored.Rounded.NoteAdd,
+                        contentDescription = tr("New File"),
+                        onClick = { createDialogTarget = state.explorerRelativePath to false }
+                    )
+                    StudioIconButton(
+                        icon = Icons.Rounded.CreateNewFolder,
+                        contentDescription = tr("New Folder"),
+                        onClick = { createDialogTarget = state.explorerRelativePath to true }
+                    )
+                    StudioIconButton(
+                        icon = Icons.Rounded.UploadFile,
+                        contentDescription = tr("Import File"),
+                        onClick = { fileImporter.launch(arrayOf("*/*")) }
+                    )
                 }
             }
         }
 
-        // Breadcrumbs
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SoftChip(label = "root", selected = segments.isEmpty(), onClick = { onNavigateDir("") })
-                segments.forEachIndexed { idx, seg ->
-                    val targetRel = segments.take(idx + 1).joinToString("/")
-                    Text("/", color = p.textSecondary)
-                    SoftChip(label = seg, selected = idx == segments.lastIndex, onClick = { onNavigateDir(targetRel) })
+        // Legacy project repair banner (e.g. older Java/Kotlin projects missing Gradle/res/CI files)
+        if (missingBuildFiles.isNotEmpty()) {
+            item {
+                GlassCard(
+                    glowAccent = p.warning,
+                    contentPadding = PaddingValues(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoFixHigh,
+                            contentDescription = tr("Scaffold missing Gradle files"),
+                            tint = p.warning,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                tr("Missing ${missingBuildFiles.size} Android Gradle/CI files"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = p.text
+                            )
+                            Text(
+                                tr("Generate settings.gradle.kts, build.gradle.kts, version catalog, res/ & GitHub CI workflow."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.textSecondary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    StudioPrimaryButton(
+                        text = tr("Auto-Generate Missing Gradle Files"),
+                        onClick = onScaffoldBuildFiles,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("explorer_scaffold_gradle_button")
+                    )
+                }
+            }
+        } else if (project.type == ProjectType.JAVA_ANDROID || project.type == ProjectType.ANDROID_KOTLIN) {
+            item {
+                GlassCard(
+                    glowAccent = p.cyan,
+                    contentPadding = PaddingValues(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                tr("Gradle & GitHub Actions CI Ready"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = p.text
+                            )
+                            Text(
+                                tr("Push and build real APK + AAB inside TK Studio."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.textSecondary
+                            )
+                        }
+                        SoftChip(
+                            label = "GitHub Build",
+                            selected = true,
+                            onClick = onGitHubBuild,
+                            modifier = Modifier.testTag("explorer_github_build_button")
+                        )
+                    }
                 }
             }
         }
 
-        // Search, Sort & Multi-select
+        // Mode Switcher & Search
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioSearchBar(
                     query = state.explorerSearchQuery,
                     onQueryChange = onSetSearch,
-                    placeholder = "Filter files in folder..."
+                    placeholder = if (treeViewMode) "Search all project files..." else "Filter files in folder..."
                 )
                 Row(
                     modifier = Modifier
@@ -566,91 +711,192 @@ private fun ProjectExplorerView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SoftChip(
-                        label = if (state.explorerMultiSelect) "Selected (${state.explorerSelectedPaths.size})" else "Select",
-                        selected = state.explorerMultiSelect,
-                        icon = Icons.Rounded.CheckBox,
-                        onClick = onToggleMultiSelect
+                        label = "Tree View",
+                        selected = treeViewMode,
+                        icon = Icons.Rounded.AccountTree,
+                        onClick = { treeViewMode = true },
+                        modifier = Modifier.testTag("explorer_mode_tree")
                     )
-                    if (state.explorerMultiSelect && state.explorerSelectedPaths.isNotEmpty()) {
+                    SoftChip(
+                        label = "Folders",
+                        selected = !treeViewMode,
+                        icon = Icons.Rounded.GridView,
+                        onClick = { treeViewMode = false },
+                        modifier = Modifier.testTag("explorer_mode_folders")
+                    )
+                    if (treeViewMode) {
                         SoftChip(
-                            label = "Delete (${state.explorerSelectedPaths.size})",
-                            selected = true,
-                            icon = Icons.Rounded.Delete,
-                            onClick = onDeleteSelected
+                            label = "Expand All",
+                            selected = false,
+                            icon = Icons.Rounded.UnfoldMore,
+                            onClick = { expandedDirs = allTreeDirs }
                         )
-                    }
-                    ExplorerSortMode.entries.forEach { m ->
                         SoftChip(
-                            label = m.label,
-                            selected = state.explorerSortMode == m,
-                            onClick = { onSetSort(m) }
+                            label = "Collapse",
+                            selected = false,
+                            icon = Icons.Rounded.UnfoldLess,
+                            onClick = { expandedDirs = emptySet() }
                         )
+                    } else {
+                        SoftChip(
+                            label = if (state.explorerMultiSelect) "Selected (${state.explorerSelectedPaths.size})" else "Select",
+                            selected = state.explorerMultiSelect,
+                            icon = Icons.Rounded.CheckBox,
+                            onClick = onToggleMultiSelect
+                        )
+                        if (state.explorerMultiSelect && state.explorerSelectedPaths.isNotEmpty()) {
+                            SoftChip(
+                                label = "Delete (${state.explorerSelectedPaths.size})",
+                                selected = true,
+                                icon = Icons.Rounded.Delete,
+                                onClick = onDeleteSelected
+                            )
+                        }
+                        ExplorerSortMode.entries.forEach { m ->
+                            SoftChip(
+                                label = m.label,
+                                selected = state.explorerSortMode == m,
+                                onClick = { onSetSort(m) }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        if (visibleNodes.isEmpty()) {
-            item {
-                EmptyStateView(
-                    title = "Empty Folder",
-                    description = "Create a new file, subfolder, or import an asset into this directory.",
-                    actionLabel = "Create File",
-                    onAction = { createIsDir = false }
-                )
-            }
-        } else {
-            if (dirs.isNotEmpty()) {
-                items(dirs.chunked(2), key = { pair -> pair.joinToString(":") { it.absolutePath } }) { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        pair.forEach { dir ->
-                            FolderTile(
-                                node = dir,
-                                selected = dir.absolutePath in state.explorerSelectedPaths,
-                                onClick = {
-                                    if (state.explorerMultiSelect) onToggleNodeSelect(dir.absolutePath)
-                                    else onNavigateDir(dir.relativePath)
-                                },
-                                onLongClick = { renameNodeTarget = dir },
-                                modifier = Modifier.weight(1f)
-                            )
+        if (treeViewMode) {
+            if (treeRows.isEmpty()) {
+                item {
+                    EmptyStateView(
+                        title = if (state.explorerSearchQuery.isBlank()) "Empty Workspace" else "No Matching Files",
+                        description = if (state.explorerSearchQuery.isBlank()) {
+                            "Create a new file or folder to start building your project."
+                        } else {
+                            "No files match '${state.explorerSearchQuery}'."
+                        },
+                        actionLabel = "Create File",
+                        onAction = { createDialogTarget = "" to false }
+                    )
+                }
+            } else {
+                item {
+                    GlassCard(
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("explorer_file_tree_card")
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            treeRows.forEach { row ->
+                                ProjectFileTreeItemRow(
+                                    row = row,
+                                    onToggleFolder = {
+                                        val path = row.node.relativePath
+                                        expandedDirs = if (path in expandedDirs) expandedDirs - path else expandedDirs + path
+                                    },
+                                    onOpenFile = { onOpenFile(row.node) },
+                                    onNewFileInFolder = {
+                                        expandedDirs = expandedDirs + row.node.relativePath
+                                        createDialogTarget = row.node.relativePath to false
+                                    },
+                                    onNewFolderInFolder = {
+                                        expandedDirs = expandedDirs + row.node.relativePath
+                                        createDialogTarget = row.node.relativePath to true
+                                    },
+                                    onRename = { renameNodeTarget = row.node },
+                                    onDelete = { deleteNodeTarget = row.node }
+                                )
+                            }
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
-            items(files, key = { it.absolutePath }) { file ->
-                FileRow(
-                    node = file,
-                    selected = file.absolutePath in state.explorerSelectedPaths,
-                    multiSelectMode = state.explorerMultiSelect,
-                    onClick = { onOpenFile(file) },
-                    onToggleSelect = { onToggleNodeSelect(file.absolutePath) },
-                    trailingAction = {
-                        IconButton(onClick = { renameNodeTarget = file }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Rename ${file.name}", tint = p.textSecondary)
+        } else {
+            // Breadcrumbs
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SoftChip(label = "root", selected = segments.isEmpty(), onClick = { onNavigateDir("") })
+                    segments.forEachIndexed { idx, seg ->
+                        val targetRel = segments.take(idx + 1).joinToString("/")
+                        Text("/", color = p.textSecondary)
+                        SoftChip(label = seg, selected = idx == segments.lastIndex, onClick = { onNavigateDir(targetRel) })
+                    }
+                }
+            }
+
+            if (visibleNodes.isEmpty()) {
+                item {
+                    EmptyStateView(
+                        title = "Empty Folder",
+                        description = "Create a new file, subfolder, or import an asset into this directory.",
+                        actionLabel = "Create File",
+                        onAction = { createDialogTarget = state.explorerRelativePath to false }
+                    )
+                }
+            } else {
+                if (dirs.isNotEmpty()) {
+                    items(dirs.chunked(2), key = { pair -> pair.joinToString(":") { it.absolutePath } }) { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            pair.forEach { dir ->
+                                FolderTile(
+                                    node = dir,
+                                    selected = dir.absolutePath in state.explorerSelectedPaths,
+                                    onClick = {
+                                        if (state.explorerMultiSelect) onToggleNodeSelect(dir.absolutePath)
+                                        else onNavigateDir(dir.relativePath)
+                                    },
+                                    onLongClick = { renameNodeTarget = dir },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
-                )
+                }
+                items(files, key = { it.absolutePath }) { file ->
+                    FileRow(
+                        node = file,
+                        selected = file.absolutePath in state.explorerSelectedPaths,
+                        multiSelectMode = state.explorerMultiSelect,
+                        onClick = { onOpenFile(file) },
+                        onToggleSelect = { onToggleNodeSelect(file.absolutePath) },
+                        trailingAction = {
+                            IconButton(onClick = { renameNodeTarget = file }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "Rename ${file.name}", tint = p.textSecondary)
+                            }
+                        }
+                    )
+                }
             }
         }
     }
 
-    createIsDir?.let { isDir ->
+    createDialogTarget?.let { (targetRelDir, isDir) ->
         var newName by remember { mutableStateOf("") }
+        val locationLabel = targetRelDir.ifBlank { "root" }
         StudioDialog(
-            title = if (isDir) "New Folder" else "New File",
-            onDismiss = { createIsDir = null },
+            title = if (isDir) "New Folder in $locationLabel" else "New File in $locationLabel",
+            onDismiss = { createDialogTarget = null },
             confirmText = "Create",
             onConfirm = {
-                if (newName.isNotBlank()) onCreateEntry(newName, isDir)
-                createIsDir = null
+                if (newName.isNotBlank()) {
+                    if (targetRelDir == state.explorerRelativePath && !treeViewMode) {
+                        onCreateEntry(newName, isDir)
+                    } else {
+                        onCreateEntryInDir(targetRelDir, newName, isDir)
+                    }
+                }
+                createDialogTarget = null
             }
         ) {
             OutlinedTextField(
                 value = newName,
                 onValueChange = { newName = it },
-                label = { Text(tr(if (isDir) "Folder Name" else "File Name (e.g. script.js)")) },
+                label = { Text(tr(if (isDir) "Folder Name" else "File Name (e.g. HomeScreen.kt)")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -674,6 +920,25 @@ private fun ProjectExplorerView(
                 label = { Text(tr("New Name")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    deleteNodeTarget?.let { node ->
+        StudioDialog(
+            title = "Delete '${node.name}'?",
+            onDismiss = { deleteNodeTarget = null },
+            confirmText = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                onDeleteNode(node.absolutePath)
+                deleteNodeTarget = null
+            }
+        ) {
+            Text(
+                tr(if (node.isDirectory) "This deletes the folder and all files inside it." else "This permanently deletes '${node.relativePath}'."),
+                style = MaterialTheme.typography.bodyMedium,
+                color = p.textSecondary
             )
         }
     }

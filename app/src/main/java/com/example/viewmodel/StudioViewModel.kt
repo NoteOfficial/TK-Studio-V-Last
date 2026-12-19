@@ -148,6 +148,7 @@ data class StudioUiState(
     val explorerSortMode: ExplorerSortMode = ExplorerSortMode.NAME_ASC,
     val explorerSelectedPaths: Set<String> = emptySet(),
     val explorerMultiSelect: Boolean = false,
+    val explorerRevision: Int = 0,
     val isImportingProject: Boolean = false,
     val importStageLabel: String = "",
     val importDetailText: String = "",
@@ -250,6 +251,10 @@ data class StudioUiState(
     val isPollingCi: Boolean = false,
     val isLoadingGitCi: Boolean = false,
     val isPushingOrCloningGit: Boolean = false,
+    val isCloudBuildingGitHub: Boolean = false,
+    val cloudBuildStatusText: String = "",
+    val gitCiInitialTab: Int = 0,
+    val selectedGitProjectId: String? = null,
     val gitCiError: String? = null,
     val downloadedArtifacts: List<DownloadedArtifactRecord> = emptyList(),
     val isDownloadingArtifact: Boolean = false,
@@ -656,8 +661,31 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleProjectGridView() = _uiState.update { it.copy(projectGridView = !it.projectGridView) }
 
     fun createProject(name: String, type: ProjectType, packageId: String = "com.tkofficial.app") {
+        createProjectWithOptions(name, type, packageId, com.example.model.ProjectCreationOptions())
+    }
+
+    fun createProjectWithOptions(
+        name: String,
+        type: ProjectType,
+        packageId: String = "com.tkofficial.app",
+        options: com.example.model.ProjectCreationOptions = com.example.model.ProjectCreationOptions()
+    ) {
         viewModelScope.launch {
-            val created = workspaceRepo.createProject(name, type, packageId)
+            val created = workspaceRepo.createProject(name, type, packageId, options)
+            if (type == ProjectType.JAVA_ANDROID || type == ProjectType.ANDROID_KOTLIN) {
+                withContext(Dispatchers.IO) {
+                    val dir = File(created.directoryPath)
+                    val branch = settings.value.githubBranch.ifBlank { "main" }
+                    LocalGitEngine.initRepo(dir, branch)
+                    LocalGitEngine.commitStaged(
+                        projectDir = dir,
+                        message = "Initial ${type.label} scaffold with Gradle & CI",
+                        authorName = settings.value.gitAuthorName.ifBlank { "TK Studio" },
+                        authorEmail = settings.value.gitAuthorEmail.ifBlank { "dev@tkstudio.local" },
+                        stageAllIfEmpty = true
+                    )
+                }
+            }
             val projects = workspaceRepo.loadProjects()
             val breakdown = envHealthEngine.computeStorageBreakdown()
             _uiState.update {
@@ -665,14 +693,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     projects = projects,
                     storageUsageBytes = breakdown.projectsBytes,
                     storageBreakdown = breakdown,
-                    selectedBuildProjectId = created.id
+                    selectedBuildProjectId = created.id,
+                    selectedGitProjectId = created.id
                 )
             }
             selectBuildProject(created.id)
             selectLiveCodingProject(created.id)
+            if (type == ProjectType.JAVA_ANDROID || type == ProjectType.ANDROID_KOTLIN) {
+                refreshLocalGit(created)
+            }
             tkGit.refreshEnvironment(projects)
             tkGit.selectProject(created)
-            showMessage("Created '${created.name}'", title = "Project Ready")
+            val gitNote = if (type == ProjectType.JAVA_ANDROID || type == ProjectType.ANDROID_KOTLIN) {
+                " • Git & GitHub CI ready"
+            } else {
+                ""
+            }
+            showMessage(
+                "Created '${created.name}' (${created.fileCount} files)$gitNote",
+                title = "Project Ready"
+            )
         }
     }
 
@@ -874,18 +914,70 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun createExplorerEntry(name: String, isDirectory: Boolean) {
+        createExplorerEntryInDir(_uiState.value.explorerRelativePath, name, isDirectory)
+    }
+
+    fun createExplorerEntryInDir(relativeDir: String, name: String, isDirectory: Boolean) {
         val proj = _uiState.value.explorerProject ?: return
-        val rel = _uiState.value.explorerRelativePath
+        val currentRel = _uiState.value.explorerRelativePath
         viewModelScope.launch {
-            workspaceRepo.createFileOrFolder(proj, rel, name, isDirectory).onSuccess {
-                openProjectExplorer(proj, rel)
+            workspaceRepo.createFileOrFolder(proj, relativeDir, name, isDirectory).onSuccess {
+                openProjectExplorer(proj, currentRel)
                 refreshProjectsOnly()
+                _uiState.update { it.copy(explorerRevision = it.explorerRevision + 1) }
                 if (_uiState.value.liveProjectId == proj.id) {
                     _uiState.update { it.copy(liveProjectFiles = workspaceRepo.listAllEditableFiles(proj)) }
                 }
             }.onFailure {
                 showMessage("Create failed: ${it.message}", isError = true)
             }
+        }
+    }
+
+    fun deleteExplorerNode(absPath: String) {
+        val proj = _uiState.value.explorerProject ?: return
+        val currentRel = _uiState.value.explorerRelativePath
+        viewModelScope.launch {
+            workspaceRepo.deleteNodes(proj.id, listOf(absPath))
+            openProjectExplorer(proj, currentRel)
+            refreshProjectsOnly()
+            _uiState.update { st ->
+                val remainingTabs = st.openTabs.filterNot { it.absolutePath == absPath || it.absolutePath.startsWith("$absPath${File.separator}") }
+                val nextActive = if (st.activeTabPath == absPath || st.activeTabPath?.startsWith("$absPath${File.separator}") == true) {
+                    remainingTabs.firstOrNull()?.absolutePath
+                } else st.activeTabPath
+                st.copy(
+                    explorerRevision = st.explorerRevision + 1,
+                    openTabs = remainingTabs,
+                    activeTabPath = nextActive,
+                    liveProjectFiles = if (st.liveProjectId == proj.id) workspaceRepo.listAllEditableFiles(proj) else st.liveProjectFiles
+                )
+            }
+            showMessage("Deleted '${File(absPath).name}'")
+        }
+    }
+
+    fun scaffoldExplorerProjectBuildFiles(project: ProjectMetadata) {
+        viewModelScope.launch {
+            val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                com.example.data.tkgit.TkGitBuildScaffolderEngine.scaffoldProjectBuildFiles(
+                    projectDir = File(project.directoryPath),
+                    project = project,
+                    overwriteExisting = false
+                )
+            }
+            val updatedProjects = workspaceRepo.loadProjects()
+            openProjectExplorer(project, _uiState.value.explorerRelativePath)
+            _uiState.update { st ->
+                st.copy(
+                    projects = updatedProjects,
+                    explorerRevision = st.explorerRevision + 1,
+                    liveProjectFiles = if (st.liveProjectId == project.id) workspaceRepo.listAllEditableFiles(project) else st.liveProjectFiles
+                )
+            }
+            tkGit.refreshEnvironment(updatedProjects)
+            tkGit.selectProject(project)
+            showMessage(result.summary, title = "Gradle & CI Ready")
         }
     }
 
@@ -3108,24 +3200,86 @@ run_module()
         }
     }
 
+    fun openGitHubBuildHub(projectId: String? = null) {
+        val resolvedId = projectId
+            ?: _uiState.value.selectedBuildProjectId
+            ?: _uiState.value.liveProjectId
+            ?: _uiState.value.projects.firstOrNull()?.id
+        _uiState.update {
+            it.copy(
+                gitCiInitialTab = 2,
+                selectedGitProjectId = resolvedId
+            )
+        }
+        val targetProj = _uiState.value.projects.firstOrNull { it.id == resolvedId }
+        if (targetProj != null) {
+            refreshLocalGit(targetProj)
+        }
+        if (settings.value.hasGitHubToken && settings.value.githubOwner.isNotBlank() && settings.value.githubRepo.isNotBlank()) {
+            fetchGitHubRemote()
+        }
+    }
+
+    fun consumeGitCiInitialTab() {
+        _uiState.update { it.copy(gitCiInitialTab = 0) }
+    }
+
     fun setupAndroidCiWorkflow(projectId: String) {
         val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
+        _uiState.update {
+            it.copy(
+                gitCiInitialTab = 2,
+                selectedGitProjectId = proj.id
+            )
+        }
         viewModelScope.launch {
             val branch = settings.value.githubBranch.ifBlank { "main" }
+            val projDir = File(proj.directoryPath)
             val isTkStudioSelf = proj.packageId == "com.tkofficial.tkstudio" ||
                 proj.name.replace("_", " ").contains("tk studio", ignoreCase = true)
+
+            if (!isTkStudioSelf && (proj.type == ProjectType.JAVA_ANDROID || proj.type == ProjectType.ANDROID_KOTLIN)) {
+                val scaffoldRes = withContext(Dispatchers.IO) {
+                    val res = com.example.data.tkgit.TkGitBuildScaffolderEngine.scaffoldProjectBuildFiles(
+                        projectDir = projDir,
+                        project = proj,
+                        overwriteExisting = false
+                    )
+                    if (!File(projDir, ".tkstudio_git").exists()) {
+                        LocalGitEngine.initRepo(projDir, branch)
+                    }
+                    res
+                }
+                refreshLocalGit(proj)
+                refreshProjectsOnly()
+                val msg = if (scaffoldRes.createdFiles.isEmpty()) {
+                    "Gradle + .github/workflows/tk_android_ci.yml ready for '${proj.name}'"
+                } else {
+                    "Auto-set up ${scaffoldRes.createdFiles.size} build/CI file(s) for '${proj.name}'"
+                }
+                showMessage(msg, title = "GitHub CI Ready")
+                return@launch
+            }
+
+            val existingTkCi = File(projDir, ".github/workflows/tk_android_ci.yml")
+            if (existingTkCi.exists() && !isTkStudioSelf) {
+                refreshLocalGit(proj)
+                showMessage("Existing .github/workflows/tk_android_ci.yml ready for '${proj.name}'", title = "GitHub CI Ready")
+                return@launch
+            }
+
             val yaml = withContext(Dispatchers.IO) {
                 WorkflowBuilderEngine.buildWorkflowYaml(
                     template = WorkflowBuilderEngine.WorkflowTemplate.ANDROID_GRADLE,
                     branch = branch,
-                    enablePushTrigger = isTkStudioSelf,
+                    enablePushTrigger = true,
                     enablePullRequest = true,
                     javaVersion = if (isTkStudioSelf) "21" else "17",
                     aabOnly = false
                 )
             }
             WorkflowBuilderEngine.writeWorkflowSafely(
-                File(proj.directoryPath),
+                projDir,
                 WorkflowBuilderEngine.WorkflowTemplate.ANDROID_GRADLE.fileName,
                 yaml
             ).onSuccess {
@@ -3134,6 +3288,153 @@ run_module()
                 showMessage("Created .github/workflows/android-ci.yml for '${proj.name}'")
             }.onFailure { err ->
                 showMessage("Workflow setup failed: ${err.message}", isError = true)
+            }
+        }
+    }
+
+    fun pushAndTriggerGitHubBuild(
+        project: ProjectMetadata,
+        onNeedsGitHubSetup: (() -> Unit)? = null
+    ) {
+        val s = settings.value
+        viewModelScope.launch {
+            val token = credentialStore.readGitHubToken()
+            val owner = s.githubOwner.trim()
+            val repo = s.githubRepo.trim()
+            val branch = s.githubBranch.trim().ifBlank { "main" }
+            if (token.isBlank() || owner.isBlank() || repo.isBlank()) {
+                val errMsg = "Connect your GitHub account or configure owner/repo + token first to run cloud builds."
+                _uiState.update {
+                    it.copy(
+                        isCloudBuildingGitHub = false,
+                        cloudBuildStatusText = "",
+                        gitCiInitialTab = 2,
+                        selectedGitProjectId = project.id,
+                        gitCiError = errMsg
+                    )
+                }
+                showMessage(errMsg, isError = true, title = "GitHub Setup Required")
+                onNeedsGitHubSetup?.invoke()
+                return@launch
+            }
+
+            val projDir = File(project.directoryPath)
+            if (!projDir.exists() || !projDir.isDirectory) {
+                val errMsg = "Project directory not found on disk: ${project.name}"
+                _uiState.update { it.copy(isCloudBuildingGitHub = false, cloudBuildStatusText = "", gitCiError = errMsg) }
+                showMessage(errMsg, isError = true, title = "Build Failed")
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    isCloudBuildingGitHub = true,
+                    isPushingOrCloningGit = true,
+                    cloudBuildStatusText = "Preparing Gradle & GitHub Actions workflow files...",
+                    selectedGitProjectId = project.id,
+                    gitCiError = null
+                )
+            }
+            showTopBanner("GitHub Cloud Build", "Preparing ${project.name} for CI build...", isProgress = true)
+
+            val missingBefore = withContext(Dispatchers.IO) {
+                com.example.data.tkgit.TkGitBuildScaffolderEngine.inspectMissingBuildFiles(projDir, project.type)
+            }
+            if (missingBefore.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    com.example.data.tkgit.TkGitBuildScaffolderEngine.scaffoldProjectBuildFiles(
+                        projectDir = projDir,
+                        project = project,
+                        overwriteExisting = false
+                    )
+                }
+                refreshProjectsOnly()
+            }
+            withContext(Dispatchers.IO) {
+                if (!File(projDir, ".tkstudio_git").exists()) {
+                    LocalGitEngine.initRepo(projDir, branch)
+                }
+            }
+
+            _uiState.update { it.copy(cloudBuildStatusText = "Pushing project source to $owner/$repo@$branch...") }
+            val commitMsg = "Build ${project.name} via TK Studio GitHub CI"
+            val pushRes = githubRepo.pushDirectoryViaGitTreeApi(
+                owner = owner,
+                repo = repo,
+                branch = branch,
+                token = token,
+                rootDir = projDir,
+                commitMessage = commitMsg,
+                onProgress = { done, total, rel ->
+                    if (done == 1 || done == total || done % 4 == 0) {
+                        val status = "Uploading $done/$total: $rel"
+                        _uiState.update { it.copy(cloudBuildStatusText = status) }
+                        showTopBanner("Pushing $done/$total", rel, isProgress = true)
+                    }
+                }
+            )
+
+            pushRes.onSuccess { (count, commitSha) ->
+                withContext(Dispatchers.IO) {
+                    LocalGitEngine.commitStaged(
+                        projectDir = projDir,
+                        message = commitMsg,
+                        authorName = s.gitAuthorName.ifBlank { "TK Studio" },
+                        authorEmail = s.gitAuthorEmail.ifBlank { "dev@tkstudio.local" },
+                        stageAllIfEmpty = true
+                    )
+                }
+                refreshLocalGit(project)
+                _uiState.update {
+                    it.copy(
+                        isPushingOrCloningGit = false,
+                        cloudBuildStatusText = "Pushed $count files ($commitSha). Checking GitHub Actions runner..."
+                    )
+                }
+                val config = GitRepoConfig(owner, repo, branch, true)
+                val overviewRes = githubRepo.fetchRepoOverview(config, token)
+                overviewRes.onSuccess { overview ->
+                    val rl = githubRepo.lastRateLimitRemaining?.let { r -> "Rate Limit: $r/${githubRepo.lastRateLimitTotal ?: 5000}" }
+                    _uiState.update { it.copy(githubOverview = overview, githubRateLimitInfo = rl) }
+                    val hasActiveRun = overview.runs.any { it.status == "queued" || it.status == "in_progress" }
+                    if (!hasActiveRun) {
+                        val targetWf = overview.workflows.firstOrNull {
+                            it.path.endsWith("tk_android_ci.yml", ignoreCase = true) ||
+                                it.path.endsWith("android-ci.yml", ignoreCase = true)
+                        } ?: overview.workflows.firstOrNull()
+                        if (targetWf != null) {
+                            githubRepo.triggerWorkflowDispatch(config, token, targetWf.id)
+                            _uiState.update {
+                                it.copy(cloudBuildStatusText = "Triggered '${targetWf.name}' on $owner/$repo. Polling status...")
+                            }
+                        } else {
+                            _uiState.update {
+                                it.copy(cloudBuildStatusText = "Pushed $count files. Waiting for GitHub Actions workflow registration...")
+                            }
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(cloudBuildStatusText = "GitHub Actions build running on $owner/$repo@$branch. Polling status...")
+                        }
+                    }
+                }
+                _uiState.update { it.copy(isCloudBuildingGitHub = false) }
+                toggleCiPolling(true)
+                val msg = "Pushed $count file(s) to $owner/$repo@$branch ($commitSha) — GitHub Actions CI started."
+                showMessage(msg, title = "Cloud Build Started")
+                notificationManager.postTaskNotification(2007, "GitHub CI Started", msg, "git")
+            }.onFailure { err ->
+                val errMsg = err.message ?: "Failed to push project to GitHub."
+                _uiState.update {
+                    it.copy(
+                        isCloudBuildingGitHub = false,
+                        isPushingOrCloningGit = false,
+                        cloudBuildStatusText = "",
+                        gitCiError = errMsg
+                    )
+                }
+                showMessage("Cloud build push failed: $errMsg", isError = true, title = "Cloud Build Failed")
+                notificationManager.postTaskNotification(2007, "GitHub CI Failed", errMsg, "git")
             }
         }
     }
@@ -4080,6 +4381,9 @@ run_module()
                 val apkInside = if (extractDir.exists()) {
                     extractDir.walkTopDown().firstOrNull { it.isFile && it.extension.equals("apk", ignoreCase = true) }
                 } else null
+                val aabInside = if (extractDir.exists()) {
+                    extractDir.walkTopDown().firstOrNull { it.isFile && it.extension.equals("aab", ignoreCase = true) }
+                } else null
                 val cacheKey = "${zip.absolutePath}:${zip.lastModified()}:${zip.length()}"
                 val sha = artifactHashCache.getOrPut(cacheKey) {
                     val md = MessageDigest.getInstance("SHA-256")
@@ -4101,7 +4405,8 @@ run_module()
                     sha256 = sha,
                     downloadedAt = zip.lastModified(),
                     extractedDirPath = extractDir.takeIf { it.exists() }?.absolutePath,
-                    extractedApkPath = apkInside?.absolutePath
+                    extractedApkPath = apkInside?.absolutePath,
+                    extractedAabPath = aabInside?.absolutePath
                 )
             }
     }

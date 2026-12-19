@@ -369,8 +369,28 @@ fun LiveCodingScreen(
                             }
                         )
                         state.liveProjectFiles.forEach { file ->
+                            val parentDir = file.relativePath.substringBeforeLast('/', "")
                             DropdownMenuItem(
-                                text = { Text(file.relativePath) },
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = file.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = p.text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (parentDir.isNotEmpty()) {
+                                            Text(
+                                                text = parentDir,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = p.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                },
                                 onClick = {
                                     showFileDropdown = false
                                     onOpenFile(activeProject.id, file)

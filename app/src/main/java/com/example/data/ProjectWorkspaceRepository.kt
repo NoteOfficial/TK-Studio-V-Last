@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.model.GitCommitRecord
 import com.example.model.GitDiffFile
+import com.example.model.ProjectCreationOptions
 import com.example.model.ProjectMetadata
 import com.example.model.ProjectType
 import com.example.model.WorkspaceNode
@@ -214,10 +215,11 @@ class ProjectWorkspaceRepository(private val context: Context) {
     suspend fun createProject(
         name: String,
         type: ProjectType,
-        packageId: String = ""
+        packageId: String = "",
+        options: ProjectCreationOptions = ProjectCreationOptions()
     ): ProjectMetadata = withContext(Dispatchers.IO) {
         val cleanName = name.trim().ifEmpty { "Untitled Project" }
-        val resolvedPkg = packageId.trim().takeIf { it.isNotBlank() } ?: run {
+        val resolvedPkgInput = packageId.trim().takeIf { it.isNotBlank() } ?: run {
             val slug = cleanName.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" }
                 .let { if (it.first().isDigit()) "app$it" else it }
             "com.tkofficial.$slug"
@@ -227,36 +229,13 @@ class ProjectWorkspaceRepository(private val context: Context) {
         val dir = File(projectsDir, safeFolder).apply { mkdirs() }
         val now = System.currentTimeMillis()
 
-        val entryFile = when (type) {
-            ProjectType.WEB_APP -> {
-                writeWebStarter(dir, cleanName)
-                "index.html"
-            }
-            ProjectType.WEB_TO_APK -> {
-                writeWebToApkStarter(dir, cleanName, resolvedPkg)
-                "www/index.html"
-            }
-            ProjectType.ANDROID_KOTLIN -> {
-                writeKotlinStarter(dir, cleanName, resolvedPkg)
-                "app/src/main/java/MainActivity.kt"
-            }
-            ProjectType.NEXT_JS -> {
-                writeNextJsStarter(dir, cleanName)
-                "src/app/page.tsx"
-            }
-            ProjectType.JAVA_ANDROID -> {
-                writeJavaAndroidStarter(dir, cleanName, resolvedPkg)
-                "app/src/main/java/MainActivity.java"
-            }
-            ProjectType.PYTHON -> {
-                writePythonStarter(dir, cleanName)
-                "main.py"
-            }
-            ProjectType.BLANK -> {
-                File(dir, "README.md").writeText("# $cleanName\nCreated in TK Studio.\n")
-                "README.md"
-            }
-        }
+        val scaffolded = ProjectTemplateScaffolder.scaffoldProject(
+            dir = dir,
+            title = cleanName,
+            type = type,
+            packageId = resolvedPkgInput,
+            options = options
+        )
 
         val stats = computeDirStats(dir)
         val meta = ProjectMetadata(
@@ -268,8 +247,8 @@ class ProjectWorkspaceRepository(private val context: Context) {
             updatedAt = now,
             sizeBytes = stats.first,
             fileCount = stats.second,
-            entryFile = entryFile,
-            packageId = resolvedPkg
+            entryFile = scaffolded.entryFile,
+            packageId = scaffolded.packageId
         )
         val all = readIndexList().toMutableList().apply { add(0, meta) }
         saveIndexList(all)
@@ -975,340 +954,5 @@ class ProjectWorkspaceRepository(private val context: Context) {
             })
         }
         indexFile.writeText(arr.toString(2))
-    }
-
-    private fun writeWebStarter(dir: File, title: String) {
-        File(dir, "index.html").writeText(
-            """
-            <!DOCTYPE html>
-            <html lang="en">
-            <head>
-              <meta charset="UTF-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-              <title>$title</title>
-              <link rel="stylesheet" href="styles.css" />
-            </head>
-            <body>
-              <main class="shell">
-                <div class="badge">TK STUDIO LIVE</div>
-                <h1>$title</h1>
-                <p>Edit HTML, CSS, or JavaScript in Live Coding to see real-time updates.</p>
-                <button id="pulseBtn">Run Diagnostic Ping</button>
-                <pre id="output">Ready.</pre>
-              </main>
-              <script src="app.js"></script>
-            </body>
-            </html>
-            """.trimIndent()
-        )
-        File(dir, "styles.css").writeText(
-            """
-            :root {
-              --bg: #080a12;
-              --card: rgba(19, 26, 42, 0.85);
-              --primary: #4169ff;
-              --cyan: #31d7f5;
-              --text: #f4f7ff;
-            }
-            * { box-sizing: border-box; }
-            body {
-              margin: 0; min-height: 100vh; display: grid; place-items: center;
-              background: radial-gradient(circle at top right, #162247, var(--bg));
-              color: var(--text); font-family: system-ui, sans-serif; padding: 20px;
-            }
-            .shell {
-              width: 100%; max-width: 420px; padding: 24px; border-radius: 22px;
-              background: var(--card); border: 1px solid rgba(88, 124, 255, 0.35);
-              box-shadow: 0 20px 45px rgba(0, 0, 0, 0.45);
-            }
-            .badge {
-              display: inline-block; font-size: 11px; letter-spacing: 0.12em;
-              color: var(--cyan); margin-bottom: 10px; font-weight: 700;
-            }
-            button {
-              width: 100%; padding: 14px; border: 0; border-radius: 14px;
-              background: linear-gradient(135deg, var(--primary), #587cff);
-              color: #fff; font-weight: 600; cursor: pointer; margin-top: 12px;
-            }
-            pre {
-              margin-top: 14px; padding: 12px; border-radius: 12px;
-              background: rgba(8, 10, 18, 0.75); color: #3be7a7; font-size: 12px;
-            }
-            """.trimIndent()
-        )
-        File(dir, "app.js").writeText(
-            """
-            const btn = document.getElementById('pulseBtn');
-            const out = document.getElementById('output');
-            let count = 0;
-            btn?.addEventListener('click', () => {
-              count += 1;
-              const msg = `Ping #${'$'}{count} @ ${'$'}{new Date().toLocaleTimeString()}`;
-              out.textContent = msg;
-              console.log('[TK Preview]', msg);
-            });
-            """.trimIndent()
-        )
-    }
-
-    private fun writeWebToApkStarter(dir: File, title: String, packageId: String) {
-        val www = File(dir, "www").apply { mkdirs() }
-        writeWebStarter(www, title)
-        File(dir, "app.config.json").writeText(
-            JSONObject().apply {
-                put("appName", title)
-                put("packageId", packageId)
-                put("versionName", "1.0.0")
-                put("versionCode", 1)
-                put("entryUrl", "www/index.html")
-                put("minSdk", 24)
-                put("targetSdk", 36)
-            }.toString(2)
-        )
-    }
-
-    private fun writeKotlinStarter(dir: File, title: String, packageId: String) {
-        val src = File(dir, "app/src/main/java").apply { mkdirs() }
-        File(src, "MainActivity.kt").writeText(
-            """
-            package $packageId
-
-            import android.os.Bundle
-            import android.widget.Toast
-            import androidx.activity.ComponentActivity
-            import androidx.activity.compose.setContent
-            import androidx.compose.foundation.layout.Arrangement
-            import androidx.compose.foundation.layout.Column
-            import androidx.compose.foundation.layout.Row
-            import androidx.compose.foundation.layout.fillMaxSize
-            import androidx.compose.foundation.layout.fillMaxWidth
-            import androidx.compose.foundation.layout.padding
-            import androidx.compose.material3.Button
-            import androidx.compose.material3.MaterialTheme
-            import androidx.compose.material3.OutlinedTextField
-            import androidx.compose.material3.Scaffold
-            import androidx.compose.material3.Switch
-            import androidx.compose.material3.Text
-            import androidx.compose.material3.TopAppBar
-            import androidx.compose.runtime.Composable
-            import androidx.compose.runtime.getValue
-            import androidx.compose.runtime.mutableIntStateOf
-            import androidx.compose.runtime.mutableStateOf
-            import androidx.compose.runtime.remember
-            import androidx.compose.runtime.setValue
-            import androidx.compose.ui.Alignment
-            import androidx.compose.ui.Modifier
-            import androidx.compose.ui.platform.LocalContext
-            import androidx.compose.ui.unit.dp
-
-            class MainActivity : ComponentActivity() {
-                override fun onCreate(savedInstanceState: Bundle?) {
-                    super.onCreate(savedInstanceState)
-                    setContent {
-                        MainScreen()
-                    }
-                }
-            }
-
-            @Composable
-            fun MainScreen() {
-                val context = LocalContext.current
-                var messageInput by remember { mutableStateOf("") }
-                var liveNotifications by remember { mutableStateOf(true) }
-                var tapCount by remember { mutableIntStateOf(0) }
-
-                Scaffold(
-                    topBar = {
-                        TopAppBar(title = { Text("$title") })
-                    }
-                ) { padding ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(padding)
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("Kotlin Jetpack Compose workspace ready.", style = MaterialTheme.typography.bodyLarge)
-                        OutlinedTextField(
-                            value = messageInput,
-                            onValueChange = { messageInput = it },
-                            label = { Text("Quick Note") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Live Notifications")
-                            Switch(
-                                checked = liveNotifications,
-                                onCheckedChange = { liveNotifications = it }
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                tapCount++
-                                Toast.makeText(context, "Action triggered (${'$'}tapCount)", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Run Action")
-                        }
-                    }
-                }
-            }
-            """.trimIndent()
-        )
-        File(dir, "app/src/main").mkdirs()
-        File(dir, "app/src/main/AndroidManifest.xml").writeText(
-            """
-            <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-                package="$packageId">
-                <application android:label="$title">
-                    <activity
-                        android:name=".MainActivity"
-                        android:exported="true">
-                        <intent-filter>
-                            <action android:name="android.intent.action.MAIN" />
-                            <category android:name="android.intent.category.LAUNCHER" />
-                        </intent-filter>
-                    </activity>
-                </application>
-            </manifest>
-            """.trimIndent()
-        )
-    }
-
-    private fun writeNextJsStarter(dir: File, title: String) {
-        val appDir = File(dir, "src/app").apply { mkdirs() }
-        File(appDir, "page.tsx").writeText(
-            """
-            'use client';
-            import { useState } from 'react';
-
-            export default function HomePage() {
-              const [count, setCount] = useState(0);
-
-              return (
-                <main className="p-6 flex flex-col gap-4">
-                  <div className="tk-next-card">
-                    <div className="text-sm font-semibold" style={{ color: '#38bdf8' }}>NEXT.JS LIVE</div>
-                    <h1 className="text-2xl font-bold">$title</h1>
-                    <p className="text-sm">Interactive React + TSX compiled live inside TK Studio.</p>
-                    <button onClick={() => setCount(count + 1)}>
-                      Tap Counter: {count}
-                    </button>
-                  </div>
-                </main>
-              );
-            }
-            """.trimIndent()
-        )
-        File(appDir, "globals.css").writeText(
-            """
-            body { background: radial-gradient(circle at top right, #0e2444, #07131d); }
-            """.trimIndent()
-        )
-        File(dir, "next.config.mjs").writeText(
-            """
-            const nextConfig = { output: 'export' };
-            export default nextConfig;
-            """.trimIndent()
-        )
-        File(dir, "package.json").writeText(
-            JSONObject().apply {
-                put("name", title.lowercase().replace(Regex("[^a-z0-9-]"), "-").ifBlank { "tk-next-app" })
-                put("version", "1.0.0")
-                put("private", true)
-            }.toString(2)
-        )
-    }
-
-    private fun writeJavaAndroidStarter(dir: File, title: String, packageId: String) {
-        val src = File(dir, "app/src/main/java").apply { mkdirs() }
-        File(src, "MainActivity.java").writeText(
-            """
-            package $packageId;
-
-            import android.os.Bundle;
-            import android.widget.Button;
-            import android.widget.EditText;
-            import android.widget.LinearLayout;
-            import android.widget.TextView;
-            import android.widget.Toast;
-            import androidx.appcompat.app.AppCompatActivity;
-
-            public class MainActivity extends AppCompatActivity {
-                @Override
-                protected void onCreate(Bundle savedInstanceState) {
-                    super.onCreate(savedInstanceState);
-                    LinearLayout layout = new LinearLayout(this);
-                    layout.setOrientation(LinearLayout.VERTICAL);
-
-                    TextView heading = new TextView(this);
-                    heading.setText("$title");
-                    layout.addView(heading);
-
-                    TextView subtitle = new TextView(this);
-                    subtitle.setText("Java Android interactive workspace ready.");
-                    layout.addView(subtitle);
-
-                    EditText input = new EditText(this);
-                    input.setHint("Enter command or note");
-                    layout.addView(input);
-
-                    Button runBtn = new Button(this);
-                    runBtn.setText("Run Java Action");
-                    runBtn.setOnClickListener(v ->
-                        Toast.makeText(this, "Executed $title", Toast.LENGTH_SHORT).show()
-                    );
-                    layout.addView(runBtn);
-
-                    setContentView(layout);
-                }
-
-                public static void main(String[] args) {
-                    String app = "$title";
-                    int build = 1;
-                    System.out.println("Running " + app + " (build " + build + ")");
-                }
-            }
-            """.trimIndent()
-        )
-        File(dir, "app/src/main").mkdirs()
-        File(dir, "app/src/main/AndroidManifest.xml").writeText(
-            """
-            <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-                package="$packageId">
-                <application android:label="$title">
-                    <activity
-                        android:name=".MainActivity"
-                        android:exported="true">
-                        <intent-filter>
-                            <action android:name="android.intent.action.MAIN" />
-                            <category android:name="android.intent.category.LAUNCHER" />
-                        </intent-filter>
-                    </activity>
-                </application>
-            </manifest>
-            """.trimIndent()
-        )
-    }
-
-    private fun writePythonStarter(dir: File, title: String) {
-        File(dir, "main.py").writeText(
-            """
-            # $title — TK Studio Python Workspace
-            def greet(name):
-                return f"Hello, {name}!"
-
-            items = ["APK", "AAB", "Live Code"]
-            print(greet("$title"))
-            for i in range(len(items)):
-                print(f"Module {i + 1}: {items[i]}")
-            """.trimIndent()
-        )
     }
 }

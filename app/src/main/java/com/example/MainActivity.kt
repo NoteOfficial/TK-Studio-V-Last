@@ -501,6 +501,7 @@ fun TKStudioAppRoot(
                                         state = uiState,
                                         settings = settings,
                                         onCreateProject = viewModel::createProject,
+                                        onCreateProjectWithOptions = viewModel::createProjectWithOptions,
                                         onImportZip = viewModel::importZipProject,
                                         onCancelImport = viewModel::cancelImport,
                                         onOpenProjectInLiveCoding = { id -> viewModel.selectLiveCodingProject(id) },
@@ -540,6 +541,7 @@ fun TKStudioAppRoot(
                                     ProjectScreen(
                                         state = uiState,
                                         onCreateProject = viewModel::createProject,
+                                        onCreateProjectWithOptions = viewModel::createProjectWithOptions,
                                         onImportZip = viewModel::importZipProject,
                                         onCancelImport = viewModel::cancelImport,
                                         onExportZip = viewModel::exportProjectZip,
@@ -571,8 +573,16 @@ fun TKStudioAppRoot(
                                         onToggleMultiSelect = viewModel::toggleExplorerMultiSelect,
                                         onToggleNodeSelect = viewModel::toggleExplorerNodeSelection,
                                         onCreateExplorerEntry = viewModel::createExplorerEntry,
+                                        onCreateExplorerEntryInDir = viewModel::createExplorerEntryInDir,
                                         onRenameExplorerNode = viewModel::renameExplorerNode,
                                         onDeleteSelectedNodes = viewModel::deleteSelectedExplorerNodes,
+                                        onDeleteExplorerNode = viewModel::deleteExplorerNode,
+                                        onScaffoldProjectBuildFiles = viewModel::scaffoldExplorerProjectBuildFiles,
+                                        onGitHubBuildProject = { proj ->
+                                            viewModel.selectBuildProject(proj.id)
+                                            viewModel.openGitHubBuildHub(proj.id)
+                                            navController.navigate(StudioRoutes.ROUTE_GIT_CI)
+                                        },
                                         onImportFileToExplorer = viewModel::importFileIntoExplorer
                                     )
                                 }
@@ -773,7 +783,21 @@ fun TKStudioAppRoot(
                                         onOpenToolchain = { navController.navigate(StudioRoutes.ROUTE_TOOLCHAIN) },
                                         onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
                                         onShowMessage = { msg -> viewModel.showMessage(msg) },
-                                        onBack = { navController.popBackStack() }
+                                        onBack = { navController.popBackStack() },
+                                        settings = settings,
+                                        onAutoSetupBuildFiles = viewModel::scaffoldExplorerProjectBuildFiles,
+                                        onPushAndBuildOnGitHub = { proj ->
+                                            viewModel.pushAndTriggerGitHubBuild(proj) {
+                                                navController.navigate(StudioRoutes.ROUTE_GIT_CI)
+                                            }
+                                        },
+                                        onOpenGitHubHub = { projId ->
+                                            viewModel.openGitHubBuildHub(projId)
+                                            navController.navigate(StudioRoutes.ROUTE_GIT_CI)
+                                        },
+                                        onRefreshGitHubRemote = viewModel::fetchGitHubRemote,
+                                        onFetchCiRunLogs = viewModel::fetchCiRunLogs,
+                                        onDownloadCiArtifact = viewModel::downloadCiArtifact
                                     )
                                 }
 
@@ -834,7 +858,10 @@ fun TKStudioAppRoot(
                                         onTriggerWorkflow = viewModel::triggerWorkflow,
                                         onRerunOrCancelRun = viewModel::rerunOrCancelCiRun,
                                         onBack = { navController.popBackStack() },
-                                        onUploadZipAndPush = viewModel::uploadZipAndPushToGitHub
+                                        onUploadZipAndPush = viewModel::uploadZipAndPushToGitHub,
+                                        onInstallArtifactApk = { file -> viewModel.requestApkInstall(context, file) },
+                                        onPushAndBuildProject = { proj -> viewModel.pushAndTriggerGitHubBuild(proj) },
+                                        onConsumeInitialTab = viewModel::consumeGitCiInitialTab
                                     )
                                 }
 

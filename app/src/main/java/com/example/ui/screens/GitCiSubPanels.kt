@@ -537,7 +537,10 @@ fun LazyListScope.githubRemoteCiTabItems(
     onDownloadLocalArtifact: (File) -> Unit,
     onDeleteArtifact: (DownloadedArtifactRecord) -> Unit,
     onRequestReleaseDialog: () -> Unit,
-    onUploadZipAndPush: (Uri, String, String, String, String) -> Unit = { _, _, _, _, _ -> }
+    onUploadZipAndPush: (Uri, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    onInstallArtifactApk: ((File) -> Unit)? = null,
+    activeProject: ProjectMetadata? = null,
+    onPushAndBuildProject: ((ProjectMetadata) -> Unit)? = null
 ) {
     item {
         val p = StudioTheme.palette
@@ -827,6 +830,25 @@ fun LazyListScope.githubRemoteCiTabItems(
                         onClick = { onTogglePolling(!state.isPollingCi) }
                     )
                 }
+                if (activeProject != null && onPushAndBuildProject != null) {
+                    Spacer(Modifier.height(10.dp))
+                    StudioPrimaryButton(
+                        text = if (state.isCloudBuildingGitHub) "Pushing to GitHub..." else "Push '${activeProject.name}' & Build APK + AAB",
+                        icon = Icons.Rounded.CloudUpload,
+                        enabled = !state.isCloudBuildingGitHub && !state.isPushingOrCloningGit,
+                        onClick = { onPushAndBuildProject(activeProject) },
+                        modifier = Modifier.fillMaxWidth().testTag("git_ci_push_build_project_button")
+                    )
+                }
+                if (state.cloudBuildStatusText.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        state.cloudBuildStatusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = p.cyan
+                    )
+                }
             }
         }
         if (ov.workflows.isNotEmpty()) {
@@ -904,6 +926,7 @@ fun LazyListScope.githubRemoteCiTabItems(
         items(state.downloadedArtifacts, key = { it.localPath }) { rec ->
             DownloadedArtifactCard(
                 record = rec,
+                onInstallApk = onInstallArtifactApk,
                 onInspectApk = onInspectArtifactApk,
                 onDownloadLocal = onDownloadLocalArtifact,
                 onDelete = { onDeleteArtifact(rec) }
@@ -915,6 +938,7 @@ fun LazyListScope.githubRemoteCiTabItems(
 @Composable
 private fun DownloadedArtifactCard(
     record: DownloadedArtifactRecord,
+    onInstallApk: ((File) -> Unit)? = null,
     onInspectApk: (File) -> Unit,
     onDownloadLocal: (File) -> Unit,
     onDelete: () -> Unit
@@ -926,26 +950,35 @@ private fun DownloadedArtifactCard(
         Text("${formatBytes(record.sizeBytes)} • SHA-256: ${record.sha256.take(16)}...", style = MaterialTheme.typography.labelSmall, color = p.cyan)
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-            val targetFile = File(record.extractedApkPath ?: record.localPath)
+            val targetFile = File(record.extractedApkPath ?: record.extractedAabPath ?: record.localPath)
             if (targetFile.exists()) {
                 if (targetFile.extension.equals("apk", ignoreCase = true)) {
                     StudioPrimaryButton(
                         text = "Install APK",
                         icon = Icons.Rounded.InstallMobile,
                         onClick = {
-                            runCatching {
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", targetFile)
-                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(uri, "application/vnd.android.package-archive")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (onInstallApk != null) {
+                                onInstallApk(targetFile)
+                            } else {
+                                runCatching {
+                                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", targetFile)
+                                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(uri, "application/vnd.android.package-archive")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(intent)
                                 }
-                                context.startActivity(intent)
                             }
                         }
                     )
                 }
+                val downloadLabel = when (targetFile.extension.lowercase()) {
+                    "apk" -> "Download APK"
+                    "aab" -> "Save AAB"
+                    else -> "Save to Downloads"
+                }
                 StudioSecondaryButton(
-                    text = if (targetFile.extension.equals("apk", ignoreCase = true)) "Download APK" else "Save to Downloads",
+                    text = downloadLabel,
                     icon = Icons.Rounded.Download,
                     onClick = { onDownloadLocal(targetFile) }
                 )
@@ -961,7 +994,7 @@ private fun DownloadedArtifactCard(
                 text = "Share",
                 icon = Icons.Rounded.Share,
                 onClick = {
-                    val f = File(record.extractedApkPath ?: record.localPath)
+                    val f = File(record.extractedApkPath ?: record.extractedAabPath ?: record.localPath)
                     if (f.exists()) {
                         runCatching {
                             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)

@@ -62,6 +62,9 @@ object WorkflowBuilderEngine {
             }
         }.trimEnd()
 
+        fun gradleRunStep(taskArgs: String): String =
+            "if [ -f \"./gradle/wrapper/gradle-wrapper.jar\" ]; then chmod +x gradlew && ./gradlew $taskArgs; else gradle $taskArgs; fi"
+
         return when (template) {
             WorkflowTemplate.ANDROID_GRADLE -> buildString {
                 appendLine(if (aabOnly) "name: TK Studio Android CI" else "name: Android Gradle CI")
@@ -81,9 +84,11 @@ object WorkflowBuilderEngine {
                 appendLine("          distribution: temurin")
                 appendLine("          java-version: $cleanJava")
                 appendLine("      - uses: gradle/actions/setup-gradle@v4")
+                appendLine("        with:")
+                appendLine("          gradle-version: '8.9'")
                 if (includeTests) {
                     appendLine("      - name: Run JVM Unit Tests")
-                    appendLine("        run: chmod +x gradlew && ./gradlew testDebugUnitTest")
+                    appendLine("        run: ${gradleRunStep("testDebugUnitTest")}")
                     appendLine("      - name: Upload Unit Test Reports")
                     appendLine("        if: always()")
                     appendLine("        uses: actions/upload-artifact@v4")
@@ -94,7 +99,7 @@ object WorkflowBuilderEngine {
                 }
                 if (aabOnly) {
                     appendLine("      - name: Build Android App Bundle (AAB Only)")
-                    appendLine("        run: chmod +x gradlew && ./gradlew :app:bundleDebug --stacktrace")
+                    appendLine("        run: ${gradleRunStep(":app:bundleDebug --stacktrace")}")
                     appendLine("      - name: Upload Debug AAB Artifact")
                     appendLine("        uses: actions/upload-artifact@v4")
                     appendLine("        with:")
@@ -102,7 +107,7 @@ object WorkflowBuilderEngine {
                     appendLine("          path: app/build/outputs/bundle/debug/*.aab")
                 } else {
                     appendLine("      - name: Assemble Debug APK & App Bundle (AAB)")
-                    appendLine("        run: chmod +x gradlew && ./gradlew assembleDebug bundleDebug")
+                    appendLine("        run: ${gradleRunStep("assembleDebug bundleDebug")}")
                     appendLine("      - name: Package Verified .DEX + Manifest Inspect ZIP")
                     appendLine("        run: |")
                     appendLine("          mkdir -p dex-bundle")
@@ -145,8 +150,10 @@ object WorkflowBuilderEngine {
                 appendLine("          distribution: temurin")
                 appendLine("          java-version: $cleanJava")
                 appendLine("      - uses: gradle/actions/setup-gradle@v4")
+                appendLine("        with:")
+                appendLine("          gradle-version: '8.9'")
                 appendLine("      - name: Run Unit Tests")
-                appendLine("        run: chmod +x gradlew && ./gradlew testDebugUnitTest")
+                appendLine("        run: ${gradleRunStep("testDebugUnitTest")}")
                 appendLine("      - name: Upload Test Reports")
                 appendLine("        if: always()")
                 appendLine("        uses: actions/upload-artifact@v4")
@@ -195,9 +202,11 @@ object WorkflowBuilderEngine {
                 appendLine("          distribution: temurin")
                 appendLine("          java-version: $cleanJava")
                 appendLine("      - uses: gradle/actions/setup-gradle@v4")
+                appendLine("        with:")
+                appendLine("          gradle-version: '8.9'")
                 if (includeTests) {
                     appendLine("      - name: Verify Tests Before Signing")
-                    appendLine("        run: chmod +x gradlew && ./gradlew testDebugUnitTest")
+                    appendLine("        run: ${gradleRunStep("testDebugUnitTest")}")
                 }
                 appendLine("      - name: Build Signed Release APK & App Bundle (AAB)")
                 if (includeSigningSecretsOnRelease) {
@@ -207,7 +216,7 @@ object WorkflowBuilderEngine {
                     appendLine("          SIGNING_KEY_ALIAS: \${{ secrets.SIGNING_KEY_ALIAS }}")
                     appendLine("          SIGNING_KEY_PASSWORD: \${{ secrets.SIGNING_KEY_PASSWORD }}")
                 }
-                appendLine("        run: chmod +x gradlew && ./gradlew assembleRelease bundleRelease")
+                appendLine("        run: ${gradleRunStep("assembleRelease bundleRelease")}")
                 appendLine("      - name: Package Verified Release .DEX Bundle ZIP")
                 appendLine("        run: |")
                 appendLine("          mkdir -p dex-bundle")
