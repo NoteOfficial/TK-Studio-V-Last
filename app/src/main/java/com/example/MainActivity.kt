@@ -109,6 +109,7 @@ import com.example.ui.screens.AutoFixBuildErrorDialog
 import com.example.ui.screens.BackupRevisionScreen
 import com.example.ui.screens.BuildCenterScreen
 import com.example.ui.screens.BuildCompletedDialog
+import com.example.ui.screens.BuildSystemHubScreen
 import com.example.ui.screens.GitCiScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveCodingScreen
@@ -137,6 +138,7 @@ object StudioRoutes {
     const val ROUTE_SETTINGS = "settings"
     const val ROUTE_MY_APPLICATIONS = "my_applications"
     const val ROUTE_BUILD_CENTER = "build_center"
+    const val ROUTE_BUILD_SYSTEM_HUB = "build_system_hub"
     const val ROUTE_TOOLCHAIN = "toolchain"
     const val ROUTE_GIT_CI = "git_ci"
     const val ROUTE_SIGNING_WIZARD = "signing_wizard"
@@ -525,7 +527,10 @@ fun TKStudioAppRoot(
                                         onNavigateSettings = { openSettings(null) },
                                         onRestoreDraft = viewModel::restoreRecoveryDraft,
                                         onDismissDraft = viewModel::dismissRecoveryDraft,
-                                        onQuickBuild = { viewModel.quickBuildActiveProject() },
+                                        onNavigateManualBuild = {
+                                            viewModel.prepareManualBuild()
+                                            navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER)
+                                        },
                                         apkRepo = viewModel.apkRepo,
                                         onInstallApk = { file -> viewModel.requestApkInstall(context, file) },
                                         onDownloadApk = viewModel::downloadApkToDownloads,
@@ -797,7 +802,18 @@ fun TKStudioAppRoot(
                                         },
                                         onRefreshGitHubRemote = viewModel::fetchGitHubRemote,
                                         onFetchCiRunLogs = viewModel::fetchCiRunLogs,
-                                        onDownloadCiArtifact = viewModel::downloadCiArtifact
+                                        onDownloadCiArtifact = viewModel::downloadCiArtifact,
+                                        onResetManualConfig = viewModel::resetManualBuildConfig,
+                                        onOpenBuildSystemHub = { navController.navigate(StudioRoutes.ROUTE_BUILD_SYSTEM_HUB) }
+                                    )
+                                }
+
+                                composable(StudioRoutes.ROUTE_BUILD_SYSTEM_HUB) {
+                                    BuildSystemHubScreen(
+                                        projects = uiState.projects,
+                                        initialProjectId = uiState.selectedBuildProjectId,
+                                        onBack = { navController.popBackStack() },
+                                        onShowMessage = { msg -> viewModel.showMessage(msg) }
                                     )
                                 }
 
@@ -807,6 +823,7 @@ fun TKStudioAppRoot(
                                         onRefresh = viewModel::refreshToolchain,
                                         onSelfTest = viewModel::runToolchainSelfTest,
                                         onImportTool = viewModel::importToolchainFile,
+                                        onOpenBuildSystemHub = { navController.navigate(StudioRoutes.ROUTE_BUILD_SYSTEM_HUB) },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }

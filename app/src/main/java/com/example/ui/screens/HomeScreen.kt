@@ -119,7 +119,7 @@ fun HomeScreen(
     onNavigateSettings: () -> Unit,
     onRestoreDraft: (CrashRecoveryEntity) -> Unit,
     onDismissDraft: (String) -> Unit,
-    onQuickBuild: () -> Unit,
+    onNavigateManualBuild: () -> Unit = onNavigateBuildCenter,
     apkRepo: ApkToolRepository? = null,
     onInstallApk: ((File) -> Unit)? = null,
     onDownloadApk: (File, () -> Unit) -> Unit = { _, _ -> },
@@ -446,13 +446,12 @@ fun HomeScreen(
                     zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
                 },
                 QuickActionSpec(tr("Live Coding"), tr("5-Lang Live"), Icons.Rounded.Code, "live_coding", onClick = onNavigateLiveCoding),
-                QuickActionSpec(tr("Quick Build"), tr("APK & AAB"), Icons.Rounded.PlayArrow, "quick_build") {
+                QuickActionSpec(tr("Manual Build"), tr("Full Control"), Icons.Rounded.Tune, "manual_build") {
                     if (state.projects.isEmpty()) {
                         preselectedType = ProjectType.WEB_APP
                         showNewProjectDialog = true
                     } else {
-                        onQuickBuild()
-                        onNavigateBuildCenter()
+                        onNavigateManualBuild()
                     }
                 },
                 QuickActionSpec(tr("Web-to-APK"), tr("HTML Bundle"), Icons.Rounded.WebAsset, "web_to_apk") {

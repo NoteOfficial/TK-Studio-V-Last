@@ -44,6 +44,7 @@ fun ToolchainScreen(
     onRefresh: () -> Unit,
     onSelfTest: (String) -> Unit,
     onImportTool: (Uri) -> Unit,
+    onOpenBuildSystemHub: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -131,6 +132,16 @@ fun ToolchainScreen(
                         .testTag("verify_toolchain_button")
                 )
             }
+        }
+
+        item {
+            StudioSecondaryButton(
+                text = "Open 20-Engine Build Hub & Offline Kit",
+                onClick = onOpenBuildSystemHub,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("toolchain_open_build_hub_button")
+            )
         }
 
         if (state.isScanningToolchain) {

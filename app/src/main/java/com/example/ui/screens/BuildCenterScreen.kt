@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.data.ApkToolRepository
 import com.example.data.LocalStrings
+import com.example.data.ManualBuildValidator
 import com.example.data.tr
 import com.example.model.AppSettingsState
 import com.example.model.BuildConfigSpec
@@ -89,6 +90,7 @@ import com.example.ui.components.SoftSwitch
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioIconButton
 import com.example.ui.components.StudioPrimaryButton
+import com.example.ui.components.StudioSearchablePickerSheet
 import com.example.ui.components.StudioSecondaryButton
 import com.example.ui.components.TaskLoadingCard
 import com.example.ui.components.formatBytes
@@ -127,6 +129,8 @@ fun BuildCenterScreen(
     onRefreshGitHubRemote: () -> Unit = {},
     onFetchCiRunLogs: (Long) -> Unit = {},
     onDownloadCiArtifact: (CiArtifactInfo) -> Unit = {},
+    onResetManualConfig: () -> Unit = {},
+    onOpenBuildSystemHub: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val p = StudioTheme.palette
@@ -176,13 +180,22 @@ fun BuildCenterScreen(
     var showPasswordUnlockDialog by remember { mutableStateOf(false) }
 
     var showAllSteps by remember { mutableStateOf(false) }
+    var showProjectPicker by remember { mutableStateOf(false) }
     var logFilter by remember { mutableStateOf("ALL") }
     var logSearch by remember { mutableStateOf("") }
+
+    val manualValidation = remember(cfg, state.selectedBuildProfile, state.signingKeys) {
+        ManualBuildValidator.validate(cfg, state.selectedBuildProfile, state.signingKeys)
+    }
 
     fun triggerBuildFlow() {
         val activeCfg = if (state.selectedBuildMode == BuildMode.AUTO) {
             state.autoBuildProposal?.proposedConfig ?: cfg
         } else cfg
+        if (state.selectedBuildMode != BuildMode.AUTO && !manualValidation.isValid) {
+            onShowMessage("Fix Manual Build error: ${manualValidation.errorSummary}")
+            return
+        }
         if (activeCfg.signingAlias.isNotBlank()) {
             showPasswordUnlockDialog = true
         } else {
@@ -214,6 +227,30 @@ fun BuildCenterScreen(
             }
         }
 
+        item {
+            GlassCard(
+                glowAccent = p.cyan,
+                onClick = onOpenBuildSystemHub,
+                modifier = Modifier.testTag("open_build_system_hub_card")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(tr("TK Build System v2 • 20 Engines"), style = MaterialTheme.typography.titleSmall, color = p.text)
+                        Text(
+                            tr("Device telemetry, Offline Kit, 20-step planner, security audit & artifact verification"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.textSecondary
+                        )
+                    }
+                    StatusPill("OPEN", p.cyan)
+                }
+            }
+        }
+
         if (state.projects.isEmpty()) {
             item {
                 EmptyStateView(
@@ -226,7 +263,22 @@ fun BuildCenterScreen(
 
         // Project Selector
         item {
-            Text(tr("Target Project"), style = MaterialTheme.typography.titleMedium, color = p.text)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(tr("Target Project"), style = MaterialTheme.typography.titleMedium, color = p.text)
+                val activeCount = state.projects.count { !it.isArchived }
+                if (activeCount > 1) {
+                    SoftChip(
+                        label = "Browse ($activeCount)",
+                        selected = false,
+                        onClick = { showProjectPicker = true },
+                        modifier = Modifier.testTag("build_center_project_picker_button")
+                    )
+                }
+            }
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
@@ -360,290 +412,18 @@ fun BuildCenterScreen(
                     }
                 }
             } else {
-                GlassCard(glowAccent = p.primary, contentPadding = PaddingValues(14.dp)) {
-                    Text("${tr(state.selectedBuildMode.label)} ${tr("Configuration")}", style = MaterialTheme.typography.titleMedium, color = p.text)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = cfg.appName,
-                        onValueChange = { onUpdateConfig(cfg.copy(appName = it)) },
-                        label = { Text(tr("Application Name")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = cfg.packageId,
-                        onValueChange = { onUpdateConfig(cfg.copy(packageId = it)) },
-                        label = { Text(tr("Android Package ID")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    var versionCodeText by remember(selectedProj?.id, state.selectedBuildMode) {
-                        mutableStateOf(cfg.versionCode.toString())
-                    }
-                    var minSdkText by remember(selectedProj?.id, state.selectedBuildMode) {
-                        mutableStateOf(cfg.minSdk.toString())
-                    }
-                    var targetSdkText by remember(selectedProj?.id, state.selectedBuildMode) {
-                        mutableStateOf(cfg.targetSdk.toString())
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = cfg.versionName,
-                            onValueChange = { onUpdateConfig(cfg.copy(versionName = it)) },
-                            label = { Text(tr("Version Name")) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = versionCodeText,
-                            onValueChange = { v ->
-                                val digits = v.filter { it.isDigit() }.take(9)
-                                versionCodeText = digits
-                                digits.toIntOrNull()?.takeIf { it >= 1 }?.let { valid ->
-                                    onUpdateConfig(cfg.copy(versionCode = valid))
-                                }
-                            },
-                            label = { Text(tr("Version Code")) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("manual_version_code_input")
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = minSdkText,
-                            onValueChange = { v ->
-                                val digits = v.filter { it.isDigit() }.take(2)
-                                minSdkText = digits
-                                digits.toIntOrNull()?.takeIf { it in 21..36 }?.let { valid ->
-                                    val fixedTarget = cfg.targetSdk.coerceAtLeast(valid)
-                                    targetSdkText = fixedTarget.toString()
-                                    onUpdateConfig(cfg.copy(minSdk = valid, targetSdk = fixedTarget))
-                                }
-                            },
-                            label = { Text(tr("minSdk (21–36)")) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("manual_min_sdk_input")
-                        )
-                        OutlinedTextField(
-                            value = targetSdkText,
-                            onValueChange = { v ->
-                                val digits = v.filter { it.isDigit() }.take(2)
-                                targetSdkText = digits
-                                digits.toIntOrNull()?.takeIf { it in 24..36 }?.let { valid ->
-                                    onUpdateConfig(cfg.copy(targetSdk = valid.coerceAtLeast(cfg.minSdk)))
-                                }
-                            },
-                            label = { Text(tr("targetSdk (24–36)")) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("manual_target_sdk_input")
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(tr("Orientation"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("unspecified", "portrait", "landscape").forEach { ori ->
-                            SoftChip(label = ori, selected = cfg.orientation == ori, onClick = { onUpdateConfig(cfg.copy(orientation = ori)) })
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(tr("WebView JavaScript & DOM Storage"), style = MaterialTheme.typography.bodySmall, color = p.text)
-                        SoftSwitch(
-                            checked = cfg.enableJs && cfg.domStorage,
-                            onCheckedChange = { on -> onUpdateConfig(cfg.copy(enableJs = on, domStorage = on)) }
-                        )
-                    }
-                    OutlinedTextField(
-                        value = cfg.allowlistDomains,
-                        onValueChange = { onUpdateConfig(cfg.copy(allowlistDomains = it)) },
-                        label = { Text(tr("HTTPS Allowlist Domains (comma-separated)")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = cfg.wapUrl,
-                        onValueChange = { onUpdateConfig(cfg.copy(wapUrl = it)) },
-                        label = { Text(tr("Live HTTPS Website URL (Web-to-APK, optional)")) },
-                        placeholder = { Text("https://example.com") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("build_wap_url_input")
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = cfg.outputFileName,
-                        onValueChange = { onUpdateConfig(cfg.copy(outputFileName = it)) },
-                        label = { Text(tr("Custom Output Filename (optional)")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(tr("Custom App Icon (512px PNG)"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
-                    Spacer(Modifier.height(4.dp))
-                    val customIconBitmap = remember(cfg.customIconPath) {
-                        cfg.customIconPath.takeIf { it.isNotBlank() }?.let { path ->
-                            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (customIconBitmap != null) {
-                            Image(
-                                bitmap = customIconBitmap,
-                                contentDescription = tr("Custom launcher icon preview"),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .border(1.dp, p.cyan, RoundedCornerShape(12.dp))
-                            )
-                        }
-                        SoftChip(
-                            label = if (customIconBitmap != null) "Change Icon" else "Pick Icon",
-                            selected = customIconBitmap != null,
-                            icon = Icons.Rounded.Image,
-                            onClick = {
-                                pickCustomIconLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            modifier = Modifier.testTag("build_pick_custom_icon_button")
-                        )
-                        if (cfg.customIconPath.isNotBlank()) {
-                            SoftChip(
-                                label = "Reset Icon",
-                                selected = false,
-                                icon = Icons.Rounded.Clear,
-                                onClick = { onUpdateConfig(cfg.copy(customIconPath = "")) },
-                                modifier = Modifier.testTag("build_reset_custom_icon_button")
-                            )
-                        }
-                    }
-                    if (cfg.outputFormat != BuildOutputFormat.DEX_ZIP) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(tr("APK Signature Schemes (v1 / v2 / v3)"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SoftChip(
-                                label = "v1 JAR",
-                                selected = cfg.signingSchemes.v1,
-                                onClick = {
-                                    val next = cfg.signingSchemes.copy(v1 = !cfg.signingSchemes.v1)
-                                    if (next.hasAny()) onUpdateConfig(cfg.copy(signingSchemes = next))
-                                },
-                                modifier = Modifier.testTag("build_scheme_v1")
-                            )
-                            SoftChip(
-                                label = "v2 Block",
-                                selected = cfg.signingSchemes.v2,
-                                onClick = {
-                                    val next = cfg.signingSchemes.copy(v2 = !cfg.signingSchemes.v2)
-                                    if (next.hasAny()) onUpdateConfig(cfg.copy(signingSchemes = next))
-                                },
-                                modifier = Modifier.testTag("build_scheme_v2")
-                            )
-                            SoftChip(
-                                label = "v3 Rotation",
-                                selected = cfg.signingSchemes.v3,
-                                onClick = {
-                                    val next = cfg.signingSchemes.copy(v3 = !cfg.signingSchemes.v3)
-                                    if (next.hasAny()) onUpdateConfig(cfg.copy(signingSchemes = next))
-                                },
-                                modifier = Modifier.testTag("build_scheme_v3")
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(tr("Manifest Permissions"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
-                    val availablePerms = remember {
-                        listOf(
-                            "android.permission.INTERNET" to "INTERNET",
-                            "android.permission.ACCESS_NETWORK_STATE" to "NETWORK_STATE",
-                            "android.permission.CAMERA" to "CAMERA",
-                            "android.permission.RECORD_AUDIO" to "RECORD_AUDIO",
-                            "android.permission.ACCESS_FINE_LOCATION" to "FINE_LOCATION",
-                            "android.permission.POST_NOTIFICATIONS" to "NOTIFICATIONS",
-                            "android.permission.VIBRATE" to "VIBRATE"
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        availablePerms.forEach { (permFull, shortLbl) ->
-                            val active = permFull in cfg.customPermissions
-                            SoftChip(
-                                label = shortLbl,
-                                selected = active,
-                                onClick = {
-                                    val nextList = if (active) {
-                                        cfg.customPermissions - permFull
-                                    } else {
-                                        (cfg.customPermissions + permFull).distinct()
-                                    }
-                                    onUpdateConfig(cfg.copy(customPermissions = nextList))
-                                },
-                                modifier = Modifier.testTag("build_perm_${shortLbl.lowercase()}")
-                            )
-                        }
-                    }
-                    if (state.signingKeys.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(tr("Signing Key Identity"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SoftChip("Local Debug Key (Auto APK)", cfg.signingAlias.isBlank(), onClick = { onUpdateConfig(cfg.copy(signingAlias = "")) })
-                            state.signingKeys.forEach { k ->
-                                SoftChip(k.alias, cfg.signingAlias == k.alias, onClick = { onUpdateConfig(cfg.copy(signingAlias = k.alias)) })
-                            }
-                        }
-                    }
-                    if (state.selectedBuildMode == BuildMode.CUSTOM) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(tr("ZIP Compression Level"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(0 to "Store (0)", 6 to "Balanced (6)", 9 to "Best (9)").forEach { (lvl, lbl) ->
-                                SoftChip(lbl, cfg.compressionLevel == lvl, onClick = { onUpdateConfig(cfg.copy(compressionLevel = lvl)) })
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = cfg.customCompilerFlags,
-                            onValueChange = { onUpdateConfig(cfg.copy(customCompilerFlags = it)) },
-                            label = { Text(tr("Compiler / Validator Flags")) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
+                ManualBuildPanel(
+                    selectedProject = selectedProj,
+                    mode = state.selectedBuildMode,
+                    profile = state.selectedBuildProfile,
+                    cfg = cfg,
+                    signingKeys = state.signingKeys,
+                    validation = manualValidation,
+                    onUpdateConfig = onUpdateConfig,
+                    onSelectProfile = onSelectProfile,
+                    onResetDefaults = onResetManualConfig,
+                    onPickCustomIcon = { req -> pickCustomIconLauncher.launch(req) }
+                )
             }
         }
 
@@ -1259,6 +1039,23 @@ fun BuildCenterScreen(
                 showPasswordUnlockDialog = false
                 onStartBuild(pwd)
             }
+        )
+    }
+
+    if (showProjectPicker) {
+        StudioSearchablePickerSheet(
+            title = "Select Target Project",
+            items = state.projects.filterNot { it.isArchived },
+            itemKey = { it.id },
+            isSelected = { it.id == selectedProj?.id },
+            itemTitle = { it.name },
+            itemSubtitle = { "${it.type.label} • ${it.packageId.ifBlank { "No package ID" }}" },
+            itemBadge = { it.type.badge },
+            onSelect = { proj ->
+                onSelectProject(proj.id)
+                showProjectPicker = false
+            },
+            onDismiss = { showProjectPicker = false }
         )
     }
 }

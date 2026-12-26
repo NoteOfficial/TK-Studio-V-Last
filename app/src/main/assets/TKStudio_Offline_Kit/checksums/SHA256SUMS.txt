@@ -1,0 +1,7 @@
+# TKStudio_Offline_Kit Checksum Index
+# Built-in Kotlin engines are compiled directly into the signed TK Studio APK/AAB.
+# External desktop toolchains are NOT bundled and NOT downloaded dynamically (Play Policy + W^X).
+builtin-kotlin-aapt2-v2  builtin/aapt2
+builtin-kotlin-zipalign-v2  builtin/zipalign
+builtin-kotlin-apksigner-v3  builtin/apksigner
+builtin-kotlin-zip-packager-v2  builtin/zip_packager

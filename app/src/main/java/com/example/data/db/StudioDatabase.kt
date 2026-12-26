@@ -161,13 +161,24 @@ interface StudioDao {
         BuildQueueEntity::class,
         IncrementalCacheEntity::class,
         CrashRecoveryEntity::class,
-        TkGitBuildHistoryEntity::class
+        TkGitBuildHistoryEntity::class,
+        com.example.buildsystem.data.BuildJobEntity::class,
+        com.example.buildsystem.data.BuildStepEntity::class,
+        com.example.buildsystem.data.BuildLogEntity::class,
+        com.example.buildsystem.data.BuildArtifactEntity::class,
+        com.example.buildsystem.data.DeviceProfileEntity::class,
+        com.example.buildsystem.data.ToolchainEntity::class,
+        com.example.buildsystem.data.DependencyEntity::class,
+        com.example.buildsystem.data.SecurityReportEntity::class,
+        com.example.buildsystem.data.BuildCacheRecordEntity::class,
+        com.example.buildsystem.data.BuildRecoveryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class StudioDatabase : RoomDatabase() {
     abstract fun studioDao(): StudioDao
+    abstract fun buildSystemDao(): com.example.buildsystem.data.BuildSystemDao
 
     companion object {
         const val DB_NAME = "tk_studio_core.db"
@@ -221,6 +232,176 @@ abstract class StudioDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `build_jobs` (
+                        `jobId` TEXT NOT NULL PRIMARY KEY,
+                        `projectId` TEXT NOT NULL,
+                        `projectName` TEXT NOT NULL,
+                        `targetId` TEXT NOT NULL,
+                        `variant` TEXT NOT NULL,
+                        `workflowMode` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `exitCode` INTEGER NOT NULL,
+                        `outputPath` TEXT,
+                        `outputSha256` TEXT,
+                        `outputSizeBytes` INTEGER NOT NULL,
+                        `signatureVerified` INTEGER NOT NULL,
+                        `summaryMessage` TEXT NOT NULL,
+                        `blockingReasons` TEXT NOT NULL,
+                        `startedAt` INTEGER NOT NULL,
+                        `finishedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `build_steps` (
+                        `stepRecordId` TEXT NOT NULL PRIMARY KEY,
+                        `jobId` TEXT NOT NULL,
+                        `stepOrder` INTEGER NOT NULL,
+                        `stepId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `engineId` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `detail` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `build_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `jobId` TEXT NOT NULL,
+                        `level` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `message` TEXT NOT NULL,
+                        `filePath` TEXT,
+                        `lineNumber` INTEGER,
+                        `timestamp` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `build_artifacts` (
+                        `artifactId` TEXT NOT NULL PRIMARY KEY,
+                        `jobId` TEXT NOT NULL,
+                        `projectId` TEXT NOT NULL,
+                        `projectName` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `filePath` TEXT NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `sha256` TEXT NOT NULL,
+                        `signatureVerified` INTEGER NOT NULL,
+                        `versionLabel` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `device_profiles` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `androidRelease` TEXT NOT NULL,
+                        `sdkInt` INTEGER NOT NULL,
+                        `model` TEXT NOT NULL,
+                        `primaryAbi` TEXT NOT NULL,
+                        `cpuCores` INTEGER NOT NULL,
+                        `totalRamBytes` INTEGER,
+                        `availableRamBytes` INTEGER,
+                        `internalFreeBytes` INTEGER NOT NULL,
+                        `thermalStatusLabel` TEXT NOT NULL,
+                        `batteryPercent` INTEGER,
+                        `isCharging` INTEGER,
+                        `effectivePerformanceMode` TEXT NOT NULL,
+                        `capturedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `toolchains` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `name` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `version` TEXT NOT NULL,
+                        `license` TEXT NOT NULL,
+                        `abi` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `executableOnAndroid` INTEGER NOT NULL,
+                        `sha256` TEXT NOT NULL,
+                        `testStatus` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `checkedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `dependencies` (
+                        `cacheId` TEXT NOT NULL PRIMARY KEY,
+                        `projectId` TEXT NOT NULL,
+                        `coordinates` TEXT NOT NULL,
+                        `ecosystem` TEXT NOT NULL,
+                        `version` TEXT NOT NULL,
+                        `resolvedOffline` INTEGER NOT NULL,
+                        `sha256` TEXT,
+                        `note` TEXT NOT NULL,
+                        `checkedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `security_reports` (
+                        `reportId` TEXT NOT NULL PRIMARY KEY,
+                        `projectId` TEXT NOT NULL,
+                        `riskLevel` TEXT NOT NULL,
+                        `secretHits` INTEGER NOT NULL,
+                        `scriptWarnings` INTEGER NOT NULL,
+                        `unsafeZipEntries` INTEGER NOT NULL,
+                        `permissionsCsv` TEXT NOT NULL,
+                        `findingsSummary` TEXT NOT NULL,
+                        `scannedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `build_cache` (
+                        `cacheKey` TEXT NOT NULL PRIMARY KEY,
+                        `projectId` TEXT NOT NULL,
+                        `changedFiles` INTEGER NOT NULL,
+                        `unchangedFiles` INTEGER NOT NULL,
+                        `invalidEntriesRemoved` INTEGER NOT NULL,
+                        `totalCacheBytes` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `build_recovery` (
+                        `recoveryId` TEXT NOT NULL PRIMARY KEY,
+                        `jobId` TEXT NOT NULL,
+                        `projectId` TEXT NOT NULL,
+                        `projectName` TEXT NOT NULL,
+                        `previousStatus` TEXT NOT NULL,
+                        `recoveryStatus` TEXT NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `tempBytesCleaned` INTEGER NOT NULL,
+                        `detectedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: StudioDatabase? = null
 
@@ -236,7 +417,7 @@ abstract class StudioDatabase : RoomDatabase() {
                     }
                     // No destructive fallback migration without backup
                     Room.databaseBuilder(context.applicationContext, StudioDatabase::class.java, DB_NAME)
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                         .build()
                         .also { INSTANCE = it }
                 }

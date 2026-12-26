@@ -92,11 +92,13 @@ class TkGitEngineTest {
                     onNavigateSettings = {},
                     onRestoreDraft = {},
                     onDismissDraft = {},
-                    onQuickBuild = {}
+                    onNavigateManualBuild = {}
                 )
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_action_manual_build").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_action_quick_build").assertDoesNotExist()
         composeRule.onNodeWithTag("quick_action_tk_git").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("TK Git").assertIsDisplayed()
         composeRule.onNodeWithText("APK Inspector").assertDoesNotExist()

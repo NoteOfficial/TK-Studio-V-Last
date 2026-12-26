@@ -1,0 +1,24 @@
+TKStudio_Offline_Kit Licenses & Provenance Notice
+==================================================
+
+Built-in pure-Kotlin components (compiled into TK Studio APK/AAB):
+- TK Pure-Kotlin AAPT2 / AXML / ARSC — Project Internal (TK OFFICIAL)
+- TK Streaming ZipAlign — Project Internal (TK OFFICIAL)
+- TK Pure-Kotlin APK/AAB Signer (v1/v2/v3) — Project Internal (TK OFFICIAL)
+- TK Safe ZIP & Web Packager — Project Internal (TK OFFICIAL)
+- TK Kotlin / Java Source Analyzer — Project Internal (TK OFFICIAL)
+- TK DEX Binary Inspector — Project Internal (TK OFFICIAL)
+
+External toolchains referenced in manifest (NOT bundled in this APK):
+- OpenJDK javac / jar: GPL-2.0 with Classpath Exception
+- Kotlin Compiler (kotlinc): Apache-2.0
+- Gradle Build Tool: Apache-2.0
+- Android SDK Platform / NDK / bundletool: Android SDK License / Apache-2.0 / BSD-3-Clause
+- Clang / LLVM: Apache-2.0 with LLVM Exception
+- CMake: BSD-3-Clause
+- Ninja: Apache-2.0
+- Node.js / npm: MIT
+
+Policy Notice:
+TK Studio complies with Google Play Developer Program policies and does NOT download
+or dynamically load executable binaries (.dex, .jar, .so) at runtime.

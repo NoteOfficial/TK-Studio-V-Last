@@ -31,30 +31,29 @@ data class StorageBreakdown(
 
 class EnvironmentHealthEngine(private val context: Context) {
 
+    private val deviceEngine = com.example.buildsystem.engines.DeviceDetectionEngine(context)
+    private val perfEngine = com.example.buildsystem.engines.PerformanceEngine()
+    private val cacheEngine = com.example.buildsystem.engines.CacheEngine(File(context.filesDir, "tkstudio/apk_cache"))
+
     fun inspectHealth(): EnvironmentHealthReport {
-        val rt = Runtime.getRuntime()
-        val cores = rt.availableProcessors().coerceAtLeast(1)
-        val maxHeapMb = rt.maxMemory() / (1024 * 1024)
-        val usedHeapMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
-        val freeBytes = context.filesDir.usableSpace
-        val workers = when {
-            cores >= 6 && maxHeapMb >= 256 -> 3
-            cores >= 4 && maxHeapMb >= 128 -> 2
-            else -> 1
-        }
+        val caps = deviceEngine.detectCapabilities()
+        val budget = perfEngine.calculateBudget(caps)
+        val maxHeapMb = (caps.maxJvmHeapBytes / (1024L * 1024L)).coerceAtLeast(1L)
+        val usedHeapMb = caps.usedJvmHeapBytes / (1024L * 1024L)
+        val freeBytes = caps.internalFreeBytes
         val storageOk = freeBytes > 25L * 1024 * 1024
         val summary = if (storageOk) {
-            "Healthy ($cores cores • ${maxHeapMb}MB heap • ${freeBytes / (1024 * 1024)}MB free)"
+            "Healthy (${caps.cpuCores} cores • ${maxHeapMb}MB heap • ${freeBytes / (1024 * 1024)}MB free • ${budget.effectiveMode.displayName})"
         } else {
             "Low storage (${freeBytes / (1024 * 1024)}MB free) — cleanup recommended"
         }
         return EnvironmentHealthReport(
-            supportedAbis = Build.SUPPORTED_ABIS.toList(),
-            cpuCores = cores,
+            supportedAbis = caps.supportedAbis,
+            cpuCores = caps.cpuCores,
             usedHeapMb = usedHeapMb,
             maxHeapMb = maxHeapMb,
             usableStorageBytes = freeBytes,
-            recommendedMaxWorkers = workers,
+            recommendedMaxWorkers = budget.maxWorkers,
             canExecuteLocalWebBuilds = storageOk,
             statusSummary = summary
         )
@@ -78,12 +77,9 @@ class EnvironmentHealthEngine(private val context: Context) {
      */
     suspend fun cleanSafeCaches(): Long = withContext(Dispatchers.IO) {
         val root = File(context.filesDir, "tkstudio")
-        val apkCache = File(root, "apk_cache")
         val extracted = File(root, "extracted")
-        val freed = dirSize(apkCache) + dirSize(extracted)
-        apkCache.deleteRecursively()
+        val freed = cacheEngine.clearAllCaches() + dirSize(extracted)
         extracted.deleteRecursively()
-        apkCache.mkdirs()
         extracted.mkdirs()
         freed
     }

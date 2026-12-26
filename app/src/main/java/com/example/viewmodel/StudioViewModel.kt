@@ -2721,6 +2721,45 @@ run_module()
         }
     }
 
+    fun prepareManualBuild() {
+        val state = _uiState.value
+        val targetId = state.selectedBuildProjectId ?: state.liveProjectId ?: state.projects.firstOrNull { !it.isArchived }?.id
+        if (targetId != null) {
+            selectBuildProject(targetId)
+        }
+        _uiState.update { st ->
+            st.copy(
+                selectedBuildMode = BuildMode.MANUAL,
+                selectedBuildProfile = if (st.selectedBuildProfile == BuildProfile.AUTO) BuildProfile.MANUAL else st.selectedBuildProfile
+            )
+        }
+    }
+
+    fun resetManualBuildConfig() {
+        val state = _uiState.value
+        val proj = state.projects.firstOrNull { it.id == state.selectedBuildProjectId }
+        val defaultPkg = proj?.packageId?.ifBlank {
+            "com.tkofficial." + proj.name.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "app" }
+        } ?: "com.tkofficial.app"
+        val resetSpec = BuildConfigSpec(
+            appName = proj?.name ?: "TK App",
+            packageId = defaultPkg,
+            versionName = "1.0.0",
+            versionCode = 1,
+            minSdk = 24,
+            targetSdk = 36,
+            outputFormat = state.buildConfigSpec.outputFormat
+        )
+        _uiState.update {
+            it.copy(
+                buildConfigSpec = resetSpec,
+                selectedBuildProfile = BuildProfile.MANUAL
+            )
+        }
+        refreshBuildDiagnostics(proj?.id)
+        showMessage("Reset Manual Build settings to project defaults.")
+    }
+
     fun quickBuildActiveProject() {
         val state = _uiState.value
         val targetId = state.selectedBuildProjectId ?: state.liveProjectId ?: state.projects.firstOrNull()?.id
@@ -2757,6 +2796,18 @@ run_module()
         if (proj == null) {
             showMessage("Create or select a project first.", isError = true)
             return
+        }
+        val stateNow = _uiState.value
+        if (stateNow.selectedBuildMode == BuildMode.MANUAL || stateNow.selectedBuildMode == BuildMode.CUSTOM) {
+            val validation = com.example.data.ManualBuildValidator.validate(
+                spec = stateNow.buildConfigSpec,
+                profile = stateNow.selectedBuildProfile,
+                availableKeys = stateNow.signingKeys
+            )
+            if (!validation.isValid) {
+                showMessage("Manual Build validation failed: ${validation.errorSummary}", isError = true)
+                return
+            }
         }
         lastBuildSigningPassword = signingPassword
         activeBuildJob?.cancel()
