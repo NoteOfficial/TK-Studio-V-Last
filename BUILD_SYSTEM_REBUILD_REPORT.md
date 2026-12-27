@@ -70,7 +70,12 @@ The legacy hardware/health/cache computation in `EnvironmentHealthEngine` has be
 ---
 
 ## 5. Verified Test & Build Results
-- **Unit & Robolectric Tests:** `Suites=15 Tests=129 Failures=0 Errors=0 Skipped=0`
+- **Unit & Robolectric Tests:** `Suites=17 Tests=138 Failures=0 Errors=0 Skipped=0` (includes `ManualBuildTest`, `ManualBuildUiTest`, `BuildSystem20EnginesTest`, and `TkGitEngineTest`)
+- **Manual Build Redesign (2026-12-26):**
+  - Replaced Home Automatic Build (`Quick Build`) with **Manual Build** (`Full Control`).
+  - Redesigned `BuildCenterScreen.kt` into a clean 3-tab studio (`Configure`, `Preflight & Run`, `Output`) with a single searchable Target Project card, 5 real non-overlapping profiles (`Debug`, `Release`, `Fast`, `Low RAM`, `Clean`), and a sticky bottom build bar.
+  - Modularized `ManualBuildPanel.kt` into clear cards (`App Identity & Version`, `SDK & Display`, conditional `Web / WebView Runtime` hidden for native Kotlin/Java projects, `Icon & Packaging`, `Signing & Permissions`, `Pre-Build Summary`).
+  - **Removed dead/non-working/duplicate options:** deleted unused `quickBuildActiveProject()` from `StudioViewModel.kt`, removed non-working `customCompilerFlags` (`-Xlint:strict`) input from `ManualBuildPanel.kt`, removed duplicate `Build Mode` (`AUTO`/`MANUAL`/`CUSTOM`) row and `Auto Build Analysis` dialog/card, removed 11-chip duplicate profile bar, removed duplicate project chip strip, and removed duplicate `Compat Setup` button.
 - **Debug APK:** `app/build/outputs/apk/debug/app-debug.apk` (`25M`)
 - **Debug AAB:** `app/build/outputs/bundle/debug/app-debug.aab` (`20M`)
 

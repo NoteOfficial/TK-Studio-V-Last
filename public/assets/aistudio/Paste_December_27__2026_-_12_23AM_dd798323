@@ -1,0 +1,1199 @@
+TK STUDIO — COMPLETE LEGACY SYSTEM REMOVAL, FULL REBUILD & REAL-WORLD IMPLEMENTATION MASTER PROMPT
+
+ROLE & RESPONSIBILITY
+
+Act as a complete senior Android development team consisting of:
+
+- Senior Android Architect
+- Kotlin Developer
+- Android Build System Engineer
+- Compiler and Toolchain Engineer
+- Native C/C++ Engineer
+- Gradle and Android SDK Specialist
+- Runtime and Dependency Engineer
+- UI/UX Engineer
+- Database Engineer
+- Security Engineer
+- QA and Automation Engineer
+- Performance Optimization Engineer
+- Software Testing and Debugging Engineer
+
+Your task is to completely inspect, rebuild, integrate, test, debug, optimize, and deliver my existing Android application.
+
+This is NOT a request to create a new application from scratch.
+
+I ALREADY HAVE AN EXISTING ANDROID APP WITH ITS OWN UI DESIGN.
+
+I want to completely remove the existing old and incomplete Build System implementation and replace it with a newly engineered, genuinely functional, production-oriented Build System.
+
+The existing UI design is the primary visual reference. Preserve its identity, visual language, layout style, colors, spacing, typography, navigation concept, and overall design direction. Redesign individual screens only when required to support the new real functionality.
+
+Do not create an unrelated application or replace my app with a generic Android IDE.
+
+---
+
+1. PROJECT IDENTITY
+
+Application Name: TK Studio
+
+Package Name: com.tkofficial.tkstudio
+
+Current Project Version: 0.6.8 (inspect the actual source before changing version information).
+
+Platform: Native Android.
+
+Primary Programming Language: Kotlin.
+
+Developer/Brand: TK OFFICIAL.
+
+Primary Purpose:
+
+Build a complete, practical, offline-first Android development environment that can import, inspect, edit, configure, compile, package, sign, verify, test, and export supported projects directly on compatible Android devices.
+
+The application must be designed for distribution to multiple users and different Android devices.
+
+The app must dynamically adapt to each device's actual hardware, ABI, Android version, memory availability, storage availability, and thermal condition.
+
+Do not assume that every Android device supports every compiler or Build Target.
+
+Only declare functionality supported when its actual implementation and compatibility have been verified.
+
+---
+
+2. FIRST TASK: COMPLETELY INSPECT MY EXISTING PROJECT
+
+Before modifying anything, inspect the complete uploaded project.
+
+Inspect:
+
+- Every directory.
+- Every Kotlin and Java source file.
+- Every Gradle configuration file.
+- AndroidManifest.xml.
+- All resources.
+- All layouts and UI components.
+- Navigation.
+- Existing database.
+- Existing services.
+- Existing Build System.
+- Existing compiler integrations.
+- Existing SDK and toolchain integrations.
+- Existing runtime implementations.
+- Existing dependency managers.
+- Existing build scripts.
+- Existing permissions.
+- Existing background services.
+- Existing storage management.
+- Existing error handling.
+- Existing tests.
+- Existing documentation.
+
+Build a complete internal understanding of the current project architecture.
+
+Identify:
+
+1. Which parts contain UI only.
+2. Which parts contain actual working functionality.
+3. Which parts are incomplete.
+4. Which parts are duplicated.
+5. Which parts are broken.
+6. Which parts are fake or placeholders.
+7. Which parts are obsolete.
+8. Which parts depend on incompatible libraries or tools.
+9. Which parts are safe and necessary to preserve.
+10. Which parts must be completely replaced.
+
+Do not begin deleting files before understanding their dependencies.
+
+Produce a complete dependency and reference map before removal.
+
+IMPORTANT:
+
+The old Build System implementation must not be preserved merely because it already exists.
+
+However, do not blindly delete the existing UI, branding, user projects, user data, signing configurations, or unrelated working functionality.
+
+Separate the UI and reusable app foundation from the obsolete Build System implementation.
+
+---
+
+3. COMPLETE REMOVAL OF THE OLD BUILD SYSTEM
+
+Remove the previous Build System implementation and its obsolete supporting code.
+
+This includes all old and incomplete:
+
+- Build Engines.
+- Build Controllers.
+- Compiler Integrations.
+- Runtime Managers.
+- Toolchain Managers.
+- Dependency Managers.
+- Build Schedulers.
+- Build Queues.
+- Build Workers.
+- Build Scripts.
+- Build Process Handlers.
+- Old APK/AAB Packaging Logic.
+- Old Signing Implementations.
+- Old Build Cache Implementations.
+- Old Build Recovery Logic.
+- Old Build Configuration.
+- Duplicate Build Modules.
+- Fake Build Functions.
+- Placeholder Implementations.
+- Demo Build Results.
+- Unused Build UI Logic.
+- Broken or obsolete Build Services.
+- Incompatible Build Libraries.
+- Abandoned experimental code.
+
+Search the entire source project for references to removed components.
+
+Remove obsolete imports, dependencies, classes, interfaces, services, database references, resources, and Gradle configuration.
+
+Do not leave unused legacy code behind.
+
+IMPORTANT REMOVAL RULES:
+
+- Do not delete my existing UI design indiscriminately.
+- Do not delete the entire app project.
+- Do not change the application identity without permission.
+- Do not destroy user-created projects or personal files.
+- Do not remove unrelated functional features.
+- Do not remove required Android dependencies merely because they are not part of the old Build System.
+- Do not leave old and new Build Engines running together.
+- Do not retain an old implementation as a hidden fallback.
+- Do not migrate broken Build System logic into the new architecture.
+
+If an existing database migration is necessary, implement it safely and preserve user data.
+
+Create a clear removal and replacement report.
+
+---
+
+4. UI DESIGN PRESERVATION AND REDESIGN
+
+My existing application already has its own UI design.
+
+You MUST inspect my actual UI before creating or modifying screens.
+
+The existing UI is the visual source of truth.
+
+Your job is to improve and redesign the UI to support the new Build System while maintaining consistency with my app.
+
+Requirements:
+
+- Preserve the existing visual identity.
+- Preserve the established color language.
+- Preserve the existing typography style.
+- Preserve the overall navigation concept.
+- Preserve the established spacing and component style where appropriate.
+- Preserve the visual relationship between existing screens.
+- Improve usability and responsiveness.
+- Create professional and consistent screen layouts.
+- Add missing screens and controls required by the new Build System.
+- Ensure every visible control has a real implemented action.
+- Connect every button, menu, dialog, switch, input, tab, and action to actual functionality.
+- Add genuine progress, error, warning, success, and loading states.
+- Use actual data instead of sample values.
+- Ensure the UI adapts to different Android screen sizes.
+
+Do not redesign the entire application using an unrelated template.
+
+Do not invent a different visual identity.
+
+Do not use screenshots or decorative images as a substitute for functional UI components.
+
+Before changing the UI, inspect the existing UI files and screenshots.
+
+If UI screenshots or source assets are missing, inspect the available resources and use the existing implementation as the reference. Do not invent an unrelated design.
+
+The final UI must look like an upgraded version of my existing application.
+
+---
+
+5. NEW SYSTEM ARCHITECTURE
+
+Build the new system using a modular Kotlin architecture.
+
+The new implementation must be clean, maintainable, testable, and independent of the obsolete Build System.
+
+Recommended architecture:
+
+app/
+core/
+device/
+project/
+engines/
+toolchains/
+services/
+data/
+ui/
+tests/
+
+Responsibilities:
+
+APP:
+Application entry point, activity, lifecycle and navigation.
+
+CORE:
+Common interfaces, storage, database, configuration, security and utilities.
+
+DEVICE:
+Device detection, CPU, RAM, storage, ABI and thermal monitoring.
+
+PROJECT:
+Project import, workspace, scanning, analysis and project management.
+
+ENGINES:
+New Build System implementations.
+
+TOOLCHAINS:
+Toolchain registry, installation, validation, compatibility and adapters.
+
+SERVICES:
+Long-running Build operations, notifications and worker lifecycle.
+
+DATA:
+Database entities, DAOs, repositories and persistence.
+
+UI:
+Existing design adapted to the new functionality.
+
+TESTS:
+Unit tests, integration tests, device tests and regression tests.
+
+Use clear interfaces between modules.
+
+The UI must never directly execute compiler processes.
+
+Use a Build Controller and Scheduler to manage Build requests.
+
+Use Kotlin Coroutines for asynchronous operations where appropriate.
+
+Use Room/SQLite for structured local data.
+
+Use DataStore for application settings.
+
+Use Android Keystore for protecting sensitive cryptographic material.
+
+Use JNI and C/C++ only when necessary for native integrations.
+
+Do not introduce unnecessary frameworks or dependencies.
+
+---
+
+6. IMPLEMENT ALL 20 CORE ENGINES
+
+Implement the following engines with actual source code, real responsibilities, integration, and tests.
+
+ENGINE 01 — DEVICE DETECTION ENGINE
+
+Detect:
+
+- Android version.
+- SDK level.
+- Device manufacturer.
+- Device model.
+- Supported ABIs.
+- CPU architecture.
+- Available processor count.
+- Memory information.
+- App memory class.
+- Available internal storage.
+- Available cache storage.
+- Thermal status where supported.
+- Battery status where available.
+
+Use actual Android APIs.
+
+Do not fabricate unavailable hardware information.
+
+ENGINE 02 — PERFORMANCE ENGINE
+
+Implement dynamic resource management.
+
+Responsibilities:
+
+- RAM budgeting.
+- CPU workload management.
+- Worker allocation.
+- Parallel Build decisions.
+- Thermal-aware throttling.
+- Low-memory handling.
+- Storage-aware Build decisions.
+- Incremental Build optimization.
+- Cache management policies.
+
+Create:
+
+- Lite Mode.
+- Balanced Mode.
+- Performance Mode.
+- Thermal Safe Mode.
+- Battery Safe Mode.
+
+Do not hardcode a universal RAM allocation.
+
+Calculate limits from actual device conditions.
+
+ENGINE 03 — PROJECT SCANNER ENGINE
+
+Implement:
+
+- ZIP scanning.
+- Safe extraction.
+- Project file indexing.
+- Directory analysis.
+- Manifest detection.
+- Gradle file detection.
+- Source file detection.
+- Project structure detection.
+- Corrupted archive detection.
+- ZIP path traversal protection.
+- ZIP bomb protection.
+
+ENGINE 04 — PROJECT ANALYZER ENGINE
+
+Analyze:
+
+- Project type.
+- Project modules.
+- Source structure.
+- Gradle configuration.
+- Kotlin configuration.
+- Java configuration.
+- Android Manifest.
+- SDK requirements.
+- Dependencies.
+- Native configurations.
+- Build variants.
+- Build compatibility.
+
+Produce a real analysis report.
+
+ENGINE 05 — BUILD PLANNER ENGINE
+
+Determine:
+
+- Required Build Target.
+- Required Toolchains.
+- Required Dependencies.
+- Build Steps.
+- Build Variants.
+- Resource Requirements.
+- Output Format.
+- Compatibility constraints.
+
+Do not start a Build before completing the required preflight checks.
+
+ENGINE 06 — TOOLCHAIN MANAGER ENGINE
+
+Manage actual:
+
+- JDK.
+- Gradle.
+- Kotlin Compiler.
+- Kotlin Gradle Plugin.
+- Android SDK.
+- Android Build Tools.
+- Native Toolchains.
+- Web Build Runtime.
+
+Implement:
+
+- Toolchain registry.
+- Version checking.
+- Architecture compatibility.
+- Installation verification.
+- Hash verification.
+- License information.
+- Compatibility reporting.
+- Missing toolchain detection.
+
+ENGINE 07 — RUNTIME ENGINE
+
+Implement the runtime execution layer for compatible bundled tools.
+
+Requirements:
+
+- Runtime discovery.
+- Process execution.
+- Environment configuration.
+- Standard output capture.
+- Standard error capture.
+- Exit code handling.
+- Process cancellation.
+- Timeout handling.
+- Child-process cleanup.
+- Resource limits.
+
+Only execute actual compatible runtimes.
+
+Do not assume that a Linux x86-64 binary will run on Android ARM64.
+
+ENGINE 08 — ANDROID BUILD ENGINE
+
+Implement genuine Android application compilation.
+
+Required components, subject to Android compatibility:
+
+- JDK.
+- Gradle distribution.
+- Android Gradle Plugin.
+- Kotlin Gradle Plugin.
+- Kotlin Compiler.
+- Android SDK Platform.
+- Android Build Tools.
+- AAPT2.
+- D8.
+- R8.
+- Android packaging tools.
+- APK signing tools.
+- Zipalign.
+- Bundletool when required.
+
+Support:
+
+- Android Java projects.
+- Android Kotlin projects.
+- Debug APK.
+- Release APK.
+- AAB.
+- Build variants.
+- Project-specific SDK configurations.
+- Offline Gradle builds.
+
+Verify all version compatibility.
+
+Do not claim that merely copying official desktop SDK files into an APK makes them executable on Android.
+
+Use Android-compatible ports or verified alternatives where necessary.
+
+ENGINE 09 — NATIVE BUILD ENGINE
+
+Implement real Android native compilation.
+
+Required components:
+
+- Android-compatible Clang/LLVM.
+- CMake.
+- Ninja.
+- Android Sysroot.
+- ABI-specific headers.
+- ABI-specific libraries.
+- Linker configuration.
+
+Support only verified Android ABIs.
+
+Produce actual native ".so" files.
+
+Validate the generated libraries and their architecture.
+
+ENGINE 10 — WEB BUILD ENGINE
+
+Support:
+
+- HTML.
+- CSS.
+- JavaScript.
+- Static websites.
+- ZIP packaging.
+- Supported framework builds.
+
+For framework builds, use a compatible Android Node.js runtime and complete offline npm dependencies.
+
+Do not claim support for arbitrary server-side frameworks unless their build and runtime requirements are genuinely implemented.
+
+ENGINE 11 — DEPENDENCY ENGINE
+
+Implement:
+
+- Offline Maven repository.
+- Offline Gradle dependency resolution.
+- Offline npm repository/cache.
+- Version locking.
+- Dependency graph.
+- Transitive dependency checking.
+- Checksum validation.
+- Missing dependency detection.
+- License metadata.
+
+Build must stop before compilation if a required offline dependency is missing.
+
+No fake dependency installation.
+
+No automatic Internet fallback.
+
+ENGINE 12 — WORKFLOW ENGINE
+
+Implement:
+
+- Auto Build.
+- Manual Build.
+- Full Custom Build.
+
+Support real task sequencing, conditions, failure handling and workflow persistence.
+
+Do not claim full GitHub Actions compatibility unless a real compatible workflow interpreter has been implemented and tested.
+
+ENGINE 13 — SCHEDULER ENGINE
+
+Implement:
+
+- Build queue.
+- Worker lifecycle.
+- Task prioritization.
+- Parallelism control.
+- Device-aware scheduling.
+- Cancellation.
+- Retry policy.
+- Job persistence.
+
+Do not create unlimited Build Workers.
+
+ENGINE 14 — CACHE ENGINE
+
+Implement:
+
+- Gradle cache management.
+- Compiler cache where supported.
+- Build intermediates.
+- Dependency cache.
+- Incremental Build.
+- Cache validation.
+- Cache cleanup.
+- Storage limit management.
+
+Never reuse invalid or corrupted cached output.
+
+ENGINE 15 — SIGNING ENGINE
+
+Implement real:
+
+- APK signing.
+- Release signing.
+- Debug signing.
+- Zipalign.
+- Signature verification.
+- Keystore selection.
+- Secure signing configuration.
+
+Protect passwords and private keys.
+
+Never expose secrets in Build Logs.
+
+Do not silently replace a user's signing identity.
+
+ENGINE 16 — SECURITY ENGINE
+
+Implement:
+
+- ZIP safety checks.
+- Script warnings.
+- Secret detection.
+- API key detection.
+- Permission analysis.
+- Manifest checks.
+- Suspicious file detection.
+- Workspace separation.
+- Build process timeout.
+- Resource restrictions.
+- Artifact verification.
+
+Do not claim complete VM-level isolation.
+
+ENGINE 17 — TESTING ENGINE
+
+Implement automated tests for:
+
+- Project structure.
+- Build outputs.
+- APK validity.
+- AAB validity.
+- JAR validity.
+- AAR validity.
+- Native library architecture.
+- Signing.
+- Build configuration.
+- Dependency availability.
+
+Only report a test as passed after executing it.
+
+ENGINE 18 — LOG & DIAGNOSTICS ENGINE
+
+Implement:
+
+- Real compiler logs.
+- Real Gradle logs.
+- Standard output.
+- Standard error.
+- Exit codes.
+- Error categorization.
+- Warning categorization.
+- File and line information where available.
+- Build reports.
+- Diagnostic history.
+
+Do not replace original compiler errors with invented messages.
+
+ENGINE 19 — ARTIFACT ENGINE
+
+Manage:
+
+- APK.
+- AAB.
+- JAR.
+- AAR.
+- ZIP.
+- Web output.
+- Native libraries.
+
+Implement:
+
+- File storage.
+- Version history.
+- Metadata.
+- SHA-256 hash.
+- Export.
+- Share.
+- Delete.
+- Backup.
+
+ENGINE 20 — RECOVERY ENGINE
+
+Implement:
+
+- Build state persistence.
+- Interrupted Build detection.
+- App process termination recovery.
+- Cancellation recovery.
+- Temporary file cleanup.
+- Storage failure recovery.
+- Failed job inspection.
+- Safe retry.
+
+Never mark an interrupted Build as successful.
+
+---
+
+7. REAL BUILD TARGETS
+
+Implement these practical targets where the required Android-compatible toolchains and dependencies are available:
+
+1. HTML/CSS/JavaScript static output.
+2. Java to JAR.
+3. Kotlin/JVM to JAR.
+4. Android Java to APK/AAB.
+5. Android Kotlin to APK/AAB.
+6. Android Library to AAR.
+7. Android C/C++ to ".so".
+8. ZIP/JAR packaging.
+9. APK signing and verification.
+10. Supported static Web Framework builds.
+
+Do not include unsupported targets as working features.
+
+Do not claim support for:
+
+- iOS/macOS builds requiring Xcode.
+- General Windows EXE builds.
+- Unity or Unreal desktop builds.
+- Full Docker environments.
+- Arbitrary desktop-target Rust/Go builds.
+- Other targets without verified Android-compatible toolchains.
+
+Future targets may be added only after implementation and testing.
+
+---
+
+8. OFFLINE KIT IMPLEMENTATION
+
+Create a real offline toolchain package.
+
+Recommended structure:
+
+TKStudio_Offline_Kit/
+
+- runtimes/
+- java/
+- gradle/
+- kotlin/
+- android/
+- native/
+- web/
+- repositories/
+- templates/
+- test-projects/
+- checksums/
+- licenses/
+- manifests/
+
+Create machine-readable manifests for:
+
+- Tool name.
+- Version.
+- Download/source provenance.
+- License.
+- Architecture.
+- Required Android version.
+- Compatibility.
+- SHA-256 checksum.
+- Test status.
+
+The Offline Kit must contain all dependencies required by the supported offline Build targets.
+
+Do not pretend that missing libraries can be generated automatically.
+
+The developer must obtain, port, test, license-check and package the required components before offline distribution.
+
+Design the installer to verify each component before activation.
+
+Keep large components in app-private storage rather than unnecessarily increasing the base APK size.
+
+---
+
+9. COMPLETE BUILD WORKFLOW
+
+Implement this real workflow:
+
+1. User imports a project.
+2. Project is safely extracted.
+3. Scanner indexes the files.
+4. Analyzer detects project type.
+5. User selects or confirms Build Target.
+6. Build Planner prepares the task plan.
+7. Device Engine reports actual device capabilities.
+8. Performance Engine calculates safe resource limits.
+9. Toolchain Manager checks required tools.
+10. Dependency Engine checks all offline dependencies.
+11. Security Engine checks project risks.
+12. Scheduler creates the Build Job.
+13. Runtime Engine prepares the execution environment.
+14. Relevant Build Engine compiles the project.
+15. Packaging tools produce the actual artifact.
+16. Signing Engine signs where required.
+17. Testing Engine validates the artifact.
+18. Artifact Engine stores the result.
+19. Diagnostics Engine creates the final report.
+20. UI displays the actual result.
+
+If any mandatory step fails, stop the dependent Build stages.
+
+Never report success when the artifact is missing, invalid or incorrectly signed.
+
+---
+
+10. UI SCREENS AND FUNCTIONAL INTEGRATION
+
+Use my existing UI design as the main reference.
+
+Adapt and implement the following functional sections according to the existing navigation and design language:
+
+HOME:
+
+- Device dashboard.
+- CPU/RAM/storage information.
+- Offline Kit health.
+- Toolchain health.
+- Recent projects.
+- Recent builds.
+- Build queue.
+- Quick actions.
+
+PROJECT:
+
+- Import.
+- New project.
+- Project explorer.
+- Project details.
+- Backup.
+- Restore.
+- Rename.
+- Delete.
+- Search.
+- Project history.
+
+BUILD:
+
+- Auto Build.
+- Manual Build.
+- Custom Build.
+- Target selector.
+- Build variant.
+- Toolchain check.
+- Dependency check.
+- Performance profile.
+- Progress.
+- Logs.
+- Errors.
+- Cancel.
+- Retry.
+
+TOOLS:
+
+- Code editor.
+- Search/replace.
+- ZIP manager.
+- APK analyzer.
+- Manifest editor.
+- Gradle editor.
+- Dependency inspector.
+- Permission analyzer.
+- Security scanner.
+- Diagnostics.
+
+OUTPUT:
+
+- APK/AAB/JAR/AAR/ZIP/Web/native artifacts.
+- Build history.
+- Signature status.
+- Hash.
+- Export.
+- Share.
+- Install where supported.
+
+PROFILE/SETTINGS:
+
+- Theme.
+- Language.
+- Build preferences.
+- Performance profile.
+- Cache.
+- Offline Kit.
+- Storage.
+- Security.
+- Notifications.
+- Backup.
+- About.
+
+Every screen must be connected to its actual repository, engine, service or data source.
+
+Do not create static UI demonstrations.
+
+---
+
+11. DATABASE AND DATA PERSISTENCE
+
+Implement the required local database.
+
+Recommended entities:
+
+- projects
+- project_files
+- device_profiles
+- toolchains
+- dependencies
+- build_jobs
+- build_steps
+- build_logs
+- build_artifacts
+- signing_configs
+- security_reports
+- build_cache
+- build_recovery
+- app_settings
+
+Implement proper:
+
+- Entities.
+- DAOs.
+- Repositories.
+- Database migrations.
+- Validation.
+- Error handling.
+
+Preserve existing user data where possible.
+
+Do not store private signing passwords in plaintext.
+
+---
+
+12. ANDROID BACKGROUND BUILD EXECUTION
+
+Implement Android-compatible long-running Build execution.
+
+Use appropriate Android foreground services for user-visible long-running Builds.
+
+Consider:
+
+- Android version restrictions.
+- Notification permissions.
+- Foreground service requirements.
+- Process lifecycle.
+- Background execution limitations.
+- Battery usage.
+- Thermal conditions.
+- Process cancellation.
+- Child process cleanup.
+
+Build operations must not depend on an Activity remaining open.
+
+Persist job state and restore the correct state after application restart.
+
+---
+
+13. REAL SECURITY REQUIREMENTS
+
+Implement:
+
+- Safe ZIP extraction.
+- Path traversal prevention.
+- ZIP bomb protection.
+- File size limits.
+- Script execution warnings.
+- Secret scanning.
+- Keystore protection.
+- Secure temporary storage.
+- Process timeouts.
+- Resource limits.
+- Network disabled by default during offline Build.
+- Artifact hash verification.
+
+Clearly explain the remaining risks of executing untrusted project build scripts.
+
+Do not claim complete security isolation unless it has actually been implemented and verified.
+
+---
+
+14. AUTOMATED TESTING AND REAL-WORLD VERIFICATION
+
+Testing is mandatory.
+
+Do not stop after generating source code.
+
+Create and execute:
+
+Unit Tests
+
+Test every core Engine independently.
+
+Integration Tests
+
+Test all connected Build workflows.
+
+Real Build Tests
+
+Create or use actual test projects for:
+
+- Java/JAR.
+- Kotlin/JAR.
+- Android Java/APK.
+- Android Kotlin/APK.
+- Android AAB.
+- Android AAR.
+- Android C/C++ ".so".
+- Static Web output.
+- APK signing and verification.
+
+Failure Tests
+
+Test:
+
+- Missing SDK.
+- Missing JDK.
+- Missing dependency.
+- Invalid ZIP.
+- Corrupted source.
+- Invalid signing configuration.
+- Low RAM.
+- Low storage.
+- Build cancellation.
+- Thermal warning.
+- Process termination.
+- Application restart.
+- Failed compilation.
+
+Security Tests
+
+Test ZIP traversal, archive size limits, secret detection, unsafe scripts and artifact validation.
+
+UI Tests
+
+Verify that every visible control works.
+
+Test screen sizes and navigation.
+
+Device Tests
+
+Test every ABI and Android version that will be advertised as supported.
+
+Never invent test results.
+
+---
+
+15. COMPLETE DEBUGGING AND QUALITY AUDIT
+
+After implementation, perform a complete audit.
+
+Search for:
+
+- Compilation errors.
+- Unresolved references.
+- Missing classes.
+- Incorrect imports.
+- Missing resources.
+- Invalid Gradle configuration.
+- Dependency conflicts.
+- Manifest errors.
+- Permission errors.
+- Lifecycle bugs.
+- Memory leaks.
+- Process leaks.
+- Storage problems.
+- Incorrect file paths.
+- Unimplemented interfaces.
+- TODO/FIXME placeholders.
+- Fake methods.
+- Hardcoded sample data.
+- Buttons without actions.
+- Incorrect success states.
+- Security problems.
+- Performance bottlenecks.
+
+Fix every issue that can be reproduced and verified.
+
+Repeat Build and test cycles after each major fix.
+
+Do not stop at the first successful compilation.
+
+Run regression tests to ensure fixing one feature has not broken another.
+
+---
+
+16. FINAL ACCEPTANCE RULES
+
+The project is not complete until:
+
+1. The old Build System has been properly removed.
+2. The new architecture is integrated.
+3. The existing UI identity is preserved.
+4. All mandatory Engines are implemented.
+5. Actual compatible Toolchains are available.
+6. Offline Dependency Resolution works.
+7. At least one real Build Target is proven end-to-end during the initial implementation milestone.
+8. Every advertised Build Target has its own successful real Build test.
+9. Signing and Verification work.
+10. Error handling works.
+11. Cancellation works.
+12. Recovery works.
+13. Security checks work.
+14. UI controls are connected.
+15. Database persistence works.
+16. Device adaptation works.
+17. The final Android app compiles.
+18. Regression tests pass.
+19. No known critical issue remains unresolved.
+
+Do not claim that every feature is complete merely because the source files exist.
+
+---
+
+17. FINAL DELIVERY REQUIREMENTS
+
+Deliver the actual updated Android project.
+
+The final delivery must include:
+
+1. Complete updated source code.
+2. Complete Kotlin files.
+3. Updated Gradle configuration.
+4. Updated Android Manifest.
+5. Updated resources.
+6. Updated UI.
+7. New Build System modules.
+8. Toolchain integration.
+9. Offline Kit structure and manifests.
+10. Database implementation.
+11. Tests.
+12. Test reports.
+13. Build logs.
+14. Compatibility report.
+15. Security report.
+16. List of removed legacy files/modules.
+17. List of new files/modules.
+18. List of modified files.
+19. Remaining limitations.
+20. Exact instructions for opening and building the project in AndroidIDE.
+
+If an APK can genuinely be built and tested, include it.
+
+If an actual build cannot be executed in the available environment, do not invent an APK or fake test report. Deliver the source and state exactly which verification steps remain.
+
+---
+
+18. FINAL EXECUTION INSTRUCTIONS
+
+Work directly on my uploaded existing project.
+
+Do not create a separate unrelated application.
+
+Do not merely provide suggestions, documentation or sample code.
+
+Actually modify the source project.
+
+Perform the following sequence:
+
+PHASE A:
+Inspect the complete project and UI.
+
+PHASE B:
+Identify and remove obsolete Build System code safely.
+
+PHASE C:
+Create the new architecture.
+
+PHASE D:
+Implement the new Kotlin Engines.
+
+PHASE E:
+Integrate real compatible Toolchains and Offline Dependencies.
+
+PHASE F:
+Integrate the new system into my existing UI design.
+
+PHASE G:
+Implement the complete Build workflows.
+
+PHASE H:
+Run tests, inspect failures and fix reproducible problems.
+
+PHASE I:
+Perform complete regression, security and compatibility audits.
+
+PHASE J:
+Build and verify the final application.
+
+PHASE K:
+Deliver the complete updated project and honest test reports.
+
+IMPORTANT WORKING RULES:
+
+- Do not skip phases.
+- Do not silently omit features.
+- Do not replace real functionality with placeholders.
+- Do not invent unavailable SDKs or compiler binaries.
+- Do not invent successful test results.
+- Do not destroy my existing UI.
+- Do not preserve obsolete Build System logic.
+- Do not claim universal Android compatibility without tests.
+- Do not leave known critical errors unresolved.
+- If a tool is unavailable, explain the limitation and implement only a genuinely verified alternative.
+- If the task is too large for one execution, divide it into clearly tracked implementation phases and continue working on the actual project. Do not mark unfinished work as complete.
+
+FINAL OBJECTIVE:
+
+Transform my existing TK Studio application into a genuinely functional, professionally engineered, offline-first Android development and Build environment.
+
+Preserve and upgrade my existing UI design.
+
+Completely replace the old Build System.
+
+Build the new system with real Kotlin code and real compatible toolchains.
+
+Test every implemented feature.
+
+Fix all reproducible problems.
+
+Deliver the actual completed project, not merely a design, demonstration, plan or fake prototype.

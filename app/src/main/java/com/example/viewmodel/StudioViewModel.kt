@@ -202,8 +202,8 @@ data class StudioUiState(
 
     // Build Center & Incremental Cache
     val selectedBuildProjectId: String? = null,
-    val selectedBuildMode: BuildMode = BuildMode.AUTO,
-    val selectedBuildProfile: BuildProfile = BuildProfile.AUTO,
+    val selectedBuildMode: BuildMode = BuildMode.MANUAL,
+    val selectedBuildProfile: BuildProfile = BuildProfile.DEBUG,
     val buildConfigSpec: BuildConfigSpec = BuildConfigSpec(),
     val autoBuildProposal: AutoBuildProposal? = null,
     val webWrapperPreview: WebWrapperPreview? = null,
@@ -2727,10 +2727,17 @@ run_module()
         if (targetId != null) {
             selectBuildProject(targetId)
         }
+        val manualProfiles = setOf(
+            BuildProfile.DEBUG,
+            BuildProfile.RELEASE,
+            BuildProfile.FAST,
+            BuildProfile.LOW_RAM,
+            BuildProfile.CLEAN
+        )
         _uiState.update { st ->
             st.copy(
                 selectedBuildMode = BuildMode.MANUAL,
-                selectedBuildProfile = if (st.selectedBuildProfile == BuildProfile.AUTO) BuildProfile.MANUAL else st.selectedBuildProfile
+                selectedBuildProfile = if (st.selectedBuildProfile in manualProfiles) st.selectedBuildProfile else BuildProfile.DEBUG
             )
         }
     }
@@ -2753,41 +2760,12 @@ run_module()
         _uiState.update {
             it.copy(
                 buildConfigSpec = resetSpec,
-                selectedBuildProfile = BuildProfile.MANUAL
+                selectedBuildMode = BuildMode.MANUAL,
+                selectedBuildProfile = BuildProfile.DEBUG
             )
         }
         refreshBuildDiagnostics(proj?.id)
         showMessage("Reset Manual Build settings to project defaults.")
-    }
-
-    fun quickBuildActiveProject() {
-        val state = _uiState.value
-        val targetId = state.selectedBuildProjectId ?: state.liveProjectId ?: state.projects.firstOrNull()?.id
-        val proj = state.projects.firstOrNull { it.id == targetId }
-        if (proj == null) {
-            showMessage("Create or select a project first.", isError = true)
-            return
-        }
-        selectBuildProject(proj.id)
-        viewModelScope.launch {
-            val dir = File(proj.directoryPath)
-            val isWebApk = proj.type in setOf(
-                ProjectType.WEB_APP,
-                ProjectType.WEB_TO_APK,
-                ProjectType.NEXT_JS,
-                ProjectType.PYTHON
-            ) || (proj.type != ProjectType.ANDROID_KOTLIN && proj.type != ProjectType.JAVA_ANDROID &&
-                withContext(Dispatchers.IO) { WebToApkWrapperEngine.resolveHtmlEntryFile(dir, proj.entryFile) != null })
-            if (isWebApk) {
-                startBuild()
-            } else {
-                refreshBuildDiagnostics(proj.id)
-                showMessage(
-                    "Native Kotlin/Java/Gradle APK compilation requires GitHub Actions CI (no on-device kotlinc/javac/d8).",
-                    title = "GitHub CI Required"
-                )
-            }
-        }
     }
 
     fun startBuild(signingPassword: String = "") {

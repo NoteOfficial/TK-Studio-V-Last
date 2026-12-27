@@ -566,6 +566,7 @@ fun TKStudioAppRoot(
                                         onDeleteProject = viewModel::deleteProject,
                                         onBuildProject = { proj ->
                                             viewModel.selectBuildProject(proj.id)
+                                            viewModel.prepareManualBuild()
                                             navController.navigate(StudioRoutes.ROUTE_BUILD_CENTER)
                                         },
                                         onOpenFileInLiveCoding = { projId, node ->
